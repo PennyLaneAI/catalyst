@@ -342,10 +342,12 @@ def ScalarizeTensorExtractsPass : Pass<"scalarize-tensor-extracts"> {
         inlining the scalar payload), `tensor.collapse_shape`, and
         `tensor.extract_slice`, so the extracted element is computed directly in
         scalar arithmetic and the intermediate tensors become dead. Payload inlining
-        is limited to small statically-shaped tensors to bound code growth.
+        is limited to single-use producers of small statically-shaped tensors so
+        shared computation is not duplicated.
     }];
 
     let dependentDialects = [
+        "mlir::affine::AffineDialect",
         "mlir::arith::ArithDialect",
         "mlir::linalg::LinalgDialect",
         "mlir::tensor::TensorDialect"

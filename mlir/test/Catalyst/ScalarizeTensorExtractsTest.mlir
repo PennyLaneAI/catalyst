@@ -13,6 +13,7 @@
 // limitations under the License.
 
 // RUN: quantum-opt --scalarize-tensor-extracts --canonicalize --split-input-file %s | FileCheck %s
+// RUN: quantum-opt --scalarize-tensor-extracts --split-input-file %s | FileCheck %s --check-prefix=SHARED
 
 // The extract_slice + collapse_shape + extract chain produced when tracing
 // indexes a 1-D runtime tensor collapses to a single extract.
@@ -143,4 +144,53 @@ func.func @strided_slice_extract(%arg0: tensor<4x6xf64>, %i: index) -> f64 {
   %s = tensor.extract_slice %arg0[2, 1] [1, 3] [1, 2] : tensor<4x6xf64> to tensor<3xf64>
   %e = tensor.extract %s[%i] : tensor<3xf64>
   return %e : f64
+}
+
+// -----
+
+// Both inputs of the consumer come from the same computed tensor. Inlining
+// the consumer must not duplicate the shared producer, even before CSE.
+// SHARED-LABEL: @shared_producer
+// SHARED: %[[T:.*]] = linalg.generic
+// SHARED: math.exp
+// SHARED: linalg.yield
+// SHARED: tensor.extract %[[T]]
+// SHARED-NOT: math.exp
+// SHARED: math.sin
+// SHARED: math.cos
+// SHARED: arith.addf
+// SHARED: return
+#id = affine_map<(d0) -> (d0)>
+func.func @shared_producer(%x: tensor<2xf64>, %i: index) -> f64 {
+  %empty = tensor.empty() : tensor<2xf64>
+  %t = linalg.generic {indexing_maps = [#id, #id], iterator_types = ["parallel"]}
+      ins(%x : tensor<2xf64>) outs(%empty : tensor<2xf64>) {
+  ^bb0(%v: f64, %out: f64):
+    %e = math.exp %v : f64
+    linalg.yield %e : f64
+  } -> tensor<2xf64>
+  %u = linalg.generic {indexing_maps = [#id, #id, #id], iterator_types = ["parallel"]}
+      ins(%t, %t : tensor<2xf64>, tensor<2xf64>) outs(%empty : tensor<2xf64>) {
+  ^bb0(%a: f64, %b: f64, %out: f64):
+    %s = math.sin %a : f64
+    %c = math.cos %b : f64
+    %v = arith.addf %s, %c : f64
+    linalg.yield %v : f64
+  } -> tensor<2xf64>
+  %r = tensor.extract %u[%i] : tensor<2xf64>
+  return %r : f64
+}
+
+// -----
+
+// The upstream collapse pattern also handles groups with two non-unit
+// dimensions. A runtime flat index is split into the two source indices.
+// CHECK-LABEL: @extract_from_merged_dims
+// CHECK-SAME: (%[[SRC:[^:]+]]: tensor<2x3xf64>, %[[I:[^:]+]]: index)
+// CHECK: %[[IDX:[^:]+]]:2 = affine.delinearize_index %[[I]] into (2, 3)
+// CHECK: tensor.extract %[[SRC]][%[[IDX]]#0, %[[IDX]]#1]
+func.func @extract_from_merged_dims(%src: tensor<2x3xf64>, %i: index) -> f64 {
+  %flat = tensor.collapse_shape %src [[0, 1]] : tensor<2x3xf64> into tensor<6xf64>
+  %r = tensor.extract %flat[%i] : tensor<6xf64>
+  return %r : f64
 }
