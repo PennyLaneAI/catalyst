@@ -15,7 +15,6 @@
 #include "RecordingQuantumDevice.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <exception>
 #include <filesystem>
 #include <iterator>
@@ -25,80 +24,6 @@
 #include "Utils.hpp"
 
 namespace Catalyst::Runtime {
-namespace {
-
-int hexDigit(char value) {
-    if (value >= '0' && value <= '9') {
-        return value - '0';
-    }
-    value = static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
-    if (value >= 'a' && value <= 'f') {
-        return value - 'a' + 10;
-    }
-    return -1;
-}
-
-std::string percentDecode(const std::string &value) {
-    std::string decoded;
-    decoded.reserve(value.size());
-    for (size_t i = 0; i < value.size(); i++) {
-        if (value[i] == '%' && i + 2 < value.size()) {
-            const int high = hexDigit(value[i + 1]);
-            const int low = hexDigit(value[i + 2]);
-            if (high >= 0 && low >= 0) {
-                decoded.push_back(static_cast<char>((high << 4) | low));
-                i += 2;
-                continue;
-            }
-        }
-        decoded.push_back(value[i]);
-    }
-    return decoded;
-}
-
-std::string removeRecordingKwarg(const std::string &kwargs) {
-    const auto key_pos = kwargs.find("record_device_calls");
-    if (key_pos == std::string::npos) {
-        return kwargs;
-    }
-
-    const auto open = kwargs.rfind('{', key_pos);
-    const auto close = kwargs.find('}', key_pos);
-    const auto left_comma = kwargs.rfind(',', key_pos);
-    const auto right_comma = kwargs.find(',', key_pos);
-    if (open == std::string::npos || close == std::string::npos) {
-        return kwargs;
-    }
-    if (left_comma != std::string::npos && left_comma > open) {
-        const auto token_end =
-            right_comma != std::string::npos && right_comma < close ? right_comma : close;
-        auto result = kwargs;
-        result.erase(left_comma, token_end - left_comma);
-        return result;
-    }
-    if (right_comma != std::string::npos && right_comma < close) {
-        auto result = kwargs;
-        result.erase(open + 1, right_comma - open);
-        return result;
-    }
-    return "{}";
-}
-
-} // namespace
-
-DeviceKwargsSplit splitDeviceKwargs(const std::string &kwargs) {
-    DeviceKwargsSplit split;
-    auto map = parse_kwargs(kwargs);
-    auto it = map.find("record_device_calls");
-    if (it == map.end()) {
-        split.factory_kwargs = kwargs;
-        return split;
-    }
-
-    split.record_path = percentDecode(it->second);
-    split.factory_kwargs = removeRecordingKwarg(kwargs);
-    return split;
-}
 
 RecordingQuantumDevice::RecordingQuantumDevice(std::unique_ptr<QuantumDevice> inner,
                                                const std::string &record_path)

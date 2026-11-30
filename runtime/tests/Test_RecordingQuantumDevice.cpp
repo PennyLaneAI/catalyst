@@ -45,27 +45,6 @@ auto readFile(const std::string &path) -> std::string {
 
 } // namespace
 
-TEST_CASE("splitDeviceKwargs peels record_device_calls from factory kwargs",
-          "[RecordingQuantumDevice]") {
-    auto none = splitDeviceKwargs("{'track_resources': True}");
-    CHECK(none.record_path.empty());
-    CHECK(none.factory_kwargs == "{'track_resources': True}");
-
-    auto only = splitDeviceKwargs("{'record_device_calls': '/tmp/resources.json'}");
-    CHECK(only.record_path == "/tmp/resources.json");
-    CHECK(only.factory_kwargs == "{}");
-
-    auto mixed = splitDeviceKwargs(
-        "{'track_resources': True, 'record_device_calls': '/tmp/resources.json'}");
-    CHECK(mixed.record_path == "/tmp/resources.json");
-    CHECK(mixed.factory_kwargs.find("record_device_calls") == std::string::npos);
-    CHECK(mixed.factory_kwargs.find("track_resources") != std::string::npos);
-
-    auto encoded =
-        splitDeviceKwargs("{'record_device_calls': '/tmp/resources%20with%2Cpunctuation.json'}");
-    CHECK(encoded.record_path == "/tmp/resources with,punctuation.json");
-}
-
 TEST_CASE("RecordingQuantumDevice reuses NullQubit resource tracking", "[RecordingQuantumDevice]") {
     auto path = uniqueTempFile("forward");
     {
@@ -111,18 +90,18 @@ TEST_CASE("RecordingQuantumDevice replaces an existing record file", "[Recording
     CHECK(resources.find("\"Hadamard\": 1") != std::string::npos);
 }
 
-TEST_CASE("device kwargs select wrapped vs raw pooled devices", "[RecordingQuantumDevice]") {
+TEST_CASE("tracking file selects wrapped vs raw pooled devices", "[RecordingQuantumDevice]") {
     auto path = uniqueTempFile("pool");
     {
         ExecutionContext ctx;
-        auto wrapped = ctx.getOrCreateDevice("null.qubit", "null_qubit",
-                                             "{'record_device_calls': '" + path + "'}", false);
+        auto wrapped = ctx.getOrCreateDevice(std::string{"null.qubit"}, std::string{"null_qubit"},
+                                             std::string{}, false, path);
         REQUIRE(wrapped);
         wrapped->getQuantumDevicePtr()->AllocateQubits(1);
         ctx.deactivateDevice(wrapped.get());
 
         auto wrapped_again = ctx.getOrCreateDevice(
-            "null.qubit", "null_qubit", "{'record_device_calls': '" + path + "'}", false);
+            std::string{"null.qubit"}, std::string{"null_qubit"}, std::string{}, false, path);
         CHECK(wrapped_again.get() == wrapped.get());
         ctx.deactivateDevice(wrapped_again.get());
 
@@ -135,16 +114,15 @@ TEST_CASE("device kwargs select wrapped vs raw pooled devices", "[RecordingQuant
     CHECK(resources.find("\"total_allocations\": 1") != std::string::npos);
 }
 
-TEST_CASE("CAPI device_init records NullQubit resources for a wrapped device",
+TEST_CASE("CAPI device_init records NullQubit resources for a tracking file",
           "[RecordingQuantumDevice]") {
-    auto path = uniqueTempFile("capi");
+    auto path = uniqueTempFile("capi with, punctuation");
     __catalyst__rt__initialize(nullptr);
 
     std::string rtd_lib = "null.qubit";
     std::string rtd_name = "null_qubit";
-    std::string rtd_kwargs = "{'record_device_calls': '" + path + "'}";
-    __catalyst__rt__device_init((int8_t *)rtd_lib.c_str(), (int8_t *)rtd_name.c_str(),
-                                (int8_t *)rtd_kwargs.c_str(), 0, false);
+    __catalyst__rt__device_init((int8_t *)rtd_lib.c_str(), (int8_t *)rtd_name.c_str(), nullptr, 0,
+                                false, (int8_t *)path.c_str());
 
     QUBIT *q0 = __catalyst__rt__qubit_allocate();
     __catalyst__qis__Hadamard(q0, NO_MODIFIERS);

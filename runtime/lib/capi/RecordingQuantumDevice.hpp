@@ -24,13 +24,6 @@ namespace Catalyst::Runtime {
 
 struct ResourceTracker;
 
-struct DeviceKwargsSplit {
-    std::string factory_kwargs;
-    std::string record_path;
-};
-
-DeviceKwargsSplit splitDeviceKwargs(const std::string &kwargs);
-
 class RecordingQuantumDevice final : public QuantumDevice {
   private:
     std::unique_ptr<QuantumDevice> inner_;

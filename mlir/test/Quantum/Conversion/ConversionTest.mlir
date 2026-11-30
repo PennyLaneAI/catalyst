@@ -44,7 +44,7 @@ func.func @finalize() {
 
 // -----
 
-// CHECK: llvm.func @__catalyst__rt__device_init(!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1 {llvm.zeroext})
+// CHECK: llvm.func @__catalyst__rt__device_init(!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1 {llvm.zeroext}, !llvm.ptr)
 
 // CHECK-LABEL: @device
 func.func @device() {
@@ -62,7 +62,8 @@ func.func @device() {
     // CHECK: [[d3:%.+]] = llvm.mlir.addressof @"{my_attr: my_attr_value}" : !llvm.ptr
     // CHECK: [[d4:%.+]] = llvm.getelementptr inbounds [[d3]][0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.array<25 x i8>
     // CHECK: [[false:%.+]] = llvm.mlir.constant(false) : i1
-    // CHECK: llvm.call @__catalyst__rt__device_init([[d1]], [[b1]], [[d4]], [[shots]], [[false]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1) -> ()
+    // CHECK: [[null:%.+]] = llvm.mlir.zero : !llvm.ptr
+    // CHECK: llvm.call @__catalyst__rt__device_init([[d1]], [[b1]], [[d4]], [[shots]], [[false]], [[null]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1, !llvm.ptr) -> ()
     %shots = llvm.mlir.constant(1000 : i64) : i64
     quantum.device shots(%shots) ["rtd_lightning.so", "lightning.qubit", "{my_attr: my_attr_value}"]
 
@@ -73,7 +74,7 @@ func.func @device() {
     // CHECK: [[e4:%.+]] = llvm.mlir.addressof @"{my_other_attr: my_other_attr_value}" : !llvm.ptr
     // CHECK: [[e5:%.+]] = llvm.getelementptr inbounds [[e4]][0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.array<37 x i8>
     // CHECK: [[false:%.+]] = llvm.mlir.constant(false) : i1
-    // CHECK: llvm.call @__catalyst__rt__device_init([[e1]], [[e3]], [[e5]], [[shots]], [[false]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1) -> ()
+    // CHECK: llvm.call @__catalyst__rt__device_init([[e1]], [[e3]], [[e5]], [[shots]], [[false]], {{%.+}}) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1, !llvm.ptr) -> ()
 
     quantum.device shots(%shots) ["rtd_lightning.so", "lightning.kokkos", "{my_other_attr: my_other_attr_value}"]
 
@@ -85,12 +86,17 @@ func.func @device() {
     // CHECK: [[d4:%.+]] = llvm.getelementptr inbounds [[d3]][0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.array<41 x i8>
     // CHECK: [[zero_shots:%.+]] = llvm.mlir.constant(0 : i64) : i64
     // CHECK: [[false:%.+]] = llvm.mlir.constant(false) : i1
-    // CHECK: llvm.call @__catalyst__rt__device_init([[d1]], [[b1]], [[d4]], [[zero_shots]], [[false]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1) -> ()
+    // CHECK: llvm.call @__catalyst__rt__device_init([[d1]], [[b1]], [[d4]], [[zero_shots]], [[false]], {{%.+}}) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1, !llvm.ptr) -> ()
     quantum.device ["rtd_lightning.so", "lightning.qubit", "{my_noshots_attr: my_noshots_attr_value}"]
 
     // CHECK: [[true:%.+]] = llvm.mlir.constant(true) : i1
-    // CHECK: llvm.call @__catalyst__rt__device_init({{%.+}}, {{%.+}}, {{%.+}}, {{%.+}}, [[true]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1) -> ()
+    // CHECK: llvm.call @__catalyst__rt__device_init({{%.+}}, {{%.+}}, {{%.+}}, {{%.+}}, [[true]], {{%.+}}) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1, !llvm.ptr) -> ()
     quantum.device ["blah.so", "blah.qubit", ""] {auto_qubit_management}
+
+    // CHECK: [[f0:%.+]] = llvm.mlir.addressof @"/tmp/resources.json" : !llvm.ptr
+    // CHECK: [[f1:%.+]] = llvm.getelementptr inbounds [[f0]][0, 0] : (!llvm.ptr) -> !llvm.ptr, !llvm.array<20 x i8>
+    // CHECK: llvm.call @__catalyst__rt__device_init({{%.+}}, {{%.+}}, {{%.+}}, {{%.+}}, {{%.+}}, [[f1]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i1, !llvm.ptr) -> ()
+    quantum.device ["blah.so", "blah.qubit", "", "/tmp/resources.json"]
 
     return
 }

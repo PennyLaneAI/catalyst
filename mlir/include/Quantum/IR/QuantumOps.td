@@ -66,23 +66,25 @@ def DeviceInitOp : Quantum_Op<"device"> {
         UnitAttr:$auto_qubit_management,
         StrAttr:$lib,
         StrAttr:$device_name,
-        StrAttr:$kwargs
+        StrAttr:$kwargs,
+        OptionalAttr<StrAttr>:$tracking_file
     );
 
     let assemblyFormat = [{
-      (`shots` `(` $shots^ `)`)? `[` $lib `,` $device_name `,` $kwargs `]` attr-dict
+      (`shots` `(` $shots^ `)`)? `[` $lib `,` $device_name `,` $kwargs (`,` $tracking_file^)? `]` attr-dict
     }];
 
     let builders = [
         OpBuilder<
         // Convenience builder for a device not in automatic qubit management mode
         (ins
-             "mlir::Value":$shots,
-             "mlir::StringAttr":$lib,
-             "mlir::StringAttr":$device_name,
-             "mlir::StringAttr":$kwargs
+            "mlir::Value":$shots,
+            "mlir::StringAttr":$lib,
+            "mlir::StringAttr":$device_name,
+            "mlir::StringAttr":$kwargs,
+            CArg<"mlir::StringAttr", "{}">:$tracking_file
         ),[{
-            DeviceInitOp::build($_builder, $_state, shots, false, lib, device_name, kwargs);
+            DeviceInitOp::build($_builder, $_state, shots, false, lib, device_name, kwargs, tracking_file);
         }]>,
     ];
 }

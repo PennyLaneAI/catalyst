@@ -71,8 +71,10 @@ std::vector<bool> getModifiersControlledValues(const Modifiers *modifiers) {
  * to the new initialized device pointer.
  */
 [[nodiscard]] bool initRTDevicePtr(std::string_view rtd_lib, std::string_view rtd_name,
-                                   std::string_view rtd_kwargs, bool auto_qubit_management) {
-    auto &&device = CTX->getOrCreateDevice(rtd_lib, rtd_name, rtd_kwargs, auto_qubit_management);
+                                   std::string_view rtd_kwargs, bool auto_qubit_management,
+                                   std::string_view tracking_file) {
+    auto &&device =
+        CTX->getOrCreateDevice(rtd_lib, rtd_name, rtd_kwargs, auto_qubit_management, tracking_file);
     if (device) {
         RTD_PTR = device.get();
         return RTD_PTR ? true : false;
@@ -240,7 +242,8 @@ double __catalyst__rt__random_double() {
 }
 
 static int __catalyst__rt__device_init__impl(int8_t *rtd_lib, int8_t *rtd_name, int8_t *rtd_kwargs,
-                                             int64_t shots, bool auto_qubit_management) {
+                                             int64_t shots, bool auto_qubit_management,
+                                             int8_t *tracking_file) {
     // Device library cannot be a nullptr
     RT_FAIL_IF(!rtd_lib, "Invalid device library");
     RT_FAIL_IF(!CTX, "Invalid use of the global driver before initialization");
@@ -249,8 +252,9 @@ static int __catalyst__rt__device_init__impl(int8_t *rtd_lib, int8_t *rtd_name, 
 
     const std::vector<std::string_view> args{
         reinterpret_cast<char *>(rtd_lib), (rtd_name ? reinterpret_cast<char *>(rtd_name) : ""),
-        (rtd_kwargs ? reinterpret_cast<char *>(rtd_kwargs) : "")};
-    RT_FAIL_IF(!initRTDevicePtr(args[0], args[1], args[2], auto_qubit_management),
+        (rtd_kwargs ? reinterpret_cast<char *>(rtd_kwargs) : ""),
+        (tracking_file ? reinterpret_cast<char *>(tracking_file) : "")};
+    RT_FAIL_IF(!initRTDevicePtr(args[0], args[1], args[2], auto_qubit_management, args[3]),
                "Failed initialization of the backend device");
     getQuantumDevicePtr()->SetDeviceShots(shots);
     if (CTX->getDeviceRecorderStatus()) {
@@ -260,9 +264,9 @@ static int __catalyst__rt__device_init__impl(int8_t *rtd_lib, int8_t *rtd_name, 
 }
 
 void __catalyst__rt__device_init(int8_t *rtd_lib, int8_t *rtd_name, int8_t *rtd_kwargs,
-                                 int64_t shots, bool auto_qubit_management) {
+                                 int64_t shots, bool auto_qubit_management, int8_t *tracking_file) {
     timer::timer(__catalyst__rt__device_init__impl, "device_init", /* add_endl */ true, rtd_lib,
-                 rtd_name, rtd_kwargs, shots, auto_qubit_management);
+                 rtd_name, rtd_kwargs, shots, auto_qubit_management, tracking_file);
 }
 
 static int __catalyst__rt__device_release__impl() {

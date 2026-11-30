@@ -194,6 +194,7 @@ class RTDevice {
     std::string rtd_name;
     std::string rtd_kwargs;
     bool auto_qubit_management;
+    std::string tracking_file;
 
     std::unique_ptr<SharedLibraryManager> rtd_dylib{nullptr};
     std::unique_ptr<QuantumDevice> rtd_qdevice{nullptr};
@@ -232,16 +233,19 @@ class RTDevice {
 
   public:
     explicit RTDevice(std::string _rtd_lib, std::string _rtd_name = {},
-                      std::string _rtd_kwargs = {}, bool _auto_qubit_management = false)
+                      std::string _rtd_kwargs = {}, bool _auto_qubit_management = false,
+                      std::string _tracking_file = {})
         : rtd_lib(std::move(_rtd_lib)), rtd_name(std::move(_rtd_name)),
-          rtd_kwargs(std::move(_rtd_kwargs)), auto_qubit_management(_auto_qubit_management) {
+          rtd_kwargs(std::move(_rtd_kwargs)), auto_qubit_management(_auto_qubit_management),
+          tracking_file(std::move(_tracking_file)) {
         _pl2runtime_device_info(rtd_lib, rtd_name);
     }
 
     explicit RTDevice(std::string_view _rtd_lib, std::string_view _rtd_name,
-                      std::string_view _rtd_kwargs, bool _auto_qubit_management)
+                      std::string_view _rtd_kwargs, bool _auto_qubit_management,
+                      std::string_view _tracking_file = {})
         : rtd_lib(_rtd_lib), rtd_name(_rtd_name), rtd_kwargs(_rtd_kwargs),
-          auto_qubit_management(_auto_qubit_management) {
+          auto_qubit_management(_auto_qubit_management), tracking_file(_tracking_file) {
         _pl2runtime_device_info(rtd_lib, rtd_name);
     }
 
@@ -254,7 +258,8 @@ class RTDevice {
     auto operator==(const RTDevice &other) const -> bool {
         return (this->rtd_lib == other.rtd_lib && this->rtd_name == other.rtd_name) &&
                this->rtd_kwargs == other.rtd_kwargs &&
-               this->auto_qubit_management == other.auto_qubit_management;
+               this->auto_qubit_management == other.auto_qubit_management &&
+               this->tracking_file == other.tracking_file;
     }
 
     [[nodiscard]] auto getQuantumDevicePtr() -> const std::unique_ptr<QuantumDevice> & {
@@ -265,14 +270,13 @@ class RTDevice {
         rtd_dylib = std::make_unique<SharedLibraryManager>(rtd_lib);
         std::string factory_name{rtd_name + "Factory"};
         void *f_ptr = rtd_dylib->getSymbol(factory_name);
-        auto split = splitDeviceKwargs(rtd_kwargs);
         rtd_qdevice = std::unique_ptr<QuantumDevice>(
-            (f_ptr != nullptr) ? reinterpret_cast<decltype(GenericDeviceFactory) *>(f_ptr)(
-                                     split.factory_kwargs.c_str())
-                               : nullptr);
-        if (rtd_qdevice && !split.record_path.empty()) {
+            (f_ptr != nullptr)
+                ? reinterpret_cast<decltype(GenericDeviceFactory) *>(f_ptr)(rtd_kwargs.c_str())
+                : nullptr);
+        if (rtd_qdevice && !tracking_file.empty()) {
             rtd_qdevice =
-                std::make_unique<RecordingQuantumDevice>(std::move(rtd_qdevice), split.record_path);
+                std::make_unique<RecordingQuantumDevice>(std::move(rtd_qdevice), tracking_file);
         }
         return rtd_qdevice;
     }
@@ -293,7 +297,8 @@ class RTDevice {
     friend std::ostream &operator<<(std::ostream &os, const RTDevice &device) {
         os << "RTD, name: " << device.rtd_name << " lib: " << device.rtd_lib
            << " kwargs: " << device.rtd_kwargs
-           << "auto_qubit_management: " << device.auto_qubit_management;
+           << "auto_qubit_management: " << device.auto_qubit_management
+           << " tracking_file: " << device.tracking_file;
         return os;
     }
 };
@@ -356,12 +361,13 @@ class ExecutionContext final {
     }
 
     [[nodiscard]] auto getOrCreateDevice(std::string_view rtd_lib, std::string_view rtd_name,
-                                         std::string_view rtd_kwargs, bool auto_qubit_management)
+                                         std::string_view rtd_kwargs, bool auto_qubit_management,
+                                         std::string_view tracking_file = {})
         -> const std::shared_ptr<RTDevice> & {
         std::lock_guard<std::mutex> lock(pool_mu);
 
-        auto device =
-            std::make_shared<RTDevice>(rtd_lib, rtd_name, rtd_kwargs, auto_qubit_management);
+        auto device = std::make_shared<RTDevice>(rtd_lib, rtd_name, rtd_kwargs,
+                                                 auto_qubit_management, tracking_file);
 
         const size_t key = device_pool.size();
         for (size_t i = 0; i < key; i++) {
@@ -388,10 +394,11 @@ class ExecutionContext final {
 
     [[nodiscard]] auto
     getOrCreateDevice(const std::string &rtd_lib, const std::string &rtd_name = {},
-                      const std::string &rtd_kwargs = {}, bool auto_qubit_management = false)
-        -> const std::shared_ptr<RTDevice> & {
+                      const std::string &rtd_kwargs = {}, bool auto_qubit_management = false,
+                      const std::string &tracking_file = {}) -> const std::shared_ptr<RTDevice> & {
         return getOrCreateDevice(std::string_view{rtd_lib}, std::string_view{rtd_name},
-                                 std::string_view{rtd_kwargs}, auto_qubit_management);
+                                 std::string_view{rtd_kwargs}, auto_qubit_management,
+                                 std::string_view{tracking_file});
     }
 
     [[nodiscard]] auto getDevice(size_t device_key) -> const std::shared_ptr<RTDevice> & {

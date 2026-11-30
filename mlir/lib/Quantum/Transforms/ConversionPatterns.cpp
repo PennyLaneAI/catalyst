@@ -233,7 +233,8 @@ struct DeviceInitOpPattern : public OpConversionPattern<DeviceInitOp> {
         MLIRContext *ctx = this->getContext();
         ModuleOp mod = op->getParentOfType<ModuleOp>();
 
-        StringRef qirName = "__catalyst__rt__device_init"; // (int8_t *, int8_t *, int8_t *) -> void
+        // (int8_t *, int8_t *, int8_t *, int64_t, bool, int8_t *) -> void
+        StringRef qirName = "__catalyst__rt__device_init";
 
         Type charPtrType = LLVM::LLVMPointerType::get(rewriter.getContext());
         Type int64Type = IntegerType::get(rewriter.getContext(), 64);
@@ -243,7 +244,8 @@ struct DeviceInitOpPattern : public OpConversionPattern<DeviceInitOp> {
                                                          /* rtd_name = */ charPtrType,
                                                          /* rtd_kwargs = */ charPtrType,
                                                          /* shots = */ int64Type,
-                                                         /*auto_qubit_management = */ int1Type});
+                                                         /*auto_qubit_management = */ int1Type,
+                                                         /* tracking_file = */ charPtrType});
         LLVM::LLVMFuncOp fnDecl = catalyst::ensureFunctionDeclaration<LLVM::LLVMFuncOp>(
             rewriter, op, qirName, qirSignature);
 
@@ -271,6 +273,17 @@ struct DeviceInitOpPattern : public OpConversionPattern<DeviceInitOp> {
         Value autoQubitManagement = LLVM::ConstantOp::create(rewriter, loc, rewriter.getI1Type(),
                                                              op.getAutoQubitManagement());
         operands.push_back(autoQubitManagement);
+
+        Value trackingFile;
+        if (auto trackingFileAttr = op.getTrackingFileAttr()) {
+            auto tracking_file = trackingFileAttr.str();
+            trackingFile =
+                getGlobalString(loc, rewriter, tracking_file,
+                                StringRef(tracking_file.c_str(), tracking_file.length() + 1), mod);
+        } else {
+            trackingFile = LLVM::ZeroOp::create(rewriter, loc, charPtrType);
+        }
+        operands.push_back(trackingFile);
 
         LLVM::CallOp::create(rewriter, loc, fnDecl, operands);
 

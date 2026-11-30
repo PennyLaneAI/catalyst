@@ -151,7 +151,7 @@ class DeviceInitOp(IRDLOperation):
     name = "quantum.device"
 
     assembly_format = """
-        (`shots` `(` $shots^ `)`)? `[` $lib `,` $device_name `,` $kwargs `]` attr-dict
+        (`shots` `(` $shots^ `)`)? `[` $lib `,` $device_name `,` $kwargs (`,` $tracking_file^)? `]` attr-dict
     """
 
     irdl_options = (ParsePropInAttrDict(),)
@@ -165,6 +165,8 @@ class DeviceInitOp(IRDLOperation):
     device_name = prop_def(StringAttr)
 
     kwargs = prop_def(StringAttr)
+
+    tracking_file = opt_prop_def(StringAttr)
 
 
 @irdl_op_definition

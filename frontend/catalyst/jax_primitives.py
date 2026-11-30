@@ -1254,7 +1254,9 @@ def _zne_lowering(ctx, *args, folding, jaxpr, fn):
 # device_init
 #
 @device_init_p.def_abstract_eval
-def _device_init_abstract_eval(shots, auto_qubit_management, rtd_lib, rtd_name, rtd_kwargs):
+def _device_init_abstract_eval(
+    shots, auto_qubit_management, rtd_lib, rtd_name, rtd_kwargs, tracking_file=None
+):
     return ()
 
 
@@ -1266,6 +1268,7 @@ def _device_init_lowering(
     rtd_lib,
     rtd_name,
     rtd_kwargs,
+    tracking_file=None,
 ):
     ctx = jax_ctx.module_context.context
     ctx.allow_unregistered_dialects = True
@@ -1277,6 +1280,7 @@ def _device_init_lowering(
         ir.StringAttr.get(rtd_kwargs),
         shots=shots_value,
         auto_qubit_management=auto_qubit_management,
+        tracking_file=ir.StringAttr.get(tracking_file) if tracking_file is not None else None,
     )
 
     return ()
