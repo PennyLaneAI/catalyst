@@ -272,11 +272,12 @@ Each round's request and reply travel as a **frame**, written into a slot of a r
 receiving side: over RDMA in the receiver's registered memory, over ``memcpy`` in the
 coprocessor's own memory. A ring has ``frame_slots`` slots, 256 unless a node's backend config sets
 ``frame_slots=<n>``, a power of two, which the compiler then passes to every node; FPGA controllers
-are only tested with 256. ``hsb_hwhs`` always uses one slot, so the request after a lost one lands
-where the coprocessor polls. Round ``n`` uses slot ``n mod frame_slots``. Over RDMA, ends whose frame
-configs differ fail to connect. Every transport carries the same two frame layouts, BL16 and BLV, and
-the compiler picks one per placement from its
-message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and BLV otherwise.
+are only tested with 256. ``hsb_hwhs`` uses one slot for the frames a coprocessor polls, so the
+request after a lost one lands where the coprocessor polls (see `CUQR frames`_). Round ``n`` uses
+slot ``n mod frame_slots``. Over RDMA, ends whose frame configs differ fail to connect. Every
+transport carries the same two frame layouts, BL16 and BLV, and the compiler picks one per placement
+from its message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and BLV
+otherwise.
 A node's backend config can ask for a layout instead with ``frame=bl16``, ``frame=blv`` or
 ``frame=cuqr``, cudaq-realtime's RPC format (see `CUQR frames`_). As with ``frame_slots``, the
 compiler passes it to every node, and checks that the selected backends carry it.
@@ -352,9 +353,9 @@ CUQR frames
 -----------
 
 CUQR is cudaq-realtime's RPC format, the one an NVQLink FPGA and a cudaq-realtime host exchange.
-``cpu_verbs`` and ``gpu_verbs`` carry it, and ``frame=cuqr`` in a node's config selects it; the
-compiler never picks it from message sizes. For example, a CPU controller and a GPU coprocessor
-exchanging CUQR frames:
+``cpu_verbs``, ``gpu_verbs`` and ``hsb_hwhs`` carry it, and ``frame=cuqr`` in a node's config
+selects it; the compiler never picks it from message sizes. For example, a CPU controller and a GPU
+coprocessor exchanging CUQR frames:
 
 .. code-block:: python
 
@@ -378,6 +379,22 @@ A CUQR frame has no word written last. The sender writes it by RDMA write with i
 immediate's low 12 bits naming the slot, so a ring has at most 4096 slots. The receiver keeps one
 receive request posted per slot and takes each arrival from its receive completion queue. A
 coprocessor writes its reply into the slot its request arrived in, and only echoes ``request_id``.
+``hsb_hwhs`` writes each request whole in one 64 B write, so a ``cpu_verbs`` coprocessor facing it
+polls a one-slot ring for the ``request_id`` instead, as for BL16. A ``gpu_verbs`` coprocessor
+takes each request by write with immediate, into a ring of ``frame_slots`` slots: its backend adds
+``hsb_imm=1`` to its config, which ``cpu_verbs`` refuses.
+
+.. code-block:: python
+
+    dev = qp.Backline(
+        controller=qp.Controller(
+            ..., hardware="fpga", backend="hsb_hwhs", init_args={"config": "frame=cuqr"}
+        ),
+        coprocessors=[
+            qp.Coprocessor(..., hardware="cpu", init_args={"config": "dev=mlx5_0;gid=3;peer=hsb"})
+        ],
+        transport="rdma",
+    )
 
 **Not optimized on gpu_verbs.** A GPU kernel cannot read a completion queue, so a host thread relays
 each arrival to the kernel through a flag in host memory, adding about 1 µs per round trip on an
@@ -388,7 +405,8 @@ FPGA controllers
 
 ``hwhs``, ``hsb_hwhs`` and ``balboa_hwhs`` drive an engine in the FPGA of an AMD VPK120, next to
 the network IP core that carries the RDMA traffic. Each one needs the board booted from its own
-image. The controller runs as root on the board and currently supports only BL16 frames.
+image. The controller runs as root on the board. ``hwhs`` and ``balboa_hwhs`` carry BL16 frames,
+and ``hsb_hwhs`` BL16 and CUQR frames.
 
 ``hwhs``
     The ERNIC image, with AMD's ERNIC as the network IP core. The controller opens ``/dev/xib0``

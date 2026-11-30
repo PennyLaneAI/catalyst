@@ -68,9 +68,9 @@ class TransportBackend:
         hardware: The node hardware it runs on: ``"cpu"``, ``"gpu"`` or ``"fpga"``.
         roles: The roles it provides, ``"controller"`` and/or ``"coprocessor"``.
         frame_modes: The frame layouts it speaks: ``"bl16"``, the 16 B frame, carries messages of up
-            to 8 B, and ``"blv"`` larger ones, so a backend with a larger limit must list ``"blv"``;
-            ``"cuqr"`` is cudaq-realtime's RPC format, which a node's config asks for with
-            ``frame=cuqr``.
+            to 8 B, and ``"blv"`` larger ones; ``"cuqr"`` is cudaq-realtime's RPC format, which a
+            node's config asks for with ``frame=cuqr``. A backend with a larger limit must list
+            ``"blv"`` or ``"cuqr"``.
         max_payload_bytes: The largest request it carries per message, ``None`` for no limit.
         max_reply_bytes: The largest reply it carries per message, ``None`` for no limit.
         default: Whether it is picked for its transport and hardware without being named. A node
@@ -88,12 +88,13 @@ class TransportBackend:
 
     def __post_init__(self):
         limits = (self.max_payload_bytes, self.max_reply_bytes)
-        if "blv" not in self.frame_modes and any(
+        if not {"blv", "cuqr"} & set(self.frame_modes) and any(
             limit is None or limit > _BL16_PAYLOAD_BYTES for limit in limits
         ):
             raise ValueError(
                 f"transport backend {self.name!r} carries messages over {_BL16_PAYLOAD_BYTES} B, "
-                f"which travel in 'blv' frames, but its frame_modes are {list(self.frame_modes)}"
+                f"which travel in 'blv' or 'cuqr' frames, but its frame_modes are "
+                f"{list(self.frame_modes)}"
             )
 
 
@@ -118,7 +119,16 @@ _REGISTRY: list[TransportBackend] = [
     ),
     TransportBackend("hwhs", "rdma", "fpga", ("controller",)),
     TransportBackend("fpga_verbs", "rdma", "fpga", ("controller",), default=False),
-    TransportBackend("hsb_hwhs", "rdma", "fpga", ("controller",), default=False),
+    TransportBackend(
+        "hsb_hwhs",
+        "rdma",
+        "fpga",
+        ("controller",),
+        frame_modes=("bl16", "cuqr"),
+        max_payload_bytes=40,
+        max_reply_bytes=40,
+        default=False,
+    ),
     TransportBackend("balboa_hwhs", "rdma", "fpga", ("controller",), default=False),
     TransportBackend(
         "memcpy",
@@ -596,10 +606,11 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
     Messages of up to 8 B travel in the 16 B frame (BL16), which needs no entries, so such programs
     compile as before. Larger ones travel in BLV frames sized for the larger message, written as
     ``frame=blv;frame_payload=<bytes>``. A node's config can ask for a layout instead with
-    ``frame=bl16``, ``frame=blv`` or ``frame=cuqr``, cudaq-realtime's RPC format; the compiler
-    never picks CUQR itself. Like ``frame_slots=<n>``, which sets the ring's slot count (256
-    otherwise, a power of two), the layout one node asks for is passed to every node. Nodes given an
-    explicit ``backend_lib`` are taken at their word; the runtime checks them.
+    ``frame=bl16``, ``frame=blv`` or ``frame=cuqr``, cudaq-realtime's RPC format, which the HSB
+    board speaks; the compiler never picks CUQR itself. Like ``frame_slots=<n>``, which sets the
+    ring's slot count (256 otherwise, a power of two), the layout one node asks for is passed to
+    every node. Nodes given an explicit ``backend_lib`` are taken at their word; the runtime checks
+    them.
 
     Raises:
         CompileError: If a node's config sets ``frame_payload`` or an unknown ``frame``, nodes ask
@@ -658,9 +669,12 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
             transport, node.hardware, role, in_bytes, out_bytes, getattr(node, "backend", None)
         )
         if mode not in backend.frame_modes:
+            hint = ""
+            if requested == "auto" and "cuqr" in backend.frame_modes:
+                hint = f"; set frame=cuqr in a node's config to send {largest} B messages as CUQR"
             raise CompileError(
                 f"backline {role} backend {backend.name!r} carries {list(backend.frame_modes)} "
-                f"frames, but this placement needs {mode!r} frames"
+                f"frames, but this placement needs {mode!r} frames{hint}"
             )
     config = {}
     if slots and (count := slots.pop()) != _DEFAULT_FRAME_SLOTS:

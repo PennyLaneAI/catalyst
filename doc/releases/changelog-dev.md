@@ -18,7 +18,8 @@
   the new `balboa_hwhs` controller backend. Its coprocessors face BALBOA with `peer=balboa`.
   [(#3469)](https://github.com/PennyLaneAI/catalyst/pull/3469)
 
-* Backline's `cpu_verbs` and `gpu_verbs` backends speak cudaq-realtime's RPC format, CUQR.
+* Backline speaks cudaq-realtime's RPC format, CUQR, on `cpu_verbs`, `gpu_verbs` and the
+  `hsb_hwhs` controller, which writes CUQR requests the way an NVQLink FPGA does.
   `frame=cuqr` in a node's backend config selects it.
   [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
 
