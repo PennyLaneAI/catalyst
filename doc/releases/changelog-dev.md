@@ -22,6 +22,7 @@
   `hsb_hwhs` controller, which writes CUQR requests the way an NVQLink FPGA does.
   `frame=cuqr` in a node's backend config selects it.
   [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
+  [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
 
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
