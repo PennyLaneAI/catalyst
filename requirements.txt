@@ -35,7 +35,7 @@ nbmake
 filecheck
 
 # optional rt/test dependencies
-# Temporary: install compatible Kokkos with bin/install-lightning-kokkos.sh.
+# pennylane-lightning-kokkos is installed via setup.py/.dep-versions from TestPyPI.
 # Braket integration is paused until its plugin supports PennyLane2.
 pydot # Graph visualization backend requirement
 matplotlib # Graph visualization frontend requirement
