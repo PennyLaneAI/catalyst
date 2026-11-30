@@ -24,6 +24,10 @@
   [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
   [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
 
+* Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA's GPU sends each reply
+  itself through the NIC's BlueFlame register `gpu_send=0` in the coprocessor's
+  config leaves the replies to the host.
+
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
   PennyLane's

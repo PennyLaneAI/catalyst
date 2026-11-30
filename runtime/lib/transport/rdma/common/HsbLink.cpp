@@ -143,15 +143,21 @@ void HsbLink::post_recv() {
     TP_CHECK(rc == 0, "hsb: ibv_post_recv rc=%d (%s)", rc, std::strerror(rc));
 }
 
-void HsbLink::reap_send() {
+bool HsbLink::retire_send() {
     ibv_wc wc{};
     const int n = ibv_poll_cq(cq_->get(), 1, &wc);
     TP_CHECK(n >= 0, "hsb: ibv_poll_cq (send) rc=%d", n);
     if (n == 0) {
-        return;
+        return false;
     }
     TP_CHECK(wc.status == IBV_WC_SUCCESS, "hsb: send completion %s", ibv_wc_status_str(wc.status));
-    inflight_ -= SIGNAL_EVERY;
+    return true;
+}
+
+void HsbLink::reap_send() {
+    if (retire_send()) {
+        inflight_ -= SIGNAL_EVERY;
+    }
 }
 
 template void HsbLink::post<frame::Mode::BL16>(std::uint32_t);

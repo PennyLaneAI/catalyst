@@ -399,6 +399,9 @@ takes each request by write with immediate, into a ring of ``frame_slots`` slots
 **Not optimized on gpu_verbs.** A GPU kernel cannot read a completion queue, so a host thread relays
 each arrival to the kernel through a flag in host memory, adding about 1 µs per round trip on an
 MI210. The kernel takes the slots in order, so on ``gpu_verbs`` a lost request stops the session.
+A kernel that sends its own replies to ``hsb_hwhs`` (see `FPGA controllers`_) reads the 32 B
+frame of an 8 B payload whole instead, takes its ``request_id``, which the controller sets to the
+round, as the seq, and answers a longer request with ``status`` 1.
 
 FPGA controllers
 ----------------
@@ -418,6 +421,10 @@ and ``hsb_hwhs`` BL16 and CUQR frames.
     address. A coprocessor that polls the ring takes a request once its seq (BL16's ``seq_num``,
     CUQR's ``request_id``, at byte 12) changes, though a CUQR payload lies after it. That relies on
     HSB writing each frame in one 64 B write into a 128 B slot, which lands whole as one cache line.
+    On an NVIDIA GPU of compute capability 9.0 or later, a ``gpu_verbs`` kernel sends each reply
+    itself through the NIC's BlueFlame register when the payloads are 8 B. That is tested with one
+    request in flight, as ``hsb_hwhs`` sends them. ``gpu_send=0`` in the coprocessor's config
+    leaves the replies to the host.
 ``balboa_hwhs``
     The BALBOA image, with ETH Zurich's `BALBOA`_ as the network IP core.
     In the coprocessor's config, set ``peer=balboa`` and set ``gid=`` to the RoCE v2 GID of its

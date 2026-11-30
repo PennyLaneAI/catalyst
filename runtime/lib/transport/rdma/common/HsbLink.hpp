@@ -82,6 +82,13 @@ class HsbLink final : public PeerLink {
     /// immediate names. Takes one receive completion and reposts its receive.
     bool arrived(std::uint32_t &slot);
 
+    /// The queue pair, for a session whose GPU posts the replies on it.
+    ibv_qp *verbs_qp() const { return qp_->get(); }
+    /// Bytes each reply carries.
+    std::uint32_t reply_bytes() const { return fpga_.reply_bytes; }
+    /// Take a send completion, if one is there; replies ask for one every SIGNAL_EVERY.
+    bool retire_send();
+
   private:
     void reap_send();
     void post_recv();
