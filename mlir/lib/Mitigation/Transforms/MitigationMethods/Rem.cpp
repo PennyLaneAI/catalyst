@@ -14,6 +14,10 @@
 
 #include "Rem.hpp"
 
+#include "llvm/Support/Casting.h"
+#include "llvm/Support/Debug.h"
+#include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/raw_ostream.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
@@ -22,14 +26,9 @@
 #include "mlir/IR/Types.h"
 
 #include "Catalyst/Utils/CallGraph.h"
+
 // Quantum dialect types and ops
-#include "llvm/Support/Debug.h"
-#include "llvm/Support/ErrorHandling.h"
-#include "llvm/Support/raw_ostream.h"
-
 #include "Quantum/IR/QuantumOps.h"
-
-#include <llvm/Support/Casting.h>
 
 #define DEBUG_TYPE "mitigation-rem"
 
