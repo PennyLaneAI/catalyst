@@ -12,23 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The frame codec: how a message is laid out in a ring slot, and how a ring is laid out.
+// The frame codec: how a message is laid out in a ring slot. A session's config picks the layout
+// (geometry_from_config):
 //
-// Every backend builds and reads frames through these functions, so the layouts are defined here
-// once. Three layouts are implemented, chosen per session by its config (see geometry_from_config):
+//   BL16  | payload 8 | fn_id 4 | seq 4 |              16 B, Payload in WireProtocol.hpp
+//   BLV   | header 32 | payload ... | completion 4 |   one slot
+//   CUQR  | header 24 | payload ... |                  cudaq-realtime's RPC format
 //
-//   BL16  16 B: | payload 8 | fn_id 4 | seq 4 |            (Payload in WireProtocol.hpp)
-//   BLV   one slot: | header 32 | payload ... | completion 4 |
-//         header = magic "BLV1", version, flags, fn_id, seq, round, len, t_ptp_ns
-//   CUQR  | header 24 | payload ... |                       cudaq-realtime's RPC format
-//         request header = magic "CUQR", function_id, arg_len, request_id, ptp_timestamp
-//         reply header   = magic "CUQS", status, result_len, request_id, ptp_timestamp
-//
-// In BL16 and BLV, the word a receiver polls (BL16's seq, BLV's completion word) sits at a fixed
-// offset and is written last, so a frame is complete once it holds the expected sequence number. A
-// BLV frame always fills its slot, so the completion word's offset never depends on the payload.
-// A CUQR frame has no such word: it arrives by RDMA write with immediate, and the receiver learns
-// of it, and of its slot, from its receive completion queue.
+// A receiver polls the word written last: BL16's seq or BLV's completion word. A CUQR frame has no
+// such word and comes by write with immediate, unless its sender writes it whole: then its
+// request_id, where BL16 keeps its seq, is polled.
 
 #pragma once
 #include <atomic>
@@ -42,7 +35,7 @@
 #include "Error.hpp"
 #include "WireProtocol.hpp"
 
-// Layout helpers a GPU kernel calls too. The rest of the codec is host-only.
+// Marks the helpers a GPU kernel calls too.
 #if defined(__HIPCC__) || defined(__CUDACC__)
 #define FRAME_HOST_DEVICE __host__ __device__
 #else
@@ -53,9 +46,9 @@ namespace catalyst::transport::common::frame {
 
 /// A frame layout. Matches the CATALYST_TRANSPORT_FRAME_* bit a backend's caps report.
 enum class Mode : std::uint8_t {
-    BL16 = 0, // 16 B: 8 B of payload, the fn_id, then seq (Payload)
-    BLV = 1,  // variable length: a 32 B header, the payload, then a completion word
-    CUQR = 2, // cudaq-realtime's RPCHeader/RPCResponse: a 24 B header, then the payload
+    BL16 = 0,
+    BLV = 1,
+    CUQR = 2,
 };
 
 #pragma pack(push, 1)
@@ -63,9 +56,9 @@ enum class Mode : std::uint8_t {
 struct BlvHeader {
     std::uint32_t magic;    // BLV_MAGIC
     std::uint16_t version;  // BLV_VERSION
-    std::uint16_t flags;    // 0; reserved for heralds, soft input and convergence flags
+    std::uint16_t flags;    // 0
     std::uint32_t fn_id;    // which function on the coprocessor handles the message
-    std::uint32_t seq;      // the round's sequence number, also written to the completion word
+    std::uint32_t seq;      // the round's seq, also in the completion word
     std::uint32_t round;    // syndrome round or window index; 0 if unused
     std::uint32_t len;      // payload bytes
     std::uint64_t t_ptp_ns; // sender timestamp; 0 if unavailable
@@ -77,8 +70,7 @@ inline constexpr std::uint32_t BLV_MAGIC = 0x31564C42; // "BLV1", little-endian
 inline constexpr std::uint16_t BLV_VERSION = 1;
 inline constexpr std::size_t BLV_COMPLETION_BYTES = sizeof(std::uint32_t);
 #pragma pack(push, 1)
-/// cudaq-realtime's request (RPCHeader) and reply (RPCResponse) header: the same 24 B, with
-/// `word` the function_id in a request and the status in a reply.
+/// cudaq-realtime's RPCHeader (request) and RPCResponse (reply), which share this layout.
 struct CuqrHeader {
     std::uint32_t magic;      // CUQR_MAGIC (request) or CUQS_MAGIC (reply)
     std::uint32_t word;       // request: function_id (our fn_id); reply: int32 status
@@ -88,18 +80,47 @@ struct CuqrHeader {
 };
 #pragma pack(pop)
 static_assert(sizeof(CuqrHeader) == 24, "a CUQR header is 24 B");
+static_assert(offsetof(CuqrHeader, request_id) == offsetof(Payload, seq_num),
+              "a CUQR request_id is polled where a BL16 seq is");
 inline constexpr std::uint32_t CUQR_MAGIC = 0x43555152; // 'CUQR'
 inline constexpr std::uint32_t CUQS_MAGIC = 0x43555153; // 'CUQS'
-/// The most slots a CUQR ring has: the immediate names the slot in its low 12 bits.
-inline constexpr std::uint32_t CUQR_MAX_SLOTS = 4096;
+/// The most slots a ring of signaled frames has: the immediate names the slot in its low 12 bits.
+inline constexpr std::uint32_t IMM_SLOTS = 4096;
 
-/// The slot a CUQR frame's immediate (in host byte order) names. HSB puts its PSN above it.
-FRAME_HOST_DEVICE constexpr std::uint32_t cuqr_slot(std::uint32_t imm) {
-    return imm & (CUQR_MAX_SLOTS - 1);
+/// The slot an immediate (in host byte order) names.
+FRAME_HOST_DEVICE constexpr std::uint32_t imm_slot(std::uint32_t imm) {
+    return imm & (IMM_SLOTS - 1);
 }
 
-/// The smallest slot a ring uses, for the DMA engines that need 64 B alignment.
+/// The smallest slot a ring uses.
 inline constexpr std::size_t MIN_STRIDE = 64;
+
+// What a transport asks of a layout.
+
+/// Whether a frame comes by write with immediate rather than being polled: CUQR.
+constexpr bool signaled(Mode mode) { return mode == Mode::CUQR; }
+
+/// Whether a reply carries a status: CUQR.
+constexpr bool has_status(Mode mode) { return mode == Mode::CUQR; }
+
+/// Byte offset of the u32 seq a sender stamps: BL16's seq_num, BLV's seq, CUQR's request_id.
+constexpr std::size_t seq_offset(Mode mode) {
+    return mode == Mode::BL16  ? offsetof(Payload, seq_num)
+           : mode == Mode::BLV ? offsetof(BlvHeader, seq)
+                               : offsetof(CuqrHeader, request_id);
+}
+
+/// The smallest frame: BL16's fixed 16 B, or a BLV or CUQR header with no payload.
+constexpr std::size_t min_bytes(Mode mode) {
+    return mode == Mode::BL16  ? sizeof(Payload)
+           : mode == Mode::BLV ? sizeof(BlvHeader) + BLV_COMPLETION_BYTES
+                               : sizeof(CuqrHeader);
+}
+
+/// Payload bytes a frame of `bytes` carries: always 8 for BL16, what the header leaves otherwise.
+constexpr std::size_t capacity(Mode mode, std::size_t bytes) {
+    return mode == Mode::BL16 ? PAYLOAD_DATA_BYTES : bytes - min_bytes(mode);
+}
 
 /// How a ring of frames is laid out: `slots` frames, each starting `stride` bytes after the last.
 struct RingGeometry {
@@ -114,18 +135,17 @@ struct RingGeometry {
     FRAME_HOST_DEVICE constexpr std::size_t slot_offset(std::uint64_t cursor) const {
         return static_cast<std::size_t>(cursor & (slots - 1)) * stride;
     }
-    /// Byte offset of the word a receiver polls: BL16's seq, or BLV's completion word.
+    /// Byte offset of the word a receiver polls: the seq, or BLV's completion word.
     FRAME_HOST_DEVICE std::size_t poll_offset() const {
-        return mode == Mode::BL16 ? offsetof(Payload, seq_num) : stride - BLV_COMPLETION_BYTES;
+        return mode == Mode::BLV ? stride - BLV_COMPLETION_BYTES : offsetof(Payload, seq_num);
     }
 };
 
-/// The ring every session uses unless its config asks for another: BL16 frames in 256 slots of
-/// 64 B.
+/// The ring a session uses unless its config asks for another: BL16 in 256 slots of 64 B.
 inline constexpr RingGeometry BL16_RING{};
 
-/// The ring for messages of up to `max_payload` bytes each way: BL16 when they fit in 8 B unless
-/// `mode` asks for BLV, else BLV with the smallest power-of-two slot that holds a frame.
+/// The ring for `mode` and messages of up to `max_payload` bytes: the smallest power-of-two slot
+/// that holds a frame.
 inline RingGeometry geometry_for(Mode mode, std::size_t max_payload) {
     if (mode == Mode::BL16) {
         TP_CHECK(max_payload <= PAYLOAD_DATA_BYTES, "a BL16 frame carries at most %zu B, not %zu B",
@@ -134,7 +154,6 @@ inline RingGeometry geometry_for(Mode mode, std::size_t max_payload) {
     }
     TP_CHECK(mode == Mode::BLV || mode == Mode::CUQR, "frame mode %d is not implemented",
              static_cast<int>(mode));
-    // A CUQR frame has no completion word: the transport signals its arrival.
     const std::size_t frame = mode == Mode::CUQR
                                   ? sizeof(CuqrHeader) + max_payload
                                   : sizeof(BlvHeader) + max_payload + BLV_COMPLETION_BYTES;
@@ -143,10 +162,8 @@ inline RingGeometry geometry_for(Mode mode, std::size_t max_payload) {
     return RingGeometry{.mode = mode, .stride = static_cast<std::uint32_t>(stride)};
 }
 
-/// The ring a session's backend config asks for: `frame=bl16|blv|cuqr` with
-/// `frame_payload=<bytes>`, the largest payload either way, and `frame_slots=<n>`, a power of two
-/// (256 when not given; for CUQR at most CUQR_MAX_SLOTS). A config without `frame` gets BL16
-/// frames.
+/// The ring a backend config asks for with `frame=bl16|blv|cuqr`, `frame_payload=<bytes>` and
+/// `frame_slots=<n>`, a power of two (256 by default). BL16 without `frame`.
 inline RingGeometry geometry_from_config(std::string_view config) {
     RingGeometry ring = BL16_RING;
     if (const auto mode = configparser::find(config, "frame")) {
@@ -168,8 +185,8 @@ inline RingGeometry geometry_from_config(std::string_view config) {
                  static_cast<unsigned long long>(n));
         ring.slots = static_cast<std::uint32_t>(n);
     }
-    TP_CHECK(ring.mode != Mode::CUQR || ring.slots <= CUQR_MAX_SLOTS,
-             "config: a CUQR ring has at most %u slots, not %u", CUQR_MAX_SLOTS, ring.slots);
+    TP_CHECK(!signaled(ring.mode) || ring.slots <= IMM_SLOTS,
+             "config: a CUQR ring has at most %u slots, not %u", IMM_SLOTS, ring.slots);
     return ring;
 }
 
@@ -178,10 +195,11 @@ struct FrameView {
     std::uint8_t *data = nullptr; // the payload
     std::uint32_t len = 0;        // payload bytes the frame carries (BL16: always 8, zero-padded)
     std::uint32_t fn_id = 0;      // which function on the coprocessor handles it
-    std::uint32_t seq = 0;        // the round's sequence number, cursor + 1
+    std::uint32_t seq = 0;        // the seq the sender stamped: cursor + 1 (CUQR: request_id)
     std::int32_t status = 0;      // CUQR reply: 0 ok, nonzero the coprocessor function failed
     std::uint32_t request_id = 0; // CUQR: the sender's opaque request id
     std::uint64_t t_ptp_ns = 0;   // CUQR: the sender's opaque timestamp
+    bool reply = false;           // CUQR: a reply (CUQS) rather than a request
 };
 
 /// Whether `seq` is `expect` or later, across the 32-bit wrap.
@@ -211,9 +229,7 @@ template <Mode M> inline std::size_t frame_bytes(const RingGeometry &ring) {
 
 /// Payload bytes one frame carries.
 template <Mode M> inline std::size_t data_capacity(const RingGeometry &ring) {
-    return M == Mode::BL16   ? PAYLOAD_DATA_BYTES
-           : M == Mode::CUQR ? ring.stride - sizeof(CuqrHeader)
-                             : ring.stride - sizeof(BlvHeader) - BLV_COMPLETION_BYTES;
+    return capacity(M, ring.stride);
 }
 
 /// Where a frame's payload starts, for a caller that writes or reads it in place.
@@ -223,10 +239,9 @@ template <Mode M> inline std::uint8_t *data(const RingGeometry &, void *frame) {
                                                                    : sizeof(BlvHeader));
 }
 
-/// Fill a frame's payload, its length and fn_id. `src` may be the frame's own payload area, for a
-/// payload already written in place. BL16 zero-pads the payload to 8 B. seq is left for seal().
-/// With `reply_to` (the request, carrying the reply's status), a CUQR frame is a reply (CUQS)
-/// echoing that request's id and timestamp; BL16 and BLV ignore it.
+/// Fill a frame's payload, length and fn_id, leaving the seq to seal(). `src` may be the payload
+/// area itself. With `reply_to`, a CUQR frame is its reply: it echoes the request's id and
+/// timestamp and carries `reply_to->status`.
 template <Mode M>
 inline void stage(const RingGeometry &ring, void *frame, std::uint32_t fn_id, const void *src,
                   std::size_t len, const FrameView *reply_to = nullptr) {
@@ -271,8 +286,7 @@ inline void stage(const RingGeometry &ring, void *frame, std::uint32_t fn_id, co
     };
 }
 
-/// Set a staged frame's seq, writing last the word a receiver polls, which makes the frame
-/// complete.
+/// Set a staged frame's seq, writing the polled word last.
 template <Mode M> inline void seal(const RingGeometry &ring, void *frame, std::uint32_t seq) {
     if constexpr (M == Mode::BL16) {
         std::atomic_ref<std::uint32_t>(static_cast<Payload *>(frame)->seq_num)
@@ -280,8 +294,7 @@ template <Mode M> inline void seal(const RingGeometry &ring, void *frame, std::u
         return;
     }
     if constexpr (M == Mode::CUQR) {
-        // The transport signals arrival, so this is a plain store. A reply keeps the request_id it
-        // echoes.
+        // A reply keeps the request_id it echoes.
         CuqrHeader *h = detail::cuqr(frame);
         if (h->magic == CUQR_MAGIC) {
             h->request_id = seq;
@@ -293,9 +306,8 @@ template <Mode M> inline void seal(const RingGeometry &ring, void *frame, std::u
         .store(seq, std::memory_order_release);
 }
 
-/// Whether the frame for sequence number `expect` has arrived in `frame`; if so, decode it into
-/// `out`. The polled word is read with acquire ordering, so everything written before it is
-/// visible.
+/// Whether `frame` holds the frame for seq `expect`; if so, decode it into `out`. The polled word
+/// is read with acquire ordering.
 template <Mode M>
 inline bool poll(const RingGeometry &ring, void *frame, std::uint32_t expect, FrameView &out) {
     if constexpr (M == Mode::BL16) {
@@ -312,8 +324,7 @@ inline bool poll(const RingGeometry &ring, void *frame, std::uint32_t expect, Fr
         return true;
     }
     if constexpr (M == Mode::CUQR) {
-        // Called once the transport has signalled arrival; false means no valid frame, which
-        // cudaq-realtime drops and so can the caller. request_id is returned, not compared.
+        // `expect` is not compared. False means no valid CUQR frame, which the caller drops.
         const CuqrHeader *h = detail::cuqr(frame);
         if ((h->magic != CUQR_MAGIC && h->magic != CUQS_MAGIC) || h->len > data_capacity<M>(ring)) {
             return false;
@@ -323,10 +334,11 @@ inline bool poll(const RingGeometry &ring, void *frame, std::uint32_t expect, Fr
             .data = data<M>(ring, frame),
             .len = h->len,
             .fn_id = reply ? 0 : h->word,
-            .seq = expect,
+            .seq = h->request_id,
             .status = reply ? static_cast<std::int32_t>(h->word) : 0,
             .request_id = h->request_id,
             .t_ptp_ns = h->t_ptp_ns,
+            .reply = reply,
         };
         return true;
     }
@@ -351,17 +363,17 @@ inline bool poll(const RingGeometry &ring, void *frame, std::uint32_t expect, Fr
 
 // `return F<M>(args...)` for frame mode `mode`; the BL16, BLV and CUQR forms are compiled apart.
 #define CATALYST_FRAME_DISPATCH(mode, F, ...)                                                      \
-    switch (mode) {                                                                                \
-    case ::catalyst::transport::common::frame::Mode::BL16:                                         \
-        return F<::catalyst::transport::common::frame::Mode::BL16>(__VA_ARGS__);                   \
-    case ::catalyst::transport::common::frame::Mode::BLV:                                          \
-        return F<::catalyst::transport::common::frame::Mode::BLV>(__VA_ARGS__);                    \
-    case ::catalyst::transport::common::frame::Mode::CUQR:                                         \
+    do {                                                                                           \
+        const ::catalyst::transport::common::frame::Mode mode_ = (mode);                           \
+        if (mode_ == ::catalyst::transport::common::frame::Mode::BL16) [[likely]] {                \
+            return F<::catalyst::transport::common::frame::Mode::BL16>(__VA_ARGS__);               \
+        }                                                                                          \
+        if (mode_ == ::catalyst::transport::common::frame::Mode::BLV) {                            \
+            return F<::catalyst::transport::common::frame::Mode::BLV>(__VA_ARGS__);                \
+        }                                                                                          \
+        ::catalyst::transport::common::frame::detail::require_mode(mode_);                         \
         return F<::catalyst::transport::common::frame::Mode::CUQR>(__VA_ARGS__);                   \
-    default:                                                                                       \
-        ::catalyst::transport::common::frame::detail::require_mode(mode);                          \
-        __builtin_unreachable();                                                                   \
-    }
+    } while (false)
 
 inline std::size_t frame_bytes(const RingGeometry &ring) {
     CATALYST_FRAME_DISPATCH(ring.mode, frame_bytes, ring);
@@ -376,11 +388,15 @@ inline std::uint8_t *data(const RingGeometry &ring, void *frame) {
 }
 
 /// Bytes to send for a staged and sealed frame: CUQR sends only its header and payload.
-inline std::size_t wire_bytes(const RingGeometry &ring, const void *frame) {
-    if (ring.mode == Mode::CUQR) {
+template <Mode M> inline std::size_t wire_bytes(const RingGeometry &ring, const void *frame) {
+    if constexpr (M == Mode::CUQR) {
         return sizeof(CuqrHeader) + static_cast<const CuqrHeader *>(frame)->len;
     }
-    return frame_bytes(ring);
+    return frame_bytes<M>(ring);
+}
+
+inline std::size_t wire_bytes(const RingGeometry &ring, const void *frame) {
+    CATALYST_FRAME_DISPATCH(ring.mode, wire_bytes, ring, frame);
 }
 
 inline void stage(const RingGeometry &ring, void *frame, std::uint32_t fn_id, const void *src,
