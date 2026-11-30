@@ -218,6 +218,29 @@ using CoprocessorFnInfo = CatalystCoprocessorFnInfo;
 /// The highest CoprocessorFnInfo version this runtime knows.
 inline constexpr std::uint32_t COPROCESSOR_FN_ABI_VERSION = CATALYST_COPROCESSOR_FN_ABI_VERSION;
 
+/// A ConnectX send queue a GPU engine posts its replies on, through the NIC's BlueFlame register.
+struct CoprocSendQueue {
+    void *blueflame;               // device mapping of the register's two halves
+    std::uint32_t blueflame_bytes; // bytes in each half
+    std::uint32_t slots;           // 64 B WQE slots
+    std::uint32_t qpn;
+    std::uint32_t reply_bytes;             // inline bytes each SEND carries
+    std::uint32_t signal_every;            // WQEs per completion
+    const volatile std::uint32_t *retired; // WQEs the NIC has completed, from the session
+    std::uint32_t *posted;                 // WQEs posted, kept across engine restarts
+    std::uint32_t taken;                   // set to 1 by a launcher whose engine posts on it
+};
+
+/// What an engine that posts its own replies writes into the handoff ring for each request.
+struct alignas(16) CoprocReplyRecord {
+    std::uint64_t result;   // the first 8 bytes of the reply's result
+    std::uint32_t answered; // 0 for a request it dropped
+    std::uint32_t seq;      // the request's seq
+};
+static_assert(sizeof(CoprocReplyRecord) == 16);
+/// The records such an engine keeps in the handoff ring: request n's at n mod REPLY_RECORDS.
+inline constexpr std::uint32_t REPLY_RECORDS = 256;
+
 /**
  * @brief Data description for a persistent engine to receive and consume request messages, then
  * autonomously write a reply frame per request into the handoff ring, which the session reads.
@@ -248,6 +271,9 @@ struct CoprocLaunchDesc {
     // queue), and the engine sets tx_flags[slot] = n + 1 once its reply frame is complete.
     void *rx_flags;
     void *tx_flags;
+    // Optional. A launcher whose engine posts on it sets send_queue->taken, and its engine writes
+    // CoprocReplyRecords instead of reply frames.
+    CoprocSendQueue *send_queue;
 };
 
 /**
