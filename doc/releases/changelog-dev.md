@@ -897,6 +897,7 @@
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
   the `catalyst` import and package version scheme remain unchanged.
   These builds no longer support Classic PennyLane.
+  [(#3505)](https://github.com/PennyLaneAI/catalyst/pull/3505)
 
 * Captured operators now use PennyLane's `Operator` class, formerly named `Operator2`, while
   the legacy operation class is named `LegacyOperator`.
