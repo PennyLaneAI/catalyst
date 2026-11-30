@@ -823,8 +823,8 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         """Create a subroutine that takes in a codeblock, encodes it in the zero state for
         the QEC code (based on the tanner graph), and returns the encoded codeblock. This
         encoding procedure follows the example shown in arXiv: 0905.2794, Section VIII.A.
-        It does not include Z-corrections; this is because the encode op is followed directly
-        by a full cycle of error correction when lowering to the qecl dialect.
+        For the Steane code, it applies the syndrome-based Pauli-Z correction on qubit
+        i = m_1 + 2*m_2 + 4*m_0.
 
         The subroutine allocates auxiliary qubits for use in encoding based on the number of
         rows in the X tanner graph, and deallocates them once encoding is complete.
@@ -891,8 +891,7 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             region=Region([block]),
         )
 
-        return funcOp
-    
+        return funcOp    
     # MARK: Fabricate subroutines
 
     def create_fabricate_subroutines(self, used_init_states: set[str]) -> dict[str, func.FuncOp]:

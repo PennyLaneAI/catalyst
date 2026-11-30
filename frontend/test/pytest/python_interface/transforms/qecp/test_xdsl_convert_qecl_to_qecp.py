@@ -154,7 +154,7 @@ class TestTypeConversionPattern:
         """
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(n, k, d=3)),)
         run_filecheck(program, pipeline)
-
+    
     def test_codeblock_conversion_with_k_mismatch(self, run_filecheck, get_generic_qec_code):
         """Test that attempting to convert a codeblock type with a value of k different than the
         value of k given in the QEC code raise a CompileError.
@@ -422,11 +422,39 @@ class TestLoweringEncode:
                 // CHECK-NEXT: qecp.dealloc_aux [[aux0_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux1_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux2_out]]
-                // CHECK-NEXT: func.return [[codeblock_7]]
+                // CHECK-NEXT: [[m0_idx:%.+]] = arith.index_cast [[meas_val0]]
+                // CHECK-NEXT: [[m1_idx:%.+]] = arith.index_cast [[meas_val1]]
+                // CHECK-NEXT: [[m2_idx:%.+]] = arith.index_cast [[meas_val2]]
+                // CHECK-NEXT: [[c2:%.+]] = arith.constant 2 : index
+                // CHECK-NEXT: [[c4:%.+]] = arith.constant 4 : index
+                // CHECK-NEXT: [[two_m2:%.+]] = arith.muli [[c2]], [[m2_idx]]
+                // CHECK-NEXT: [[sum_1_2:%.+]] = arith.addi [[m1_idx]], [[two_m2]]
+                // CHECK-NEXT: [[four_m0:%.+]] = arith.muli [[c4]], [[m0_idx]]
+                // CHECK-NEXT: [[corr_idx:%.+]] = arith.addi [[sum_1_2]], [[four_m0]]
+                // CHECK-NEXT: [[err_qb:%.+]] = qecp.extract [[codeblock_7]][[[corr_idx]]]
+                // CHECK-NEXT: [[corr_qb:%.+]] = qecp.z [[err_qb]]
+                // CHECK-NEXT: [[corr_cb:%.+]] = qecp.insert [[codeblock_7]][[[corr_idx]]], [[corr_qb]]
+                // CHECK-NEXT: func.return [[corr_cb]]
             }
             """
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
+
+    def test_encode_zero_non_steane_raises(self, run_filecheck, get_generic_qec_code):
+        """Test that encoding the logical zero state raises CompileError for non-Steane codes."""
+        program = """
+            builtin.module @module_circuit {
+                func.func @test_func() attributes {quantum.node} {
+                    %0 = "test.op"() : () -> !qecl.codeblock<1>
+                    %1 = qecl.encode ["zero"] %0 : !qecl.codeblock<1>
+                    return
+                }
+            }
+            """
+        pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(5, 1, d=3)),)
+
+        with pytest.raises(CompileError):
+            run_filecheck(program, pipeline)
 
     def test_multiple_encodes_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a qecl.encode operation raises an error if we are not encoding to zero"""
