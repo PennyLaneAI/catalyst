@@ -29,10 +29,11 @@
 
 #include "Quantum/IR/QuantumOps.h"
 
+#include <llvm/Support/Casting.h>
+
 #define DEBUG_TYPE "mitigation-rem"
 
 using namespace mlir;
-using namespace std::string_literals;
 
 namespace catalyst {
 namespace mitigation {
@@ -60,7 +61,6 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
 
     Operation *measurementProcess =
         (*calleeOp.getOps<quantum::MeasurementProcess>().begin()).getOperation();
-    const std::string MPName = measurementProcess->getName().getIdentifier().str();
 
     Operation *shotsLocal = shots->clone();
     rewriter.insert(shotsLocal);
@@ -99,14 +99,14 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
                             << " addition OK, op=" << compbasis << "\n");
 
     ValueRange calibratedResult;
-    if (MPName == "quantum.probs"s) {
+    if (isa<quantum::ProbsOp>(measurementProcess)) {
         auto insertedMP = rewriter.create<quantum::ProbsOp>(
             loc, TypeRange{tensorTyF64}, compbasis.getResult(), Value(), Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.probs " << tag
                                 << " addition OK, op=" << insertedMP << "\n");
         calibratedResult = insertedMP->getResults();
     }
-    else if (MPName == "quantum.counts"s) {
+    else if (isa<quantum::CountsOp>(measurementProcess)) {
         auto insertedMP =
             rewriter.create<quantum::CountsOp>(loc, TypeRange{tensorTyF64, tensorTyI64},
                                                compbasis.getResult(), Value(), Value(), Value());
@@ -115,7 +115,7 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
         // Drop the eigvals half; only the counts tensor feeds calibration.
         calibratedResult = insertedMP->getResults().drop_front();
     }
-    else if (MPName == "quantum.sample"s) {
+    else if (isa<quantum::SampleOp>(measurementProcess)) {
         auto insertedMP = rewriter.create<quantum::SampleOp>(
             loc, TypeRange{tensorTyF64}, compbasis.getResult(), ValueRange{}, Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.sample " << tag
@@ -210,14 +210,14 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
     if (measurementProcesses.empty()) {
         return op.emitOpError("no valid MP found in callee ") << op.getCalleeAttr();
     }
-    const std::string MPName =
-        (*measurementProcesses.begin()).getOperation()->getName().getIdentifier().str();
-    LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] MP name: " << MPName << "\n");
+    Operation *measurementProcess = (*measurementProcesses.begin()).getOperation();
+    LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] MP name: " << measurementProcess->getName()
+                            << "\n");
 
     // pre-compute MP and attribute-dependent values
     RankedTensorType tensorTyI64;
     RankedTensorType tensorTyF64;
-    if (MPName == "quantum.probs"s || MPName == "quantum.counts"s) {
+    if (isa<quantum::ProbsOp, quantum::CountsOp>(measurementProcess)) {
         // avoid undefined behaviour due to integer overflow
         if (qubitCount >= 63) {
             // in practice, due to exponential memory growth, users will
@@ -229,12 +229,15 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
         tensorTyF64 = RankedTensorType::get({calibrationTensorShape}, rewriter.getF64Type());
         tensorTyI64 = RankedTensorType::get({calibrationTensorShape}, rewriter.getI64Type());
     }
-    else if (MPName == "quantum.sample"s) {
-        // shots must be a compile-time arith.constant with a non-zero value.
-        if (shots->getName().getIdentifier() != arith::ConstantOp::getOperationName()) {
+    else if (isa<quantum::SampleOp>(measurementProcess)) {
+        auto shotsConstOp = llvm::dyn_cast<arith::ConstantOp>(shots);
+        // shots must be a compile-time arith.constant with a non-zero value. (dynamic shots not
+        // supported)
+        if (!shotsConstOp) {
             return op.emitOpError("dynamic number of shots not supported currently");
         }
-        auto shotsAttr = shots->getAttrOfType<IntegerAttr>("value");
+        auto shotsAttr = llvm::dyn_cast<IntegerAttr>(
+            shotsConstOp.getValue()); // same as shots->getAttrOfType<IntegerAttr>("value");
         if (!shotsAttr || shotsAttr.getInt() <= 0) {
             return op.emitOpError("shots constant missing non-zero integer value, sample MP not "
                                   "supported for analytic simulation (shots must be > 0)");
@@ -249,7 +252,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
     else {
         return op.emitOpError("supported measurement processes are quantum.counts, quantum.probs "
                               "and quantum.sample, ")
-               << MPName << " is not supported";
+               << measurementProcess->getName() << " is not supported";
     }
 
     LLVM_DEBUG(llvm::dbgs()
