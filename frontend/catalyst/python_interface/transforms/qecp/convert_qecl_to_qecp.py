@@ -868,9 +868,9 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             c2 = arith.ConstantOp.from_int_and_width(2, IndexType()).result
             c4 = arith.ConstantOp.from_int_and_width(4, IndexType()).result
 
-            corr_idx = arith.AddIOp(
-                arith.AddIOp(m1_idx, arith.MulIOp(c2, m2_idx).result).result,
-                arith.MulIOp(c4, m0_idx).result,
+            corr_idx = arith.AddiOp(
+                arith.AddiOp(m1_idx, arith.MuliOp(c2, m2_idx).result).result,
+                arith.MuliOp(c4, m0_idx).result,
             ).result
 
             extract_op = qecp.ExtractQubitOp(codeblock=encoded_codeblock, idx=corr_idx)
