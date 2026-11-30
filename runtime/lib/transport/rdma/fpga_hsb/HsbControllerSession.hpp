@@ -28,6 +28,9 @@
  *   pacer:   (`pacer=hw`) transport_demo, the PL pacer, issues every round from a table;
  *            run_paced() starts it and waits for the run to end, and stop() writes the RTT
  *            trace, the only record of the rounds, to `pacer_trace_out`.
+ *
+ * Requests and replies are BL16 frames, or with `frame=cuqr` CUQR frames of up to 40 B. HSB writes
+ * each request as a plain WRITE or with immediate, as the coprocessor asks (HostInfo::imm).
  */
 
 #pragma once
@@ -37,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include "Frame.hpp"
 #include "HsbDevice.hpp"
 #include "HsbWire.hpp"
 #include "OobSocket.hpp"
@@ -58,7 +62,11 @@ struct PacerCfg {
 
 class HsbControllerSession final : public ControllerSession {
   public:
-    HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer);
+    /// @param mode BL16 or CUQR frames.
+    /// @param max_payload The largest request or reply payload, at most 8 B for BL16 and 40 B for
+    ///                    CUQR; a CUQR coprocessor is asked for replies of this size.
+    HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer, common::frame::Mode mode,
+                         std::size_t max_payload);
     ~HsbControllerSession() override;
 
     HsbControllerSession(const HsbControllerSession &) = delete;
@@ -78,7 +86,7 @@ class HsbControllerSession final : public ControllerSession {
     // ControllerSession
     void commit_work_item(std::uint32_t work_item_idx, std::uint64_t in_bytes,
                           std::uint64_t out_bytes) override;
-    void *data_slot() override { return request_; }
+    void *data_slot() override { return request_ + header_bytes(); }
     void write_data_slot(const void *src, std::uint64_t bytes, std::uint32_t decoder_id) override;
     void *reply_slot() override;
     int kick(std::uint32_t work_item_idx = 0) override;
@@ -92,9 +100,14 @@ class HsbControllerSession final : public ControllerSession {
     void pacer_dump_trace() const;
     void report_rtt() const;
     std::uint64_t cycles_to_ns(std::uint64_t cycles) const;
+    bool cuqr() const { return mode_ == common::frame::Mode::CUQR; }
+    // Where a frame's payload starts: 0 for BL16, after the 24 B header for CUQR.
+    std::size_t header_bytes() const { return cuqr() ? sizeof(common::frame::CuqrHeader) : 0; }
 
     std::uint64_t reply_to_us_;
     PacerCfg pacer_;
+    common::frame::Mode mode_;
+    std::size_t max_payload_;
 
     std::optional<HsbDevice> dev_;
     common::FdGuard oob_;
@@ -106,6 +119,12 @@ class HsbControllerSession final : public ControllerSession {
     // the program never touches a device window directly.
     alignas(64) std::uint8_t request_[HWHS_SLOT_BYTES] = {};
     std::vector<std::uint8_t> replies_; // one HWHS_SLOT_BYTES slot per engine ring slot
+
+    std::uint64_t in_bytes_ = 0;
+    // Whether write_data_slot() staged this round's request; if not, the caller wrote it in place
+    // through data_slot(), and kick() stages a CUQR header under the last fn_id.
+    bool staged_ = false;
+    std::uint32_t fn_id_ = 0;
 
     bool armed_ = false;
     bool stopped_ = false;
