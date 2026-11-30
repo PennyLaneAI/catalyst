@@ -78,9 +78,11 @@ class GpuCoprocessorSession final : public CoprocessorSession {
     // The reply loop; runs on engine_.
     void run(std::stop_token st);
     template <common::frame::Mode M, class Link> void serve(Link &link, std::stop_token st);
-    template <class Link> void serve_cuqr(Link &link, std::stop_token st);
-    bool cuqr() const { return ring_.mode == common::frame::Mode::CUQR; }
-    // CUQR's per-slot arrival and reply flags (CoprocLaunchDesc), after the reply ring.
+    template <common::frame::Mode M, class Link>
+    bool next_reply(Link &link, std::uint64_t &served, std::uint32_t &expect, bool &relayed,
+                    common::frame::FrameView &reply);
+    bool signaled() const { return common::frame::signaled(ring_.mode); }
+    // A signaled layout's rx_flags and tx_flags (CoprocLaunchDesc), after the reply ring.
     std::uint32_t *rx_flags_host() {
         return reinterpret_cast<std::uint32_t *>(handoff_.host + ring_.region_bytes());
     }

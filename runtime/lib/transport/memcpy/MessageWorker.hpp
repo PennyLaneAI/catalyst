@@ -54,8 +54,8 @@ class MessageWorker {
 
     explicit MessageWorker(common::frame::RingGeometry ring = common::frame::BL16_RING)
         : ring_(ring) {
-        TP_CHECK(ring.mode != common::frame::Mode::CUQR,
-                 "memcpy: CUQR frames travel only over RDMA");
+        TP_CHECK(!common::frame::signaled(ring.mode),
+                 "memcpy: CUQR frames need a transport that signals their arrival, such as RDMA");
     }
     ~MessageWorker();
     MessageWorker(const MessageWorker &) = delete;

@@ -309,11 +309,11 @@ TEST_CASE("cpu_verbs carries messages larger than 8 B in BLV frames", "[cpu_libi
 
 namespace frame = catalyst::transport::common::frame;
 
-// A CUQR coprocessor serving `fn` until it has answered `served` messages, and a controller of
-// `bytes` B messages, over rxe0; `drive` runs the controller's rounds.
+// A coprocessor serving `fn` until it has answered `served` messages, and a controller of `bytes` B
+// messages, over rxe0 in the layout `ring` sets; `drive` runs the controller's rounds.
 template <class Drive>
-static void cuqr_pair(const frame::RingGeometry &ring, CoprocessorFn fn, std::uint16_t port,
-                      std::size_t bytes, std::uint64_t served, Drive drive) {
+static void rxe_pair(const frame::RingGeometry &ring, CoprocessorFn fn, std::uint16_t port,
+                     std::size_t bytes, std::uint64_t served, Drive drive) {
     std::thread t([&] {
         CpuCoprocessorSession coproc("rxe0", 1, ring);
         coproc.connect(ConnectInfo{.peer = "127.0.0.1", .oob_port = port});
@@ -344,7 +344,7 @@ static void cuqr_echo(std::size_t bytes, std::uint16_t port, std::uint32_t round
                       std::uint32_t slots = 256) {
     auto ring = frame::geometry_for(frame::Mode::CUQR, bytes);
     ring.slots = slots;
-    cuqr_pair(ring, add_fn_id, port, bytes, rounds, [&](CpuControllerSession &controller) {
+    rxe_pair(ring, add_fn_id, port, bytes, rounds, [&](CpuControllerSession &controller) {
         std::vector<std::uint8_t> request(bytes), reply(bytes);
         for (std::uint32_t r = 0; r < rounds; ++r) {
             for (std::size_t i = 0; i < bytes; ++i) {
@@ -388,7 +388,7 @@ TEST_CASE("a CUQR coprocessor answers a failing function with a status and keeps
         SKIP("no rxe0 RDMA device");
     }
     const auto ring = frame::geometry_for(frame::Mode::CUQR, 8);
-    cuqr_pair(ring, fail_on_fn_7, 18740, 8, 3, [](CpuControllerSession &controller) {
+    rxe_pair(ring, fail_on_fn_7, 18740, 8, 3, [](CpuControllerSession &controller) {
         std::uint64_t word = 5, reply = 0;
         void *outs[1] = {&reply};
         std::uint64_t obytes[1] = {8};
@@ -448,7 +448,7 @@ TEST_CASE("a short CUQR reply reads as zeros past its length, also after the rin
     }
     const auto ring = frame::geometry_for(frame::Mode::CUQR, 64);
     constexpr std::uint32_t rounds = 300; // past a 256-slot lap
-    cuqr_pair(ring, half_fn, 18770, 64, rounds, [&](CpuControllerSession &controller) {
+    rxe_pair(ring, half_fn, 18770, 64, rounds, [&](CpuControllerSession &controller) {
         std::vector<std::uint8_t> request(64), reply(64);
         for (std::uint32_t r = 0; r < rounds; ++r) {
             // The first lap's replies fill the slot; the second lap's are half as long, so a tail
@@ -467,6 +467,28 @@ TEST_CASE("a short CUQR reply reads as zeros past its length, also after the rin
             }
         }
     });
+}
+
+TEST_CASE("collect refuses a reply capacity larger than the frame, also in place",
+          "[cpu_libibverbs]") {
+    if (!have_rxe()) {
+        SKIP("no rxe0 RDMA device");
+    }
+    std::uint16_t port = 18780;
+    for (const auto mode : {frame::Mode::BL16, frame::Mode::BLV, frame::Mode::CUQR}) {
+        const auto ring = frame::geometry_for(mode, 8);
+        rxe_pair(ring, add_fn_id, port++, 8, 2, [&](CpuControllerSession &controller) {
+            std::uint64_t word = 5, reply = 0;
+            for (const bool in_place : {false, true}) {
+                controller.write_data_slot(&word, 8, /*decoder_id=*/1);
+                controller.kick(0);
+                void *outs[1] = {in_place ? controller.reply_slot() : &reply};
+                std::uint64_t obytes[1] = {frame::data_capacity(ring) + 1};
+                CHECK_THROWS_WITH(controller.collect(outs, obytes, 1),
+                                  Catch::Matchers::ContainsSubstring("exceeds"));
+            }
+        });
+    }
 }
 
 TEST_CASE("cpu_verbs wraps a ring of the slot count its config sets", "[cpu_libibverbs]") {

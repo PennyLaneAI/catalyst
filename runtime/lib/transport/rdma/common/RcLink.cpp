@@ -45,13 +45,14 @@ void RcLink::connect(const ConnectInfo &info) {
     constexpr QpShape bwd = DEFAULT_QP_SHAPE;
     fwd_cq_ = std::make_shared<CompletionQueue>(ctx_, fwd_shape_.cq_depth);
     bwd_cq_ = std::make_shared<CompletionQueue>(ctx_, bwd.cq_depth);
-    // A CUQR receiver holds one receive request per slot, and its CQ holds their completions.
-    const bool cuqr = ring_.mode == frame::Mode::CUQR;
+    // A receiver of signaled frames holds one receive request per slot, and its CQ holds their
+    // completions.
+    const bool signaled = frame::signaled(ring_.mode);
     const int recv_cq_depth = side_ == Side::Coprocessor ? fwd_shape_.cq_depth : bwd.cq_depth;
-    TP_CHECK(!cuqr || static_cast<std::uint32_t>(recv_cq_depth) >= ring_.slots,
+    TP_CHECK(!signaled || static_cast<std::uint32_t>(recv_cq_depth) >= ring_.slots,
              "%s: a %d-entry CQ cannot hold the receive completions of a %u-slot ring", backend_,
              recv_cq_depth, ring_.slots);
-    const std::uint32_t recv_wr = cuqr ? ring_.slots : 4;
+    const std::uint32_t recv_wr = signaled ? ring_.slots : 4;
     fwd_qp_ = std::make_shared<QueuePair>(pd_, fwd_cq_, fwd_cq_, fwd_shape_.sq_depth,
                                           fwd_shape_.inline_max, QpType::RC, recv_wr);
     bwd_qp_ = std::make_shared<QueuePair>(pd_, bwd_cq_, bwd_cq_, bwd.sq_depth, bwd.inline_max,
@@ -97,7 +98,7 @@ PeerRef RcLink::exchange(const MemRegion &local) {
     const std::uint32_t mtu = std::min(my.mtu_enum, peer.mtu_enum);
     fwd_qp_->to_rtr(peer.fwd.qpn, peer.fwd.psn, peer.fwd.gid, gid_idx_, PORT, mtu);
     bwd_qp_->to_rtr(peer.bwd.qpn, peer.bwd.psn, peer.bwd.gid, gid_idx_, PORT, mtu);
-    if (ring_.mode == frame::Mode::CUQR) {
+    if (frame::signaled(ring_.mode)) {
         for (std::uint32_t i = 0; i < ring_.slots; ++i) {
             post_recv();
         }
@@ -127,9 +128,7 @@ template <frame::Mode M> void RcLink::post(std::uint32_t seq) {
     const std::size_t offset = static_cast<std::size_t>(cursor & (ring_.slots - 1)) * ring.stride;
     void *frame = send_frame(); // staged by the caller
     frame::seal<M>(ring, frame, seq);
-    // A CUQR frame sends only its header and payload.
-    const std::size_t bytes =
-        M == frame::Mode::CUQR ? frame::wire_bytes(ring, frame) : frame::frame_bytes<M>(ring);
+    const std::size_t bytes = frame::wire_bytes<M>(ring, frame);
     const bool from_fwd = side_ == Side::Controller;
     // A frame larger than the queue pair's inline capacity goes from the registered buffer.
     const int inline_max = from_fwd ? fwd_shape_.inline_max : DEFAULT_QP_SHAPE.inline_max;
@@ -144,11 +143,11 @@ template <frame::Mode M> void RcLink::post(std::uint32_t seq) {
     ibv_send_wr wr{
         .sg_list = &sge,
         .num_sge = 1,
-        .opcode = M == frame::Mode::CUQR ? IBV_WR_RDMA_WRITE_WITH_IMM : IBV_WR_RDMA_WRITE,
+        .opcode = frame::signaled(M) ? IBV_WR_RDMA_WRITE_WITH_IMM : IBV_WR_RDMA_WRITE,
         .send_flags = static_cast<unsigned>((inline_data ? IBV_SEND_INLINE : 0) |
                                             (signaled ? IBV_SEND_SIGNALED : 0)),
     };
-    if constexpr (M == frame::Mode::CUQR) {
+    if constexpr (frame::signaled(M)) {
         wr.imm_data = htonl(cursor & (ring_.slots - 1)); // the slot written
     }
     wr.wr.rdma.remote_addr = peer_ring_.remote_addr + offset;

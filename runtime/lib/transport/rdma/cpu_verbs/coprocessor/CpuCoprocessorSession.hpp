@@ -70,7 +70,9 @@ class CpuCoprocessorSession final : public CoprocessorSession {
     // The engine loop; runs on engine_.
     void run(std::stop_token st);
     template <common::frame::Mode M, class Link> void serve(Link &link, std::stop_token st);
-    template <class Link> void serve_cuqr(Link &link, std::stop_token st);
+    template <common::frame::Mode M, class Link>
+    bool next_request(Link &link, std::uint64_t &slot, std::uint32_t &expect,
+                      common::frame::FrameView &r);
 
     std::unique_ptr<common::PeerLink> link_;
     common::frame::RingGeometry ring_;

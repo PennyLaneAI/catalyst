@@ -19,9 +19,9 @@
  * socket with a HandshakeMsg. Each end owns a ring of frames the other RDMA WRITEs into, round n
  * into slot n with seq n + 1. A coprocessor facing another peer uses another PeerLink.
  *
- * A CUQR frame has no word written last, so it goes by RDMA write with immediate, the immediate
- * naming the slot, and the receiver takes each arrival from its receive completion queue
- * (arrived()). It holds one receive request per slot.
+ * A frame whose arrival the transport signals (frame::signaled, such as CUQR) goes by RDMA write
+ * with immediate, the immediate naming the slot, and the receiver takes each arrival from its
+ * receive completion queue (arrived()). It holds one receive request per slot.
  */
 
 #pragma once
@@ -66,19 +66,22 @@ class RcLink final : public PeerLink {
     /// WRITE the staged frame into slot seq - 1 of the peer's ring, inline when it fits. One send
     /// in SIGNAL_EVERY is signaled, and the completions ready then are reaped.
     void send(std::uint32_t seq) override { CATALYST_FRAME_DISPATCH(ring_.mode, post, seq); }
+    /// send() for frame mode M.
+    template <frame::Mode M> void post(std::uint32_t seq);
     /// Nothing: send() reaps as it goes.
     void idle() override {}
     /// Wait for the signaled sends still outstanding.
     void drain() override;
 
-    /// CUQR: whether a frame has arrived in the local ring, and if so its `slot`. Takes one
-    /// receive completion and reposts its receive request.
+    /// For a signaled frame: whether one has arrived in the local ring, and if so its `slot`.
+    /// Takes one receive completion and reposts its receive request.
     bool arrived(std::uint32_t &slot);
-    /// Payload bytes a reply carries.
-    std::size_t reply_capacity() const { return frame::data_capacity(ring_); }
+    /// Payload bytes a reply carries: a whole frame's.
+    template <frame::Mode M> std::size_t reply_capacity() const {
+        return frame::data_capacity<M>(ring_);
+    }
 
   private:
-    template <frame::Mode M> void post(std::uint32_t seq);
     void reap(bool drain);
     void post_recv();
     // The queue pair the peer writes into: fwd for the coprocessor, bwd for the controller.
