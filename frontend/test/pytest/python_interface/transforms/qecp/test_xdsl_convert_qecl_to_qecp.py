@@ -440,21 +440,25 @@ class TestLoweringEncode:
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
 
-    def test_encode_zero_non_steane_raises(self, run_filecheck, get_generic_qec_code):
-        """Test that encoding the logical zero state raises CompileError for non-Steane codes."""
+    def test_encode_zero_non_steane_skips_z_correction(self, run_filecheck, get_generic_qec_code):
+        """Test that encoding the logical zero state for non-Steane codes omits Z correction."""
         program = """
             builtin.module @module_circuit {
+                // CHECK-LABEL: func.func @test_func
                 func.func @test_func() attributes {quantum.node} {
+                    // CHECK: [[cb:%.+]] = "test.op"() : () -> !qecp.codeblock<1 x 5>
+                    // CHECK-NEXT: func.call @encode_zero_TestCode([[cb]]) : (!qecp.codeblock<1 x 5>) -> !qecp.codeblock<1 x 5>
                     %0 = "test.op"() : () -> !qecl.codeblock<1>
                     %1 = qecl.encode ["zero"] %0 : !qecl.codeblock<1>
                     return
                 }
+                // CHECK-LABEL: func.func private @encode_zero_TestCode
+                // CHECK-NOT: qecp.z
+                // CHECK-LABEL: func.func private @qec_cycle_TestCode
             }
             """
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(5, 1, d=3)),)
-
-        with pytest.raises(CompileError):
-            run_filecheck(program, pipeline)
+        run_filecheck(program, pipeline)
 
     def test_multiple_encodes_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a qecl.encode operation raises an error if we are not encoding to zero"""
