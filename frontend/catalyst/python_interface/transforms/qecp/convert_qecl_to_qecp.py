@@ -832,6 +832,12 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         Note that this method does not insert the subroutine into the module op. Instead it returns
         the built func.FuncOp object that can then be subsequently inserted where desired.
         """
+        if self.qec_code.name.lower() != "steane":
+            raise CompileError(
+                f"Z correction in '{self.name}.create_encode_subroutine' is only "
+                f"implemented for the Steane code, got '{self.qec_code.name}'"
+            )
+
         codeblock_type = qecp.PhysicalCodeblockType(self.qec_code.k, self.qec_code.n)
         input_types = (codeblock_type,)
         output_types = (codeblock_type,)
@@ -854,8 +860,29 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             for meas_op in measure_ops:
                 qecp.DeallocAuxQubitOp(meas_op.results[1])
 
+            # apply Z correction on qubit i = 1*m_1 + 2*m_2 + 4*m_0
+            m0_idx = arith.IndexCastOp(measure_ops[0].mres, target_type=IndexType()).result
+            m1_idx = arith.IndexCastOp(measure_ops[1].mres, target_type=IndexType()).result
+            m2_idx = arith.IndexCastOp(measure_ops[2].mres, target_type=IndexType()).result
+
+            c2 = arith.ConstantOp.from_int_and_width(2, IndexType()).result
+            c4 = arith.ConstantOp.from_int_and_width(4, IndexType()).result
+
+            corr_idx = arith.AddIOp(
+                arith.AddIOp(m1_idx, arith.MulIOp(c2, m2_idx).result).result,
+                arith.MulIOp(c4, m0_idx).result,
+            ).result
+
+            extract_op = qecp.ExtractQubitOp(codeblock=encoded_codeblock, idx=corr_idx)
+            corr_qubit_op = qecp.PauliZOp(in_qubit=extract_op.qubit)
+            corrected_codeblock = qecp.InsertQubitOp(
+                in_codeblock=encoded_codeblock,
+                idx=corr_idx,
+                qubit=corr_qubit_op.out_qubit,
+            ).out_codeblock
+
             # return the encoded codeblock
-            func.ReturnOp(encoded_codeblock)
+            func.ReturnOp(corrected_codeblock)
 
         funcOp = func.FuncOp(
             name=f"encode_zero_{self.qec_code.name}",
@@ -865,7 +892,7 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         )
 
         return funcOp
-
+    
     # MARK: Fabricate subroutines
 
     def create_fabricate_subroutines(self, used_init_states: set[str]) -> dict[str, func.FuncOp]:
