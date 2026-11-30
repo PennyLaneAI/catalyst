@@ -25,9 +25,11 @@
 #include <thread>
 #include <vector>
 
+#include "ConfigParser.hpp"
 #include "CpuControllerSession.hpp"
 #include "CpuCoprocessorSession.hpp"
 #include "Frame.hpp"
+#include "PeerLink.hpp"
 #include "WireProtocol.hpp"
 
 using namespace catalyst::transport;
@@ -63,7 +65,8 @@ int main(int argc, char **argv) {
     std::uint32_t rounds = 1;
     // Ring slots on both ends, as the frame_slots config key sets them.
     std::uint32_t slots = 0;
-    // --config sets frame keys on both ends, e.g. "frame=cuqr;frame_payload=8;frame_slots=8".
+    // --config sets frame keys on both ends, e.g. "frame=cuqr;frame_payload=8;frame_slots=8". A
+    // coprocessor given "peer=hsb" faces the HSB board's controller instead, e.g. hsbctl run.
     std::string config;
     // --increment 1: the coprocessor serves (and the controller expects) cudaq-realtime's
     // rpc_increment instead of an echo; --fn-id is the function id requests carry;
@@ -116,11 +119,17 @@ int main(int argc, char **argv) {
         }
         ring.slots = slots;
     }
+    const bool board = is_coprocessor && configparser::find(config, "peer").has_value();
 
     std::unique_ptr<TransportSession> s;
     CpuCoprocessorSession *coproc = nullptr;
     CpuControllerSession *controller = nullptr;
-    if (is_coprocessor) {
+    if (board) {
+        const std::string keys = "dev=" + dev + ";gid=" + std::to_string(gid) + ";" + config;
+        auto up = std::make_unique<CpuCoprocessorSession>(make_coprocessor_link(keys, "cpu_verbs"));
+        coproc = up.get();
+        s = std::move(up);
+    } else if (is_coprocessor) {
         auto up = std::make_unique<CpuCoprocessorSession>(dev, gid, ring);
         coproc = up.get();
         s = std::move(up);
@@ -213,6 +222,13 @@ int main(int argc, char **argv) {
                          syndrome_bytes, correction_bytes, rounds, pct(0.50) / 1e3, pct(0.99) / 1e3,
                          rtt_ns.back() / 1e3);
         }
+    }
+
+    // Facing the board, the requests are the board's own, so serving them is the test.
+    if (board) {
+        const bool pass = coproc->completed() > 0;
+        std::fprintf(stderr, "[coprocessor] -> %s\n", pass ? "PASS" : "FAIL");
+        return pass ? 0 : 1;
     }
 
     std::uint64_t got = 0;
