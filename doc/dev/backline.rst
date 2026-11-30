@@ -424,8 +424,9 @@ and ``hsb_hwhs`` BL16 and CUQR frames.
     On an NVIDIA GPU of compute capability 9.0 or later, a ``gpu_verbs`` kernel sends each reply
     itself through the NIC's BlueFlame register when the payloads are 8 B. It writes only that
     register, not the send queue buffer and doorbell record that libmlx5 also writes, so it needs
-    one request in flight at a time, as ``hsb_hwhs`` sends them. ``gpu_send=0`` in the
-    coprocessor's config leaves the replies to the host.
+    one request in flight at a time, as ``hsb_hwhs`` sends them. On a GPU that shares host memory,
+    such as a GH200, its request ring is then in host memory. ``gpu_send=0`` in the coprocessor's
+    config leaves the replies to the host.
 ``balboa_hwhs``
     The BALBOA image, with ETH Zurich's `BALBOA`_ as the network IP core.
     In the coprocessor's config, set ``peer=balboa`` and set ``gid=`` to the RoCE v2 GID of its
