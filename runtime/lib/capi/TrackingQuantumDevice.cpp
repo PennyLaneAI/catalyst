@@ -36,6 +36,7 @@ TrackingQuantumDevice::TrackingQuantumDevice(std::unique_ptr<QuantumDevice> inne
     std::error_code remove_error;
     std::filesystem::remove(tracking_file, remove_error);
     tracker_->SetResourcesFilename(tracking_file);
+    tracker_->SetComputeDepth(true);
 }
 
 TrackingQuantumDevice::~TrackingQuantumDevice() {
@@ -109,7 +110,11 @@ void TrackingQuantumDevice::NamedOperation(const std::string &name,
                                            const std::vector<std::string> &optional_params) {
     inner_->NamedOperation(name, params, wires, inverse, controlled_wires, controlled_values,
                            optional_params);
-    tracker_->NamedOperation(name, inverse, wires, controlled_wires);
+    std::string tracked_name = name;
+    if (name == "PauliRot" && !params.empty()) {
+        tracked_name = classifyPauliRotAngle(params[0]) + "-w" + std::to_string(wires.size());
+    }
+    tracker_->NamedOperation(tracked_name, inverse, wires, controlled_wires);
 }
 
 auto TrackingQuantumDevice::Measure(QubitIdType wire, std::optional<int32_t> postselect) -> Result {

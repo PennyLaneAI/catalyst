@@ -69,6 +69,39 @@ TEST_CASE("TrackingQuantumDevice reuses NullQubit resource tracking", "[Tracking
     CHECK(resources.find("\"expval(PauliZ)\": 1") != std::string::npos);
 }
 
+TEST_CASE("TrackingQuantumDevice classifies PauliRot like NullQubit", "[TrackingQuantumDevice]") {
+    auto path = uniqueTempFile("paulirot");
+    {
+        auto device =
+            std::make_unique<TrackingQuantumDevice>(std::make_unique<NullQubit>(""), path);
+        auto qubits = device->AllocateQubits(2);
+        device->NamedOperation("PauliRot", {M_PI}, {qubits[0]}, false, {}, {}, {"X"});
+        device->NamedOperation("PauliRot", {M_PI / 2}, {qubits[0], qubits[1]}, false, {}, {},
+                               {"XY"});
+        device->NamedOperation("PauliRot", {0.3}, {qubits[1]}, false, {}, {}, {"Z"});
+        device->ReleaseQubits(qubits);
+    }
+
+    auto resources = readFile(path);
+    CHECK(resources.find("\"PauliRot-pi-w1\": 1") != std::string::npos);
+    CHECK(resources.find("\"PauliRot-pi/2-w2\": 1") != std::string::npos);
+    CHECK(resources.find("\"PauliRot-Phi-w1\": 1") != std::string::npos);
+}
+
+TEST_CASE("TrackingQuantumDevice computes depth", "[TrackingQuantumDevice]") {
+    auto path = uniqueTempFile("depth");
+    {
+        auto device =
+            std::make_unique<TrackingQuantumDevice>(std::make_unique<NullQubit>(""), path);
+        auto qubits = device->AllocateQubits(2);
+        device->NamedOperation("Hadamard", {}, {qubits[0]}, false, {}, {}, {});
+        device->NamedOperation("CNOT", {}, {qubits[0], qubits[1]}, false, {}, {}, {});
+        device->ReleaseQubits(qubits);
+    }
+
+    CHECK(readFile(path).find("\"depth\": 2") != std::string::npos);
+}
+
 TEST_CASE("TrackingQuantumDevice replaces an existing tracking file", "[TrackingQuantumDevice]") {
     auto path = uniqueTempFile("replace");
     {
