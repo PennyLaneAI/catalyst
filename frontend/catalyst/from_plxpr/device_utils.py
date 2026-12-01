@@ -64,7 +64,11 @@ _named_obs_dict = {
 
 
 def create_device_preprocessing_pipeline(
-    device: qp.devices.Device, execution_config: ExecutionConfig, shots: int, warn: bool = True
+    device: qp.devices.Device,
+    execution_config: ExecutionConfig,
+    shots: int,
+    warn: bool = True,
+    device_graph_decomposition_kwargs: dict | None = None,
 ) -> list[BoundTransform]:
     """Create a pipeline of device preprocessing transforms for lowering QNodes."""
     shots_present = qp.math.is_tracer(shots) or shots != 0
@@ -107,7 +111,13 @@ def create_device_preprocessing_pipeline(
         pipeline, unsupported_transforms, device, execution_config, shots, capabilities
     )
     _gateset_preprocessing(
-        pipeline, unsupported_transforms, device, execution_config, shots, capabilities
+        pipeline,
+        unsupported_transforms,
+        device,
+        execution_config,
+        shots,
+        capabilities,
+        device_graph_decomposition_kwargs=device_graph_decomposition_kwargs,
     )
 
     if unsupported_transforms and warn:
@@ -300,6 +310,7 @@ def _gateset_preprocessing(
     execution_config: ExecutionConfig,
     shots: int,
     capabilities: DeviceCapabilities,
+    device_graph_decomposition_kwargs: dict | None = None,
 ) -> None:
     """Insert a `graph-decomposition` pass targetting the gateset
     specified by the specific `device`
@@ -316,6 +327,8 @@ def _gateset_preprocessing(
 
     # Get the default args/kwargs with the above gate_set
     targs, tkwargs = graph_decomposition_setup_inputs(gate_set=gate_set)
+    if device_graph_decomposition_kwargs:
+        tkwargs = {**tkwargs, **device_graph_decomposition_kwargs}
     t = qp.transform(pass_name="graph-decomposition")
 
     pipeline.append(

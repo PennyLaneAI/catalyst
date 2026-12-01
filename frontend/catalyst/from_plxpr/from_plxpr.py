@@ -147,6 +147,7 @@ def from_plxpr(
     collect_decomp_rules: bool = True,
     plugin_paths: list[str] | None = None,
     estimate_decomps: bool = False,
+    device_graph_decomposition_kwargs: dict | None = None,
 ) -> Callable[..., Jaxpr]:
     """Convert PennyLane variant jaxpr to Catalyst variant jaxpr.
 
@@ -165,6 +166,8 @@ def from_plxpr(
             the paths of any transforms from plugins encountered
         estimate_decomps (bool): Prepare rules for resource estimation without tracing
             their implementations. Ignored when ``collect_decomp_rules=False``.
+        device_graph_decomposition_kwargs (dict | None): Extra kwargs merged into the device
+            ``graph-decomposition`` pass options during preprocessing. ``None`` by default.
 
     Returns:
         Callable: A function that accepts the same arguments as the plxpr and returns catalyst
@@ -227,6 +230,7 @@ def from_plxpr(
         _preprocess_warn=_preprocess_warn,
         collect_decomp_rules=collect_decomp_rules,
         estimate_decomps=estimate_decomps,
+        device_graph_decomposition_kwargs=device_graph_decomposition_kwargs,
         plugin_paths=plugin_paths,
     )
     original_fn = partial(interpreter.eval, plxpr.jaxpr, plxpr.consts)
@@ -249,6 +253,7 @@ class WorkflowInterpreter(PlxprInterpreter):
             _preprocess_warn=self._preprocess_warn,
             collect_decomp_rules=self._collect_decomp_rules,
             estimate_decomps=self._estimate_decomps,
+            device_graph_decomposition_kwargs=self._device_graph_decomposition_kwargs,
             plugin_paths=self.plugin_paths,
         )
         new_version._pass_pipeline = copy(self._pass_pipeline)
@@ -262,6 +267,7 @@ class WorkflowInterpreter(PlxprInterpreter):
         collect_decomp_rules=True,
         plugin_paths: None | list[str] = None,
         estimate_decomps=False,
+        device_graph_decomposition_kwargs=None,
     ):
         self._pass_pipeline = []
         self.init_qreg = None
@@ -269,6 +275,7 @@ class WorkflowInterpreter(PlxprInterpreter):
         self._preprocess_warn = _preprocess_warn
         self._collect_decomp_rules = collect_decomp_rules
         self._estimate_decomps = estimate_decomps
+        self._device_graph_decomposition_kwargs = device_graph_decomposition_kwargs
         self.plugin_paths = plugin_paths if plugin_paths is not None else []
 
         super().__init__()
@@ -329,7 +336,11 @@ def handle_qnode(
     pipelines = (("main", tuple(self._pass_pipeline) + device_pass_pipeline(qnode.device)),)
     if not self._skip_preprocess:
         device_preprocessing_pipeline = create_device_preprocessing_pipeline(
-            qnode.device, execution_config, shots, warn=self._preprocess_warn
+            qnode.device,
+            execution_config,
+            shots,
+            warn=self._preprocess_warn,
+            device_graph_decomposition_kwargs=self._device_graph_decomposition_kwargs,
         )
         pipelines += (("device", device_preprocessing_pipeline),)
 
@@ -399,8 +410,7 @@ def _handle_decompose_transform(
     }
     bound_pass = bound_transform(**bound_transform_params)
 
-    # Set resource-estimate options after graph_decomposition_setup_inputs.
-    if is_resource_estimate:
+    if tkwargs.get("output_json"):
         bound_pass.kwargs["output_json"] = tkwargs["output_json"]
         bound_pass.kwargs["output_fname"] = tkwargs["output_fname"]
 
@@ -487,6 +497,7 @@ def trace_from_pennylane(
     collect_decomp_rules=True,
     debug_info=None,
     estimate_decomps=False,
+    device_graph_decomposition_kwargs=None,
 ):
     """Capture the JAX program representation (JAXPR) of the wrapped function, using
     PL capure module.
@@ -511,6 +522,8 @@ def trace_from_pennylane(
         debug_info(jax.api_util.debug_info): a source debug information object required by jaxprs.
         estimate_decomps (bool): Prepare rules for resource estimation without tracing
             their implementations. Ignored when ``collect_decomp_rules=False``.
+        device_graph_decomposition_kwargs (dict | None): Extra kwargs merged into the device
+            ``graph-decomposition`` pass options during preprocessing. ``None`` by default.
 
     Returns:
         ClosedJaxpr: captured JAXPR
@@ -565,6 +578,7 @@ def trace_from_pennylane(
                 skip_preprocess=skip_preprocess,
                 collect_decomp_rules=collect_decomp_rules,
                 estimate_decomps=estimate_decomps,
+                device_graph_decomposition_kwargs=device_graph_decomposition_kwargs,
                 plugin_paths=plugin_paths,
             )(*abstract_shapes, *flat_inputs)
 

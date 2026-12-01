@@ -153,6 +153,9 @@ class CompileOptions:
         enable_aot_compilation (bool): Controls whether or not to enable ahead-of-time compilation.
             If ``True``, the QJIT object will attempt AOT compilation during object initialization.
             ``True`` by default.
+        device_graph_decomposition_kwargs (Optional[Dict[str, Any]]): Extra kwargs merged into the
+            device ``graph-decomposition`` pass options during capture-mode preprocessing.
+            ``None`` by default.
     """
 
     verbose: Optional[bool] = False
@@ -180,6 +183,7 @@ class CompileOptions:
     collect_decomp_rules: bool = True
     estimate_decomps: bool = False
     enable_aot_compilation: bool = True
+    device_graph_decomposition_kwargs: Optional[Dict[str, Any]] = None
 
     def __post_init__(self):
         valid_targets = ("jaxpr", "mlir", "mlir_opt", "llvmir", "llvmir_opt", "object", "binary")
