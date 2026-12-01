@@ -178,47 +178,53 @@ struct EstimateTransformSequencePass
             passes.push_back(*pass);
         }
 
-        std::optional<GraphPrep::PrepOptions> decomposition =
-            passes.empty() ? std::nullopt : GraphPrep::getGraphDecompositionOptions(*passes[0]);
-        ResourceAnalysis analysis(module, {},
-                                  /*collectDetailedOperations=*/decomposition.has_value());
+        bool decomposes = llvm::any_of(passes, [](const Pass *pass) {
+            return GraphPrep::getGraphDecompositionOptions(*pass).has_value();
+        });
+        ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/decomposes);
+        std::string entryFunc = analysis.getEntryFunc().str();
 
         SmallVector<std::string> levels;
         levels.push_back(formatLevel(0, std::nullopt, analysis.getResults()));
 
-        llvm::StringMap<ResourceResult> resources;
-        if (decomposition) {
-            FailureOr<llvm::StringMap<ResourceResult>> projected =
-                projectDecomposition(module, analysis, *decomposition);
-            if (failed(projected)) {
-                return signalPassFailure();
-            }
-            resources = std::move(*projected);
-        } else {
-            resources = analysis.takeResults();
-        }
-
+        llvm::StringMap<ResourceResult> resources = analysis.takeResults();
+        // The last pass whose effect changed the operations. A decomposition after it cannot be
+        // projected, since the operations it adds have no graph op ids.
+        std::optional<StringRef> changedOperations;
         for (auto [index, op, pass] : llvm::enumerate(passOps, passes)) {
-            unsigned level = index + 1;
-            if (level > 1 || !decomposition) {
-                if (failed(applyEffect(op, *pass, resources))) {
+            if (std::optional<GraphPrep::PrepOptions> decomposition =
+                    GraphPrep::getGraphDecompositionOptions(*pass)) {
+                if (changedOperations) {
+                    op.emitError() << "resource estimation does not support graph-decomposition "
+                                      "after '"
+                                   << *changedOperations << "', which changes the operations";
                     return signalPassFailure();
                 }
+                FailureOr<llvm::StringMap<ResourceResult>> projected =
+                    projectDecomposition(module, resources, entryFunc, *decomposition);
+                if (failed(projected)) {
+                    return signalPassFailure();
+                }
+                resources = std::move(*projected);
+            } else {
+                FailureOr<bool> changed = applyEffect(op, *pass, resources);
+                if (failed(changed)) {
+                    return signalPassFailure();
+                }
+                if (*changed) {
+                    changedOperations = op.getPassName();
+                }
             }
-            levels.push_back(formatLevel(level, op.getPassName(), resources));
+            levels.push_back(formatLevel(index + 1, op.getPassName(), resources));
         }
 
         writeJson("[\n" + llvm::join(levels, ",\n") + "\n]\n");
     }
 
   private:
-    LogicalResult applyEffect(transform::ApplyRegisteredPassOp op, const Pass &pass,
-                              llvm::StringMap<ResourceResult> &resources) const {
-        if (GraphPrep::getGraphDecompositionOptions(pass)) {
-            return op.emitError("resource estimation only supports graph-decomposition as the "
-                                "first pass of the transform sequence");
-        }
-
+    /// Apply the effect of `pass` to `resources`, and return whether it changed their operations.
+    FailureOr<bool> applyEffect(transform::ApplyRegisteredPassOp op, const Pass &pass,
+                                llvm::StringMap<ResourceResult> &resources) const {
         const ResourceEffect *effect = ResourceEffectRegistry::get().lookup(op.getPassName());
         if (!effect) {
             if (!allowUnknownPasses) {
@@ -227,16 +233,19 @@ struct EstimateTransformSequencePass
             }
             op.emitWarning() << "no resource effect is declared for the pass '" << op.getPassName()
                              << "'; it is assumed not to change the resources";
-            return success();
+            return false;
         }
 
         if (failed(effect->verify(pass, op.getLoc()))) {
             return failure();
         }
+        bool changed = false;
         for (auto &function : resources) {
+            ResourceResult::OperationCounts before = function.getValue().operations;
             effect->apply(function.getValue(), pass);
+            changed |= before != function.getValue().operations;
         }
-        return success();
+        return changed;
     }
 
     void writeJson(const std::string &json) const {

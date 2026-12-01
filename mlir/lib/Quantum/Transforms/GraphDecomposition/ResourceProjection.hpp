@@ -18,7 +18,6 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Support/LLVM.h"
 
-#include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
 
 #include "GraphPrep.hpp"
@@ -34,13 +33,19 @@ namespace quantum {
  * function of its chosen rule, which holds the rule's basis gates and calls the functions of the
  * rules of its other operators. The other operations are kept as they are.
  *
- * @param analysis The resource analysis of `module`, with detailed operations.
+ * The decomposable ops left as they are keep their graph op ids, so the result can be projected
+ * onto a later decomposition.
+ *
+ * @param module The module that holds the decomposition rules.
+ * @param resources The resources of each function, with detailed operations.
+ * @param entryFunc The function whose operations, and those of its callees, are decomposed.
  * @return The resources of each function and rule function, or failure if the decomposition graph
  * cannot be built.
  */
 mlir::FailureOr<llvm::StringMap<ResourceResult>>
-projectDecomposition(mlir::ModuleOp module, const ResourceAnalysis &analysis,
-                     const GraphPrep::PrepOptions &options, bool verbose = false);
+projectDecomposition(mlir::ModuleOp module, const llvm::StringMap<ResourceResult> &resources,
+                     llvm::StringRef entryFunc, const GraphPrep::PrepOptions &options,
+                     bool verbose = false);
 
 } // namespace quantum
 } // namespace catalyst

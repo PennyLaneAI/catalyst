@@ -3,10 +3,11 @@
 <h3>New features since last release</h3>
 
 * The new `estimate-transform-sequence` pass estimates the resources of a program after each pass
-  of its transform sequence, without running the passes. It analyzes the program once, projects a
-  first `graph-decomposition` as `resource-estimate` does, and replaces every other pass by the
-  resource effect that it registers in `ResourceEffectRegistry`. The `estimate-transform-stage`
-  pipeline runs it in place of `apply-transform-sequence`.
+  of its transform sequence, without running the passes. It analyzes the program once, projects
+  each `graph-decomposition` onto the resources of the level before it as `resource-estimate`
+  does, and replaces every other pass by the resource effect that it registers in
+  `ResourceEffectRegistry`. The `estimate-transform-stage` pipeline runs it in place of
+  `apply-transform-sequence`.
   [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 
 * The `to-ppr`, `ppr-to-ppm`, `combine-global-phases` and `gridsynth` passes declare their resource

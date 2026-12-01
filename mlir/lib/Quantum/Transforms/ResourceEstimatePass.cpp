@@ -53,7 +53,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
 
         ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/true);
         FailureOr<llvm::StringMap<ResourceResult>> estimates =
-            projectDecomposition(module, analysis,
+            projectDecomposition(module, analysis.getResults(), analysis.getEntryFunc(),
                                  {
                                      .targetGateSetOption = targetGateSetOption,
                                      .fixedDecompsOption = fixedDecompsOption,
