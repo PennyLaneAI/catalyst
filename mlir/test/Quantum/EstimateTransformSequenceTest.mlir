@@ -264,6 +264,27 @@ module {
 
 // -----
 
+// A decomposition after a pass whose effect changes the operations cannot be projected, since the
+// PPRs that to-ppr adds have no graph op ids.
+
+module {
+  func.func public @decomposition_after_effect(%q: !quantum.bit) -> !quantum.bit attributes {quantum.node} {
+    %0 = quantum.custom "T"() %q : !quantum.bit
+    return %0 : !quantum.bit
+  }
+
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
+      %0 = transform.apply_registered_pass "to-ppr" to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      // expected-error@+1 {{resource estimation does not support graph-decomposition after 'to-ppr', which changes the operations}}
+      %1 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["T=1.0"]} to %0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      transform.yield
+    }
+  }
+}
+
+// -----
+
 module {
   func.func public @unregistered_pass() attributes {quantum.node} {
     return
