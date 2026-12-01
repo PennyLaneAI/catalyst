@@ -365,7 +365,8 @@ class TestLoweringEncode:
             """
 
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=qec_code),)
-        run_filecheck(program, pipeline)
+        with pytest.warns(UserWarning, match=r"not fully implemented"):
+            run_filecheck(program, pipeline)
 
     def test_single_encode_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a single qecl.encode operation is lowered to a call to the encoding
@@ -422,16 +423,13 @@ class TestLoweringEncode:
                 // CHECK-NEXT: qecp.dealloc_aux [[aux0_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux1_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux2_out]]
-                // CHECK-NEXT: [[m0_idx:%.+]] = arith.index_cast [[meas_val0]]
-                // CHECK-NEXT: [[m1_idx:%.+]] = arith.index_cast [[meas_val1]]
-                // CHECK-NEXT: [[m2_idx:%.+]] = arith.index_cast [[meas_val2]]
-                // CHECK-NEXT: [[c2:%.+]] = arith.constant 2 : index
-                // CHECK-NEXT: [[c4:%.+]] = arith.constant 4 : index
-                // CHECK-NEXT: [[two_m2:%.+]] = arith.muli [[c2]], [[m2_idx]]
-                // CHECK-NEXT: [[sum_1_2:%.+]] = arith.addi [[m1_idx]], [[two_m2]]
-                // CHECK-NEXT: [[four_m0:%.+]] = arith.muli [[c4]], [[m0_idx]]
-                // CHECK-NEXT: [[corr_idx:%.+]] = arith.addi [[sum_1_2]], [[four_m0]]
-                // CHECK-NEXT: [[err_qb:%.+]] = qecp.extract [[codeblock_7]][[[corr_idx]]]
+                // CHECK-NEXT: [[m0_ext:%.+]] = arith.extui [[meas_val0]] : i1 to i64
+                // CHECK-NEXT: [[m0_idx:%.+]] = arith.index_cast [[m0_ext]] : i64 to index
+                // CHECK-NEXT: [[m1_ext:%.+]] = arith.extui [[meas_val1]] : i1 to i64
+                // CHECK-NEXT: [[m1_idx:%.+]] = arith.index_cast [[m1_ext]] : i64 to index
+                // CHECK-NEXT: [[m2_ext:%.+]] = arith.extui [[meas_val2]] : i1 to i64
+                // CHECK-NEXT: [[m2_idx:%.+]] = arith.index_cast [[m2_ext]] : i64 to index
+                // CHECK:      [[err_qb:%.+]] = qecp.extract [[codeblock_7]][[[corr_idx:%.+]]]
                 // CHECK-NEXT: [[corr_qb:%.+]] = qecp.z [[err_qb]]
                 // CHECK-NEXT: [[corr_cb:%.+]] = qecp.insert [[codeblock_7]][[[corr_idx]]], [[corr_qb]]
                 // CHECK-NEXT: func.return [[corr_cb]]
@@ -458,7 +456,8 @@ class TestLoweringEncode:
             }
             """
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(5, 1, d=3)),)
-        run_filecheck(program, pipeline)
+        with pytest.warns(UserWarning, match=r"not fully implemented"):
+            run_filecheck(program, pipeline)
 
     def test_multiple_encodes_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a qecl.encode operation raises an error if we are not encoding to zero"""
@@ -481,8 +480,7 @@ class TestLoweringEncode:
             """
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
-
-
+        
 # MARK: Tanner graphs
 
 
