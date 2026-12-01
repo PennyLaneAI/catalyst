@@ -38,15 +38,19 @@ struct OpKey {
     int numParams;
 };
 
-/// The qubits that the replacement of an operation uses. `alloc` is added to the allocations for
-/// every replaced operation. `peak` raises the peak of the function once, since each replacement
-/// releases its qubits before the next operation.
+/// The qubits that the replacement of an operation allocates. `alloc` is added to the allocations
+/// of the function for every replaced operation. `peak` is how many of them are live at once.
+/// Since each replacement releases its qubits before the next operation, the peak of the function
+/// rises by the largest `peak` among its replaced operations, not by their sum. This is an upper
+/// bound: it assumes that this operation runs where the qubits of the function peak.
 struct WireEffect {
     double alloc = 0;
     double peak = 0;
 };
 
-/// What replaces an operation. An empty `ops` removes it.
+/// What replaces an operation: each operation with its count per replaced operation, in any order.
+/// The counts of an operation listed twice are added. Counts may be fractional, such as expected
+/// counts. An empty `ops` removes the operation.
 struct Substitution {
     llvm::SmallVector<std::pair<OpKey, double>> ops;
     WireEffect wires = {};
