@@ -881,16 +881,19 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         with ImplicitBuilder(block):
             (codeblock,) = block.args
 
+            # allocate auxiliary qubits
+
             aux_allocate_ops = (qecp.AllocAuxQubitOp() for _ in self.qec_code.x_tanner)
             aux_qubits = [op.results[0] for op in aux_allocate_ops]
-
+            # apply X-check gate+measurement pattern
             measure_ops, encoded_codeblock = self.check_pattern(
                 aux_qubits, codeblock, check_type=CheckType.X
             )
-
+            # deallocate the auxiliary qubits
             for meas_op in measure_ops:
                 qecp.DeallocAuxQubitOp(meas_op.results[1])
 
+            # apply correction for steane code
             if self.qec_code.name.lower() == "steane":
                 result_codeblock = self._apply_encoding_correction_steane(
                     measure_ops, encoded_codeblock
