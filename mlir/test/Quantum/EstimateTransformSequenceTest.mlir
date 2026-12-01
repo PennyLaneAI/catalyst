@@ -105,6 +105,72 @@ module {
 
 // -----
 
+// A later graph-decomposition is projected onto the resources of the level before it: the CNOTs
+// that the first decomposition leaves are decomposed by the second.
+
+// CHECK:      "level": 3
+// CHECK-NEXT: "pass": "graph-decomposition"
+// CHECK:        "cnot_to_cz(CNOT{}{wires:2}{})": {
+// CHECK:          "quantum_operations": {
+// CHECK-NEXT:       "1": {
+// CHECK-NEXT:         "Hadamard": 2
+// CHECK:            "2": {
+// CHECK-NEXT:         "CZ": 1
+// CHECK:        "decomposed_twice": {
+// CHECK:            "static": {
+// CHECK-NEXT:         "toffoli_to_clifford_t(Toffoli{}{wires:3}{})": 1
+// CHECK:          "quantum_operations": {
+// CHECK-NEXT:       "1": {
+// CHECK-NEXT:         "Hadamard": 1
+// CHECK:        "toffoli_to_clifford_t(Toffoli{}{wires:3}{})": {
+// CHECK:            "static": {
+// CHECK-NEXT:         "cnot_to_cz(CNOT{}{wires:2}{})": 6
+// CHECK:          "quantum_operations": {
+// CHECK-NEXT:       "1": {
+// CHECK-NEXT:         "Adjoint(T)": 3,
+// CHECK-NEXT:         "Hadamard": 2,
+// CHECK-NEXT:         "T": 4
+// CHECK-NEXT:       }
+// CHECK-NEXT:     }
+module {
+  func.func public @decomposed_twice() attributes {quantum.node} {
+    %0 = quantum.alloc( 3) : !quantum.reg
+    %1 = quantum.extract %0[ 0] : !quantum.reg -> !quantum.bit
+    %2 = quantum.extract %0[ 1] : !quantum.reg -> !quantum.bit
+    %3 = quantum.extract %0[ 2] : !quantum.reg -> !quantum.bit
+    %4:3 = quantum.custom "Toffoli"() %1, %2, %3 : !quantum.bit, !quantum.bit, !quantum.bit
+    %5 = quantum.custom "Hadamard"() %4#0 : !quantum.bit
+    %6 = quantum.insert %0[ 0], %5 : !quantum.reg, !quantum.bit
+    %7 = quantum.insert %6[ 1], %4#1 : !quantum.reg, !quantum.bit
+    %8 = quantum.insert %7[ 2], %4#2 : !quantum.reg, !quantum.bit
+    quantum.dealloc %8 : !quantum.reg
+    return
+  }
+
+  func.func private @toffoli_to_clifford_t(%q: !quantum.bit) -> !quantum.bit attributes {
+      target_gate = "Toffoli{}{wires:3}{}",
+      resources = {operations = {"Adjoint(T){}{wires:1}{}" = 3 : i64, "CNOT{}{wires:2}{}" = 6 : i64, "Hadamard{}{wires:1}{}" = 2 : i64, "T{}{wires:1}{}" = 4 : i64}}} {
+    return %q : !quantum.bit
+  }
+
+  func.func private @cnot_to_cz(%q: !quantum.bit) -> !quantum.bit attributes {
+      target_gate = "CNOT{}{wires:2}{}",
+      resources = {operations = {"CZ{}{wires:2}{}" = 1 : i64, "Hadamard{}{wires:1}{}" = 2 : i64}}} {
+    return %q : !quantum.bit
+  }
+
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
+      %0 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["CNOT=1.0", "Hadamard=1.0", "T=1.0", "Adjoint(T)=1.0"]} to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      %1 = transform.apply_registered_pass "symbol-dce" to %0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      %2 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["CZ=1.0", "Hadamard=1.0", "T=1.0", "Adjoint(T)=1.0"]} to %1 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      transform.yield
+    }
+  }
+}
+
+// -----
+
 // A pass with a registered resource effect, such as symbol-dce, is estimated by its effect.
 
 // CHECK:      "level": 1
@@ -147,23 +213,6 @@ module {
     transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
       // expected-error@+1 {{no resource effect is declared for the pass 'canonicalize'}}
       %0 = transform.apply_registered_pass "canonicalize" to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
-      transform.yield
-    }
-  }
-}
-
-// -----
-
-module {
-  func.func public @second_decomposition() attributes {quantum.node} {
-    return
-  }
-
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
-      %0 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["T=1.0"]} to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
-      // expected-error@+1 {{resource estimation only supports graph-decomposition as the first pass of the transform sequence}}
-      %1 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["T=1.0"]} to %0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
       transform.yield
     }
   }

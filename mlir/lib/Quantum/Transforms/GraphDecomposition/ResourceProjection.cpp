@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "llvm/ADT/StringSet.h"
 #include "mlir/IR/OwningOpRef.h"
 
 #include "Quantum/IR/QuantumInterfaces.h"
@@ -51,6 +52,7 @@ class DecompositionProjection {
         projected.liveQubits = result.liveQubits;
         projected.peakQubits = result.peakQubits;
         projected.liveQubitsAtCall = result.liveQubitsAtCall;
+        projected.unexpandedFunctionCalls = result.unexpandedFunctionCalls;
         projected.deviceName = result.deviceName;
         projected.isQnode = result.isQnode;
         projected.hasBranches = result.hasBranches;
@@ -58,6 +60,7 @@ class DecompositionProjection {
         projected.autoQubitManagement = result.autoQubitManagement;
 
         projected.operations = result.nonDecomposableOperations;
+        projected.nonDecomposableOperations = result.nonDecomposableOperations;
         for (const auto &entry : result.detailedOperations) {
             if (result.observedGraphOpIds.contains(entry.getKey())) {
                 addOperator(projected, entry.getKey(), entry.getValue());
@@ -77,6 +80,9 @@ class DecompositionProjection {
             int numQubits = static_cast<int>(getGraphOpNumQubits(graphOpId).value_or(-1));
             // The number of parameters is not in the graph op id.
             resources.operations[GraphPrep::getGraphOpName(graphOpId)][{numQubits, -1}] += count;
+            // Keep the graph op id, so that a later decomposition can be projected too
+            resources.detailedOperations[graphOpId] += count;
+            resources.observedGraphOpIds.insert(graphOpId);
             return;
         }
         addRuleCall(resources, chosen->second, count);
@@ -104,16 +110,39 @@ class DecompositionProjection {
     llvm::StringMap<ResourceResult> ruleFunctions;
 };
 
+/// Collect the graph op ids of `funcName` and of the functions and loop bodies it calls.
+void collectGraphOpIds(const llvm::StringMap<ResourceResult> &resources, llvm::StringRef funcName,
+                       llvm::StringSet<> &visited, llvm::StringSet<> &opIDs) {
+    auto it = resources.find(funcName);
+    if (it == resources.end() || !visited.insert(funcName).second) {
+        return;
+    }
+    const ResourceResult &result = it->second;
+    for (const auto &opID : result.observedGraphOpIds) {
+        opIDs.insert(opID.getKey());
+    }
+    for (const auto &call : result.functionCalls) {
+        if (!result.unexpandedFunctionCalls.contains(call.getKey())) {
+            collectGraphOpIds(resources, call.getKey(), visited, opIDs);
+        }
+    }
+    for (const auto &call : result.varFunctionCalls) {
+        collectGraphOpIds(resources, call.getKey(), visited, opIDs);
+    }
+}
+
 } // namespace
 
 FailureOr<llvm::StringMap<ResourceResult>>
-projectDecomposition(ModuleOp module, const ResourceAnalysis &analysis,
-                     const GraphPrep::PrepOptions &options, bool verbose) {
+projectDecomposition(ModuleOp module, const llvm::StringMap<ResourceResult> &resources,
+                     llvm::StringRef entryFunc, const GraphPrep::PrepOptions &options,
+                     bool verbose) {
+    llvm::StringSet<> visited;
+    llvm::StringSet<> observed;
+    collectGraphOpIds(resources, entryFunc, visited, observed);
     std::vector<std::string> opIDs;
-    if (const ResourceResult *flat = analysis.getFlattenedResource(analysis.getEntryFunc())) {
-        for (const auto &opID : flat->observedGraphOpIds) {
-            opIDs.push_back(opID.getKey().str());
-        }
+    for (const auto &opID : observed) {
+        opIDs.push_back(opID.getKey().str());
     }
 
     OwningOpRef<ModuleOp> ruleLibrary;
@@ -131,7 +160,7 @@ projectDecomposition(ModuleOp module, const ResourceAnalysis &analysis,
 
     DecompositionProjection projection(solution);
     llvm::StringMap<ResourceResult> projected;
-    for (const auto &entry : analysis.getResults()) {
+    for (const auto &entry : resources) {
         projected[entry.getKey()] = projection.projectFunction(entry.getValue());
     }
     for (auto &entry : projection.takeRuleFunctions()) {

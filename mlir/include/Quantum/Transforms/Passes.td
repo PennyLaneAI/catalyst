@@ -370,9 +370,12 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
     let description = [{
         Reads the `transform.apply_registered_pass` ops of the transform sequence in the module,
         as `apply-transform-sequence` would apply them, but runs none of the passes. The resources
-        of the program are analyzed once. A `graph-decomposition` pass, which must be the first, is
-        projected as `resource-estimate` does. Every other pass is replaced by the resource effect
-        registered for it in `ResourceEffectRegistry`, configured with the options of the op.
+        of the program are analyzed once. A `graph-decomposition` pass is projected onto the
+        resources of the level before it, as `resource-estimate` does, unless an earlier pass has
+        changed the operations since they were analyzed or last projected: the operations added by
+        a resource effect have no graph op ids, so their decomposition rules are not known. Every
+        other pass is replaced by the resource effect registered for it in
+        `ResourceEffectRegistry`, configured with the options of the op.
 
         Writes a JSON list with one entry per level, each with the `level`, the `pass` that ends
         at it (null for level 0) and the `resources` of each function. Level 0 is the program
