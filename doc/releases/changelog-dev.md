@@ -1184,6 +1184,10 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
+  now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
+  [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)
+
 * Updated `pylint` to version 4.1.3 in the development requirements and CI formatting workflow.
   [(#3459)](https://github.com/PennyLaneAI/catalyst/pull/3459)
 

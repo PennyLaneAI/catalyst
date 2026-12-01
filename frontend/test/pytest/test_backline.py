@@ -799,6 +799,34 @@ class TestBacklineDemoIntegration:
         assert "frame=blv;frame_payload=64" in echo.mlir
         assert echo() == pytest.approx(-1.0)
 
+    def test_the_steane_decoder_reads_one_byte_per_check(self, use_capture):
+        """``decode`` sends the Steane decoder the syndrome's bytes as they are, one per check.
+
+        The decoder reads check 0 as the most significant bit, so ``[1, 0, 1]`` is syndrome 5, an
+        error on qubit 3. Bit-packed, the same syndrome arrives as ``[5, 0, 0]``, which reads as
+        syndrome 4 and points at qubit 0. A zero syndrome decodes the same either way.
+        """
+        steane_lib = str(
+            Path(get_lib_path("runtime", "RUNTIME_LIB_DIR")) / "libsteane_coprocessor_cpu.so"
+        )
+        ctrl = qp.Controller(name="cpu-controller", device=qp.device("lightning.qubit", wires=1))
+        coproc = qp.Coprocessor(
+            name="cpu-coproc",
+            coprocessor_fn=qp.CoprocessorFunction("steane_coprocessor", lib_path=steane_lib),
+        )
+        dev = qp.Backline(controller=ctrl, coprocessors=[coproc], transport="memcpy")
+        # The decoder replies with the qubit's index as an int64.
+        qubit_3 = np.array([3], dtype=np.int64).view(np.uint8)
+
+        @qjit(capture=True)
+        @qp.qnode(dev)
+        def decode_steane():
+            reply = qp.backline.decode(jnp.array([1, 0, 1], dtype=jnp.uint8))
+            qp.cond(jnp.all(reply == qubit_3), qp.X)(wires=0)
+            return qp.expval(qp.Z(0))
+
+        assert decode_steane() == pytest.approx(-1.0)
+
     def test_an_out_of_tree_backend_from_a_manifest_runs_demo_1(
         self, use_capture, isolated_registry, tmp_path, monkeypatch
     ):
