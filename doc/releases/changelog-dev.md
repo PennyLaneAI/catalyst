@@ -19,7 +19,7 @@
   [(#3469)](https://github.com/PennyLaneAI/catalyst/pull/3469)
 
 * Backline's `cpu_verbs` and `gpu_verbs` backends speak cudaq-realtime's RPC format, CUQR.
-  `qp.Backline(..., frame="cuqr")` selects it.
+  `frame=cuqr` in a node's backend config selects it.
   [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
 
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an

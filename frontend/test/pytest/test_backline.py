@@ -2154,27 +2154,41 @@ class TestBackendRegistry:
         assert "frame=blv;frame_payload=64" in d["coprocessors"][0]["config"]
 
     @staticmethod
-    def _with_frame(transport, frame, in_bytes=8):
-        dev = qp.Backline(
-            controller=_controller(init_args={}, in_bytes=in_bytes),
-            coprocessors=[_coproc("cop0", init_args={})],
+    def _with_frame(transport, frame, in_bytes=8, controller_frame=None):
+        """A placement whose coprocessor's config asks for ``frame``."""
+        controller_config = {"config": f"frame={controller_frame}"} if controller_frame else {}
+        return qp.Backline(
+            controller=_controller(init_args=controller_config, in_bytes=in_bytes),
+            coprocessors=[_coproc("cop0", init_args={"config": f"frame={frame}"})],
             transport=transport,
-        )
-        object.__setattr__(dev.placement, "frame", frame)  # until PennyLane takes ``frame=``
-        return dev.placement
+        ).placement
 
     @pytest.mark.parametrize(
         "transport, lib, frame", [("rdma", "cpu_verbs", "cuqr"), ("memcpy", "memcpy", "blv")]
     )
-    def test_a_placement_can_ask_for_a_frame_layout(self, transport, lib, frame, flat_lib_dir):
-        """``frame`` overrides the size-based choice, and both ends get it."""
+    def test_a_node_config_can_ask_for_a_frame_layout(self, transport, lib, frame, flat_lib_dir):
+        """``frame=`` in one node's config overrides the size-based choice, and every node gets
+        it."""
         flat_lib_dir(
             f"libcatalyst_transport_{lib}_controller.so",
             f"libcatalyst_transport_{lib}_coprocessor.so",
         )
         d = serialize_backline(self._with_frame(transport, frame))
         assert d["controller"]["config"] == f"frame={frame};frame_payload=8"
-        assert d["coprocessors"][0]["config"].startswith(f"frame={frame};frame_payload=8")
+        # The coprocessor asked for the layout itself, so it is not passed to it a second time.
+        assert d["coprocessors"][0]["config"].startswith(f"frame={frame};frame_payload=8;")
+        assert d["coprocessors"][0]["config"].count("frame=") == 1
+
+    def test_nodes_must_ask_for_the_same_frame_layout(self, flat_lib_dir):
+        """Both ends of a session read the same layout, so the nodes cannot disagree."""
+        flat_lib_dir(
+            "libcatalyst_transport_cpu_verbs_controller.so",
+            "libcatalyst_transport_cpu_verbs_coprocessor.so",
+        )
+        with pytest.raises(CompileError, match="ask for different frames: \\['blv', 'cuqr'\\]"):
+            serialize_backline(self._with_frame("rdma", "cuqr", controller_frame="blv"))
+        with pytest.raises(CompileError, match="frame must be one of"):
+            serialize_backline(self._with_frame("rdma", "cuqrr"))
 
     def test_cuqr_frames_need_backends_that_carry_them(self, flat_lib_dir):
         """memcpy speaks only Backline's own frames."""
@@ -2252,14 +2266,14 @@ class TestBackendRegistry:
             with pytest.raises(CompileError, match="'fpga' hardware is only tested with a ring"):
                 serialize_backline(dev.placement)
 
-    def test_a_node_config_cannot_set_the_frame_layout(self):
-        """The frame layout is the compiler's to choose, from the placement's message sizes."""
+    def test_a_node_config_cannot_size_the_frames(self):
+        """The frame size is the compiler's to choose, from the placement's message sizes."""
         dev = qp.Backline(
-            controller=_controller(init_args={"config": "frame=blv"}),
+            controller=_controller(init_args={"config": "frame_payload=64"}),
             coprocessors=[_coproc("cop0", init_args={})],
             transport="memcpy",
         )
-        with pytest.raises(CompileError, match="'frame' is reserved"):
+        with pytest.raises(CompileError, match="'frame_payload' is reserved"):
             serialize_backline(dev.placement)
 
     def test_built_in_rows_match_what_the_built_libraries_report(self):

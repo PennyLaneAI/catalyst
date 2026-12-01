@@ -245,15 +245,15 @@ template <class Link> void CpuCoprocessorSession::serve_cuqr(Link &link, std::st
             if (coproc_fn_) {
                 nb = coproc_fn_(r.data, r.len, r.fn_id, reply, cap, coproc_ctx_);
                 if (nb == COPROCESSOR_FN_ERROR || nb > cap) {
-                    r.status = 1;
+                    r.status = 1; // sent with no result, so nothing past the header is cleared
                     nb = 0;
-                    std::memset(reply, 0, cap);
                 }
             } else {
                 std::memcpy(reply, r.data, nb);
             }
             frame::stage<M>(ring_, send, r.fn_id, reply, nb, &r); // a CUQS echoing `r`
-            link.send(r.request_id); // the controller matches the reply by it
+            // Back to the slot the request arrived in; request_id is only echoed in the header.
+            link.send(slot + 1);
             continue;
         }
 

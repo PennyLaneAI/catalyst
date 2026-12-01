@@ -200,7 +200,8 @@ template <class Link> void GpuCoprocessorSession::serve_cuqr(Link &link, std::st
         void *send = link.send_frame();
         frame::stage<M>(ring_, send, 0, reply.data, reply.len, &reply); // a CUQS echoing `reply`
         std::memset(frame::data<M>(ring_, send) + reply.len, 0, cap - reply.len);
-        link.send(reply.request_id); // the controller matches the reply by it
+        // Back to the slot the request arrived in; request_id is only echoed in the header.
+        link.send(slot + 1);
         completed_.fetch_add(1, std::memory_order_release);
     }
     link.drain();

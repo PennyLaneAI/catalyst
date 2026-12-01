@@ -163,6 +163,9 @@ __global__ void fused(const std::uint8_t *requests, std::uint8_t *replies,
                     tx_flags[cursor & (ring.slots - 1)] = seq;
                     __threadfence_system();
                 }
+                // Every lane reads the same header, so all take this branch; wait for all of them
+                // before the lead overwrites `halted` and `taken`.
+                __syncthreads();
                 continue;
             }
             const std::uint32_t fn_id = rh->word;

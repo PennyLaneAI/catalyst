@@ -239,7 +239,8 @@ controller:
     )
 
 ``dev`` and ``gid`` are required by every RDMA coprocessor: the RDMA device and the GID index on
-its port.
+its port. Any node's config can also ask for a frame layout with ``frame=`` and set the ring's slot
+count with ``frame_slots=``, which the compiler passes to every node (see below).
 
 A backend is a shared library implementing ``ControllerSession`` or ``CoprocessorSession`` from
 ``runtime/include/Transport.hpp`` and exporting the matching factory symbol declared in
@@ -276,9 +277,9 @@ where the coprocessor polls. Round ``n`` uses slot ``n mod frame_slots``. Over R
 configs differ fail to connect. Every transport carries the same two frame layouts, BL16 and BLV, and
 the compiler picks one per placement from its
 message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and BLV otherwise.
-``qp.Backline(..., frame=...)`` overrides that choice with ``"bl16"``, ``"blv"`` or ``"cuqr"``,
-cudaq-realtime's RPC format (see `CUQR frames`_), and the compiler checks that the selected backends
-carry it.
+A node's backend config can ask for a layout instead with ``frame=bl16``, ``frame=blv`` or
+``frame=cuqr``, cudaq-realtime's RPC format (see `CUQR frames`_). As with ``frame_slots``, the
+compiler passes it to every node, and checks that the selected backends carry it.
 
 .. list-table:: BL16, in 64 B slots
     :header-rows: 1
@@ -313,8 +314,8 @@ carry it.
 A BLV slot's ``stride`` is the smallest power of two of at least 64 B that holds the 32 B header,
 the larger of the placement's request and reply, and the 4 B completion word. The compiler writes
 ``frame=blv;frame_payload=<bytes>`` into both ends' backend configs, and every backend derives the
-same ring from them; these keys are reserved, so a node's own config cannot set them. A placement
-whose messages fit in 8 B gets no keys and uses BL16.
+same ring from them. ``frame_payload`` is reserved, so a node's own config cannot set it. A
+placement whose messages fit in 8 B, and whose nodes ask for no layout, gets no keys and uses BL16.
 
 A sender writes the whole frame, or the whole slot for BLV, in one in-order transfer, and the word
 a receiver polls (BL16's ``seq``, BLV's completion word) sits at a fixed offset and lands last. A
@@ -351,8 +352,19 @@ CUQR frames
 -----------
 
 CUQR is cudaq-realtime's RPC format, the one an NVQLink FPGA and a cudaq-realtime host exchange.
-``cpu_verbs`` and ``gpu_verbs`` carry it, and ``qp.Backline(..., frame="cuqr")`` selects it;
-``"auto"`` never does.
+``cpu_verbs`` and ``gpu_verbs`` carry it, and ``frame=cuqr`` in a node's config selects it; the
+compiler never picks it from message sizes. For example, a CPU controller and a GPU coprocessor
+exchanging CUQR frames:
+
+.. code-block:: python
+
+    dev = qp.Backline(
+        controller=qp.Controller(..., init_args={"config": "dev=mlx5_0;gid=3;frame=cuqr"}),
+        coprocessors=[
+            qp.Coprocessor(..., hardware="gpu", init_args={"config": "dev=mlx5_0;gid=3"})
+        ],
+        transport="rdma",
+    )
 
 A request is a 24 B header (magic ``"CUQR"``, ``function_id``, ``arg_len``, ``request_id``,
 ``ptp_timestamp``) and the payload, with the ``fn_id`` as its ``function_id``. A reply is a 24 B
@@ -364,7 +376,8 @@ the status. A message that is not a CUQR request is dropped unanswered, as cudaq
 
 A CUQR frame has no word written last. The sender writes it by RDMA write with immediate, the
 immediate's low 12 bits naming the slot, so a ring has at most 4096 slots. The receiver keeps one
-receive request posted per slot and takes each arrival from its receive completion queue.
+receive request posted per slot and takes each arrival from its receive completion queue. A
+coprocessor writes its reply into the slot its request arrived in, and only echoes ``request_id``.
 
 **Not optimized on gpu_verbs.** A GPU kernel cannot read a completion queue, so a host thread relays
 each arrival to the kernel through a flag in host memory, adding about 1 µs per round trip on an

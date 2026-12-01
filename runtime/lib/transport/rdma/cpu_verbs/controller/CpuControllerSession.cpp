@@ -147,7 +147,6 @@ int CpuControllerSession::collect(void *const *replies, const std::uint64_t *rep
                  "cpu_verbs: the coprocessor's reply is not a CUQR reply");
         TP_CHECK(r.request_id == seq, "cpu_verbs: a CUQR reply answers request %u, expected %u",
                  r.request_id, seq);
-        TP_CHECK(r.status == 0, "cpu_verbs: the coprocessor answered with status %d", r.status);
     } else {
         while (!frame::poll(ring_, slot, seq, r)) {
             cpu_relax();
@@ -155,6 +154,10 @@ int CpuControllerSession::collect(void *const *replies, const std::uint64_t *rep
     }
     rtt_ns_ = now_ns() - kick_ns_;
     ++next_recv_;
+    // Checked after the round advances: the reply is consumed, so the next collect() expects the
+    // next slot even when this one reports a failed function.
+    TP_CHECK(!cuqr || r.status == 0, "cpu_verbs: the coprocessor answered with status %d",
+             r.status);
     if (n > 0 && replies && replies[0]) {
         const std::size_t cap = replies_bytes ? replies_bytes[0] : out_bytes_;
         TP_CHECK(cap <= frame::data_capacity(ring_),
