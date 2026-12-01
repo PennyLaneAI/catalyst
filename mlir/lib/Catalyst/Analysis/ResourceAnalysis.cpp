@@ -93,7 +93,7 @@ static std::pair<unsigned, bool> composeWorkWires(unsigned numWorkWires, bool is
 }
 
 /// Op-level `ctrl_work_wires` count and type from a decomposable gate.
-static std::pair<unsigned, StringRef> getOpCtrlWorkWires(quantum::DecomposableGate gate) {
+static std::pair<unsigned, StringRef> getOpCtrlWorkWires(quantum::DecomposableOp gate) {
     unsigned numWorkWires = 0;
     for (const auto &[name, len] : gate.getWireLens()) {
         if (name == CTRL_WORK_WIRES) {
@@ -625,9 +625,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
         }
         uint64_t nCtrlQubits = inst.getResourceNumCtrlQubits() + numControlQubits;
 
-        if (nCtrlQubits == 1) {
-            name = "C(" + name + ")";
-        } else if (nCtrlQubits > 1) {
+        if (nCtrlQubits > 0) {
             name = std::to_string(nCtrlQubits) + "C(" + name + ")";
         }
 
@@ -720,7 +718,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &result,
                                                 bool isAdjoint, unsigned numControlQubits,
                                                 unsigned numWorkWires, bool isBorrowed) const {
-    if (auto inst = dyn_cast<quantum::DecomposableGate>(op)) {
+    if (auto inst = dyn_cast<quantum::DecomposableOp>(op)) {
         unsigned opCtrl = 0;
         if (auto gate = dyn_cast<quantum::QuantumGate>(op)) {
             opCtrl = gate.getCtrlQubitOperands().size();

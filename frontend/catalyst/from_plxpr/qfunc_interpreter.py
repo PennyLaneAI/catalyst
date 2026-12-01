@@ -11,13 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""
-Sets up the PLxPRToQuantumJaxprInterpreter for converting plxpr to catalyst jaxpr.
-"""
+"""Sets up the PLxPRToQuantumJaxprInterpreter for converting plxpr to catalyst jaxpr."""
 
 # pylint: disable=protected-access
 import textwrap
-import warnings
 from copy import copy
 from functools import partial
 
@@ -25,7 +22,6 @@ import jax
 import jax.numpy as jnp
 import pennylane as qp
 from jax._src.sharding_impls import UNSPECIFIED
-from jax.core import take_current_trace
 from pennylane.capture import PlxprInterpreter, pause
 from pennylane.capture.base_interpreter import jaxpr_to_jaxpr
 from pennylane.capture.primitives import adjoint_transform_prim as plxpr_adjoint_transform_prim
@@ -45,16 +41,13 @@ from pennylane.measurements import CountsMP
 from pennylane.pytrees import flatten, unflatten
 from pennylane.wires import AbstractQubit, Wires, is_abstract_qubit
 
-from catalyst.decomposition.capture_session import OpDecompRequest, TracedRule
-from catalyst.decomposition.decomposition_rules import (
-    rule_call_operands,
-    walk_reachable_decomp_rule_sets,
+from catalyst.decomposition.capture_session import (
+    DecompositionScope,
+    OpDecompRequest,
 )
 from catalyst.decomposition.modifier_state import ModifierState
-from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
 from catalyst.from_plxpr.qref_jax_primitives import (
     MeasurementPlane,
-    QrefQreg,
     qref_compbasis_p,
     qref_get_p,
     qref_gphase_p,
@@ -66,7 +59,6 @@ from catalyst.from_plxpr.qref_jax_primitives import (
     qref_pauli_measure_p,
     qref_pauli_rot_p,
     qref_qinst_p,
-    qref_set_basis_state_p,
     qref_set_state_p,
     qref_unitary_p,
 )
@@ -84,6 +76,8 @@ from catalyst.jax_primitives import (
     var_p,
 )
 from catalyst.utils.exceptions import CompileError
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 measurement_map = {
     qp.measurements.SampleMP: sample_p,
@@ -122,7 +116,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         *,
         control_wires=(),
         control_values=(),
-        decomposition_scope=None,
+        decomposition_scope: DecompositionScope | None = None,
     ):
         self.device = device
         self.shots = shots
@@ -140,12 +134,12 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         super().__init__()
 
     def interpret_operation_eqn(self, eqn):
-        """Override to handle Operator2 (operator_p) equations.
+        """Override to handle Operator (operator_p) equations.
 
-        For Operator2 ops used as observables (output is not DropVar),
+        For Operator ops used as observables (output is not DropVar),
         return the operator instance without applying it as a gate.
-        For Operator2 ops used as gates (output is DropVar), apply the gate
-        using the Operator2-specific lowering.
+        For Operator ops used as gates (output is DropVar), apply the gate
+        using the Operator-specific lowering.
         For legacy ops, delegate to the parent implementation.
         """
         if eqn.primitive is operator_p:
@@ -172,7 +166,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         binding, we refer to the `_special_op_bind_call` mapping.
 
         Args:
-            op (qp.operation.Operator): The operation to interpret.
+            op (qp.operation.LegacyOperator): The operation to interpret.
             is_adjoint (bool): Whether the operation is in adjoint mode.
             control_values (tuple): Control values for controlled operations.
             control_wires (tuple): Control wires for controlled operations.
@@ -291,7 +285,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         mcm_mv = measurement.mv
         mcm_obs = measurement.obs
         mp_is_on_mcm = (mcm_mv is not None) or (
-            mcm_obs is not None and not isinstance(mcm_obs, qp.operation.Operator)
+            mcm_obs is not None and not isinstance(mcm_obs, LegacyOperator)
         )
 
         if mp_is_on_mcm:
@@ -368,7 +362,7 @@ def _apply_operator2_gate(
     ctrl_work_wire_type="borrowed",
     **kwargs,
 ):
-    """Apply an Operator2 as a gate instruction using qref_operator_p."""
+    """Apply an Operator as a gate instruction using qref_operator_p."""
     n_wires = sum(wire_lens)
     wire_inputs = args[len(op_cls.dynamic_argnames) : len(op_cls.dynamic_argnames) + n_wires]
     work_wire_inputs = ()
@@ -429,90 +423,6 @@ def _apply_operator2_gate(
         **work_wire_params,
         **kwargs,
     )
-
-
-def _convert_decomp_target_spec(interpreter, target_spec):
-    """Convert one target specification into Catalyst rule JAXPRs."""
-
-    with take_current_trace():
-        operands = rule_call_operands(target_spec.trace_inputs)
-        operands = [jax.ShapeDtypeStruct(operand.shape, operand.dtype) for operand in operands]
-    out = []
-    for rule in target_spec.rules:
-        prepared_rule_fn = rule.prepared_rule_fn
-        if not prepared_rule_fn.__name__.startswith("__builtin_"):
-            prepared_rule_fn.__name__ = "__builtin_" + prepared_rule_fn.__name__
-
-        with take_current_trace():
-            try:
-                plxpr = jax.make_jaxpr(prepared_rule_fn)(*operands)
-            except Exception as exc:  # pylint: disable=broad-except
-                warnings.warn(
-                    f"Failed to capture the {rule.frontend_name} decomposition rule for "
-                    f"{target_spec.target_id}: {exc}",
-                    category=RuleLoweringWarning,
-                )
-                continue
-            if target_spec.reject_noninvertible and _contains_noninvertible_equation(plxpr):
-                continue
-
-            def wrapper(global_qreg, *args):
-                converter = copy(interpreter)
-                converter.init_qreg = global_qreg
-                converter.decomposition_scope = None
-                converter.subroutine_cache = {}
-                converter(plxpr, *args)
-
-            try:
-                converted = jax.make_jaxpr(wrapper)(QrefQreg(), *plxpr.in_avals)
-            except Exception as exc:  # pylint: disable=broad-except
-                if isinstance(exc, CompileError):
-                    raise
-                warnings.warn(
-                    f"Failed to convert the {rule.frontend_name} decomposition rule for "
-                    f"{target_spec.target_id}: {exc}",
-                    category=RuleLoweringWarning,
-                )
-                continue
-        out.append(
-            TracedRule(
-                prepared_rule_fn=prepared_rule_fn,
-                closed_jaxpr=converted,
-                target_gate=target_spec.target_id,
-                resources=rule.resource_counts_by_id,
-                frontend_name=rule.frontend_name,
-            )
-        )
-    return out
-
-
-def _capture_scope_rules(interpreter, scope):
-    """Populate one decomposition scope outside the active program trace."""
-
-    for target_spec in walk_reachable_decomp_rule_sets(list(scope.roots.values())):
-        for traced_rule in _convert_decomp_target_spec(interpreter, target_spec):
-            scope.record_definition(traced_rule)
-
-
-def capture_and_bind_kernel_rules(interpreter):
-    """Capture this kernel's reachable rules and append definition equations."""
-
-    scope = interpreter.decomposition_scope
-    if scope is None:
-        return
-
-    with take_current_trace():
-        _capture_scope_rules(interpreter, scope)
-
-    for traced_rule in scope.definitions.values():
-        decomp_definition_p.bind(
-            pyfun=traced_rule.prepared_rule_fn,
-            func_jaxpr=traced_rule.closed_jaxpr,
-            target_gate=traced_rule.target_gate,
-            resources=tuple(sorted(traced_rule.resources.items())),
-            frontend_name=traced_rule.frontend_name,
-            num_wires=None,
-        )
 
 
 # pylint: disable=unused-argument, too-many-arguments
@@ -668,31 +578,6 @@ def _subroutine_kernel(interpreter, jaxpr, global_qreg, *args):
     return retvals
 
 
-def _any_equation(jaxpr, predicate):
-    """Return whether any equation in a PLxPR or its nested regions satisfies ``predicate``."""
-
-    def is_region(value):
-        return hasattr(value, "jaxpr") or hasattr(value, "eqns")
-
-    for eqn in getattr(jaxpr, "jaxpr", jaxpr).eqns:
-        if predicate(eqn):
-            return True
-        for value in eqn.params.values():
-            nested = value if isinstance(value, (tuple, list)) else (value,)
-            if any(is_region(item) and _any_equation(item, predicate) for item in nested):
-                return True
-    return False
-
-
-def _contains_noninvertible_equation(jaxpr):
-    """Return whether a PLxPR contains a measurement-like primitive."""
-
-    return _any_equation(
-        jaxpr,
-        lambda eqn: "measure" in eqn.primitive.name or eqn.primitive.name.endswith("ppm"),
-    )
-
-
 @PLxPRToQuantumJaxprInterpreter.register_primitive(quantum_subroutine_prim)
 def handle_subroutine(self, *args, **kwargs):
     """
@@ -700,7 +585,7 @@ def handle_subroutine(self, *args, **kwargs):
     """
     plxpr = kwargs["jaxpr"]
 
-    cache_key = hash(str(plxpr))
+    cache_key = hash((str(plxpr), tuple(id(const) for const in plxpr.consts)))
     transformed = self.subroutine_cache.get(cache_key)
 
     if not transformed:
@@ -773,7 +658,7 @@ def handle_decomposition_rule(self, *, pyfun, func_jaxpr, is_qreg, num_params):
 
 
 @PLxPRToQuantumJaxprInterpreter.register_primitive(plxpr_pauli_measure_prim)
-def handle_pauli_measure(self, *wires_inval, pauli_word, **params):
+def handle_pauli_measure(self, *wires_inval, pauli_word, postselect=None, **params):
     """Handle the conversion from plxpr to Catalyst jaxpr for the PauliMeasure primitive"""
     in_qubits = []
     for w in wires_inval:
@@ -781,7 +666,12 @@ def handle_pauli_measure(self, *wires_inval, pauli_word, **params):
             in_qubits.append(w)
         else:
             in_qubits.append(qref_get_p.bind(self.init_qreg, w))
-    result = qref_pauli_measure_p.bind(*in_qubits, pauli_word=pauli_word, qubits_len=len(in_qubits))
+    result = qref_pauli_measure_p.bind(
+        *in_qubits,
+        pauli_word=pauli_word,
+        qubits_len=len(in_qubits),
+        postselect=postselect,
+    )
     result = jnp.astype(result, int)
     return result
 
