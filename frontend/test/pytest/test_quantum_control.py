@@ -34,21 +34,22 @@ from pennylane import adjoint as PL_adjoint
 from pennylane import cond
 from pennylane import ctrl as PL_ctrl
 from pennylane import for_loop, qjit, while_loop
+from pennylane.core.qscript import QuantumScript
+from pennylane.core.queuing import AnnotatedQueue
 from pennylane.operation import (
     DecompositionUndefinedError,
     Operation,
-    Operator,
-    Operator2,
     Wires,
 )
 from pennylane.ops.op_math.controlled import Controlled
-from pennylane.tape import QuantumTape
 
 from catalyst import adjoint as C_adjoint
 from catalyst import ctrl as C_ctrl
 from catalyst import measure
 from catalyst.api_extensions.quantum_operators import HybridCtrl
 from catalyst.jax_tracer import HybridOpRegion
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 
 def verify_catalyst_ctrl_against_pennylane(
@@ -536,7 +537,7 @@ class TestCatalystOnlyControlled:
         """Test map wires."""
 
         X = HybridOpRegion(
-            quantum_tape=QuantumTape([qp.X(wires=[1])], []),
+            quantum_tape=QuantumScript([qp.X(wires=[1])], []),
             arg_classical_tracers=[],
             res_classical_tracers=[],
             trace=None,
@@ -677,7 +678,7 @@ class TestCatalystOnlyControlled:
 # - remove PL-only tests of the Controlled class
 
 
-class TempOperator(Operator):
+class TempOperator(LegacyOperator):
     """A custom operator."""
 
     num_wires = 1
@@ -820,7 +821,7 @@ class TestControlledProperties:
     def test_has_matrix(self, value):
         """Test that `catalyst.ctrl` defers has_matrix to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -901,7 +902,7 @@ class TestControlledProperties:
     def test_has_adjoint(self, value):
         """Test that `catalyst.ctrl` defers has_adjoint to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -914,7 +915,7 @@ class TestControlledProperties:
     def test_has_diagonalizing_gates(self, value):
         """Test that `catalyst.ctrl` defers has_diagonalizing_gates to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -927,7 +928,7 @@ class TestControlledProperties:
     def test_is_verified_hermitian(self, value):
         """Test that `catalyst.ctrl` defers `is_verified_hermitian` to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -1238,7 +1239,7 @@ class TestControlledQueuing:
 
     def test_queuing(self):
         """Test that `catalyst.ctrl` is queued upon initialization and updates base metadata."""
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             base = qp.Rot(1.234, 2.345, 3.456, wires=2)
             op = C_ctrl(base, (0, 1))
 
@@ -1249,7 +1250,7 @@ class TestControlledQueuing:
         """Test that base isn't added to queue if its defined outside the recording context."""
 
         base = qp.IsingXX(1.234, wires=(0, 1))
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             op = C_ctrl(base, ("a", "b"))
 
         assert len(q) == 1
@@ -1581,7 +1582,7 @@ class TestDecomposition:
         base_op = base_cls(*params, wires=base_wires)
         op = C_ctrl(base_op, control=ctrl_wires, control_values=[False] * len(ctrl_wires))
 
-        if isinstance(base_op, Operator2):
+        if isinstance(base_op, LegacyOperator):
             expected = [custom_ctrl_op(*params, wires=ctrl_wires + base_wires)]
 
         decomp = op.decomposition()

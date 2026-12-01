@@ -20,13 +20,13 @@ from enum import Enum, auto
 from functools import singledispatch, singledispatchmethod
 from typing import Sequence
 
+import pennylane as qp
 from pennylane.measurements import (
     ExpectationMP,
     MeasurementProcess,
     ProbabilityMP,
     VarianceMP,
 )
-from pennylane.operation import Operator
 from pennylane.ops import GlobalPhase
 from xdsl.dialects import builtin, func, scf
 from xdsl.ir import Block, Operation, Region
@@ -38,6 +38,8 @@ from catalyst.python_interface.inspection.xdsl_conversion import (
     xdsl_to_qp_measurement,
     xdsl_to_qp_op,
 )
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 # Defines a set of operations from the quantum dialect
 # that are not to be visualized (at the moment)
@@ -200,7 +202,7 @@ class ConstructCircuitDAG:
     def _gate_op(self, op: quantum.GateOp) -> None:
         """Generic handler for unitary gates."""
         # Create PennyLane instance
-        qp_op: Operator = xdsl_to_qp_op(op)
+        qp_op: LegacyOperator = xdsl_to_qp_op(op)
 
         # Add node to current cluster
         node_uid = self.dag_builder.add_node(
@@ -224,7 +226,7 @@ class ConstructCircuitDAG:
         """Handler for the single-qubit projective measurement operation."""
 
         # Create PennyLane instance
-        meas: Operator = xdsl_to_qp_measurement(op)
+        meas: LegacyOperator = xdsl_to_qp_measurement(op)
 
         # Add node to current cluster
         node_uid = self.dag_builder.add_node(
@@ -279,22 +281,25 @@ class ConstructCircuitDAG:
         self._connect(wires, node_uid)
 
     @_visit_operation.register
-    def _ppm(self, op: pbc.PPMeasurementOp) -> None:
-        """Handler for the PPM operation."""
+    def _ppm(self, op: pbc.PPMeasurementOp | quantum.MeasurementOp) -> None:
+        """Handler for Pauli product and generic mid-circuit measurements."""
 
         wires = ssa_to_qp_wires(op)
         if wires == []:
             wires_str = "all"
         else:
             wires_str = f"[{', '.join(map(str, wires))}]"
-        pw = []
-        for str_attr in op.pauli_product.data:
-            pw.append(str(str_attr).replace('"', ""))
-        pw = "".join(pw)
+        if isinstance(op, quantum.MeasurementOp):
+            if op.op_name.data == "PauliMeasure":
+                label = "PPM-" + op.static_data.data["pauli_word"].data
+            else:
+                label = op.op_name.data
+        else:
+            label = "PPM-" + "".join(str_attr.data for str_attr in op.pauli_product.data)
 
         # Add node to current cluster
         node_uid = self.dag_builder.add_node(
-            label=f"<name> PPM-{pw}|<wire> {wires_str}",
+            label=f"<name> {label}|<wire> {wires_str}",
             cluster_uid=self._cluster_stack[-1].uid,
             # NOTE: "record" allows us to use ports
             # (https://graphviz.org/doc/info/shapes.html#record)
@@ -791,14 +796,14 @@ def _flatten_if_op(operation: scf.IfOp) -> list[Region]:
 
 
 @singledispatch
-def get_label(op: Operator | MeasurementProcess) -> str:
+def get_label(op: LegacyOperator | MeasurementProcess) -> str:
     """Gets the appropriate label for a PennyLane object."""
     return str(op)
 
 
 @get_label.register
-def _operator(op: Operator) -> str:
-    """Returns the appropriate label for PennyLane Operator"""
+def _operator(op: LegacyOperator) -> str:
+    """Returns the appropriate label for PennyLane LegacyOperator"""
     base_op = getattr(op, "base", op)
 
     # If Adjoint(GlobalPhase) or GlobalPhase, wires will be []
