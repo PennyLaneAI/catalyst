@@ -276,14 +276,15 @@ def GraphDecompositionPass : Pass<"graph-decomposition", "mlir::ModuleOp"> {
 def ResourceEstimatePass : Pass<"resource-estimate", "mlir::ModuleOp"> {
     let summary = "Estimate resources by projecting gate counts onto a target gate set.";
     let description = [{
-        Runs resource analysis to collect the graph op ids reached from the entry function, then
-        solves the decomposition graph for the target gate set like `graph-decomposition`, but
-        without applying the chosen rules. As in the program after `graph-decomposition`, in each
-        function's resources (including modifier contexts such as `A_foo` and `2C_foo`), every
-        gate is replaced with a call to the function of its chosen rule, named
-        `<rule>(<graph op id>)`, which holds the basis gates of the rule and calls the functions of
-        the rules of its other operators. Other operations, function calls, measurements,
-        classical instructions and qubit counts are kept unchanged.
+        Leaves the module unchanged. Runs resource analysis to collect the graph op ids reached
+        from the entry function, then solves the decomposition graph for the target gate set like
+        `graph-decomposition`, without applying the chosen rules. Reports the resources of the
+        program that `graph-decomposition` would produce: in each function's resources (including
+        modifier contexts such as `A_foo` and `2C_foo`), every gate is counted as a call to the
+        function of its chosen rule, named `<rule>(<graph op id>)`, whose resources are the basis
+        gates of the rule and the calls to the functions of the rules of its other operators.
+        Other operations, function calls, measurements, classical instructions and qubit counts
+        are unchanged.
 
         Basis gates get their number of wires from their graph op id, and -1 params, since these
         are not in the graph op id. Gates without an entry in the solution are counted under their
@@ -370,12 +371,15 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
     let description = [{
         Reads the `transform.apply_registered_pass` ops of the transform sequence in the module,
         as `apply-transform-sequence` would apply them, but runs none of the passes. The resources
-        of the program are analyzed once. A `graph-decomposition` pass is projected onto the
-        resources of the level before it, as `resource-estimate` does, unless an earlier pass has
-        changed the operations since they were analyzed or last projected: the operations added by
-        a resource effect have no graph op ids, so their decomposition rules are not known. Every
-        other pass is replaced by the resource effect registered for it in
-        `ResourceEffectRegistry`, configured with the options of the op.
+        of the program are analyzed once, as `resource-analysis` does, and are level 0.
+
+        A `graph-decomposition` pass of the sequence is estimated with its own options (gate set,
+        fixed and excluded rules): its chosen rules are projected onto the resources of the level
+        before it, as `resource-estimate` does. This fails if an earlier pass has changed the
+        operations since they were analyzed or last projected: the operations added by a resource
+        effect have no graph op ids, so their decomposition rules are not known. Every other pass
+        is replaced by the resource effect registered for it in `ResourceEffectRegistry`,
+        configured with the options of the op.
 
         Writes a JSON list with one entry per level, each with the `level`, the `pass` that ends
         at it (null for level 0) and the `resources` of each function. Level 0 is the program
