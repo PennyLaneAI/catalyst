@@ -35,11 +35,11 @@ The convert-qecl-to-qecp pass has the following known limitations:
     Shor code, but it should be generalizable to other k=1 CSS stabilizer codes.
 """
 
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import cast
-import warnings
 
 import numpy as np
 from xdsl.builder import ImplicitBuilder
@@ -49,8 +49,8 @@ from xdsl.dialects.builtin import (
     I1,
     ArrayAttr,
     DenseArrayBase,
-    IntegerType,
     IndexType,
+    IntegerType,
     StringAttr,
     SymbolRefAttr,
     TensorType,
@@ -821,8 +821,6 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
 
     # MARK: Encode subroutine
 
-
-
     @staticmethod
     def _mres_to_index(mres):
         """Zero-extend an i1 measurement result to i64, then cast to index."""
@@ -872,7 +870,6 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             idx=corr_idx,
             qubit=corr_qubit_op.out_qubit,
         ).out_codeblock
-
 
     def create_encode_subroutine(self) -> func.FuncOp:
         codeblock_type = qecp.PhysicalCodeblockType(self.qec_code.k, self.qec_code.n)

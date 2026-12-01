@@ -154,7 +154,7 @@ class TestTypeConversionPattern:
         """
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(n, k, d=3)),)
         run_filecheck(program, pipeline)
-    
+
     def test_codeblock_conversion_with_k_mismatch(self, run_filecheck, get_generic_qec_code):
         """Test that attempting to convert a codeblock type with a value of k different than the
         value of k given in the QEC code raise a CompileError.
@@ -480,7 +480,8 @@ class TestLoweringEncode:
             """
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
-        
+
+
 # MARK: Tanner graphs
 
 
