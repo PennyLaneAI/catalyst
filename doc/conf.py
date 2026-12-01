@@ -16,10 +16,12 @@ import os
 import re
 import subprocess
 import sys
+from importlib.metadata import version as pkg_version
 from pathlib import Path
 from unittest.mock import MagicMock
 
 from MLIRLexer import MLIRLexer
+from packaging.version import Version
 from sphinx.highlighting import lexers
 
 # If extensions (or modules to document with autodoc) are in another directory,
@@ -139,8 +141,9 @@ extensions = [
     "m2r2",
 ]
 
-# PennyLane2 API links target the development documentation.
-intersphinx_mapping = {"pennylane2": ("https://docs.pennylane.ai/en/latest/", None)}
+# PennyLane's stable docs remain on 0.x until the 2.0.0 release.
+_pl_docs = "latest" if Version(pkg_version("pennylane2")).is_prerelease else "stable"
+intersphinx_mapping = {"pennylane2": (f"https://docs.pennylane.ai/en/{_pl_docs}/", None)}
 
 copybutton_prompt_text = r">>> |\.\.\. |\$ |In \[\d*\]: | {2,5}\.\.\.: | {5,8}: "
 copybutton_prompt_is_regexp = True
