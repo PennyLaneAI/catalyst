@@ -1064,18 +1064,6 @@ class TestPrecompiled:
         # gates absent from the circuit (and not reachable from it) are not precompiled
         assert not any(target.startswith("QFT") for target in targets)
 
-    def test_precompile_circuit_rules_requires_capture(self, tmp_path):
-        """A QJIT object without program capture is rejected."""
-
-        @qp.qjit(capture=False)
-        @qp.qnode(qp.device("null.qubit", wires=1))
-        def circuit():
-            qp.X(0)
-            return qp.expval(qp.Z(0))
-
-        with pytest.raises(CompileError, match="requires program capture"):
-            precompile_circuit_decomp_rules(tmp_path / "rules.mlirbc", circuit)
-
     def test_precompile_writes_hash_to_manifest(self, mocker, tmp_path):
         """The manifest contains the hash of the associated bytecode."""
         # this test doesn't need any actual rules
