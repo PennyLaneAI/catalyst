@@ -42,6 +42,8 @@ func.func @basic_gates() {
     return
 }
 
+// -----
+
 // Operator2 gates
 
 // CHECK-LABEL: "operator2_gates"
@@ -832,25 +834,25 @@ func.func @static_for_with_call_in_loop(%arg0: !quantum.bit) -> !quantum.bit {
 // -----
 
 // CHECK-LABEL: "dyn_for_loop_1": {
-// CHECK: "quantum_operations"
-// CHECK:   "PauliZ": 1
-
-// CHECK-LABEL: "dyn_for_loop_2": {
 // CHECK: "function_calls"
 // CHECK:   "static":
 // CHECK:       "nested_inner_loop_helper": 1
 // CHECK: "quantum_operations": {}
 
+// CHECK-LABEL: "dyn_for_loop_2": {
+// CHECK: "quantum_operations"
+// CHECK:   "PauliZ": 1
+
 // CHECK-LABEL: "nested_inner_loop_helper": {
 // CHECK: "function_calls"
 // CHECK:   "dynamic":
-// CHECK:       "dyn_for_loop_1": "{{0x[0-9a-f]+}}"
+// CHECK:       "dyn_for_loop_2": "{{0x[0-9a-f]+}}"
 // CHECK: "quantum_operations": {}
 
 // CHECK-LABEL: "outer_dyn_loop_calls_nested_helper": {
 // CHECK: "function_calls"
 // CHECK:   "dynamic":
-// CHECK:       "dyn_for_loop_2": "{{0x[0-9a-f]+}}"
+// CHECK:       "dyn_for_loop_1": "{{0x[0-9a-f]+}}"
 // CHECK: "quantum_operations": {}
 func.func private @nested_inner_loop_helper(%arg0: !quantum.bit, %c4 : index) -> !quantum.bit {
     %c0 = arith.constant 0 : index
@@ -1907,6 +1909,30 @@ func.func @measurement_ops() {
 
 // -----
 
+// Generic measurements count as quantum operations.
+
+// CHECK-LABEL: "reference_measurement"
+// CHECK: "measurement_processes": {}
+// CHECK: "quantum_operations"
+// CHECK: "1"
+// CHECK: "MeasureInBasis": 1
+func.func @reference_measurement(%q: !qref.bit, %angle: f64) -> i1 {
+  %m = qref.measurement "MeasureInBasis"(%angle: f64) qubits(%q) static_data = {plane = "XY"} : (i1)
+  return %m : i1
+}
+
+// CHECK-LABEL: "value_measurement"
+// CHECK: "measurement_processes": {}
+// CHECK: "quantum_operations"
+// CHECK: "2"
+// CHECK: "MeasurePair": 1
+func.func @value_measurement(%q0: !quantum.bit, %q1: !quantum.bit) -> (i1, !quantum.bit, !quantum.bit) {
+  %m, %out:2 = quantum.measurement "MeasurePair"() qubits(%q0, %q1) : (i1, !quantum.bit, !quantum.bit)
+  return %m, %out#0, %out#1 : i1, !quantum.bit, !quantum.bit
+}
+
+// -----
+
 // Observable-based measurements
 
 // CHECK-LABEL: "observable_measurements"
@@ -2230,10 +2256,33 @@ func.func private @my_helper(%arg0: !quantum.bit) -> !quantum.bit {
 // Recursive calls are skipped when flattening resources, so the pass should
 // warn that resource counts may be incomplete.
 
+// expected-warning@+1 {{ResourceAnalysis encountered recursive call to 'recursive'. Recursive calls are not flattened, so resource counts may be incomplete.}}
 func.func @recursive(%arg0: !quantum.bit) -> !quantum.bit {
-    // expected-warning@below {{ResourceAnalysis encountered recursive call to 'recursive'. Recursive calls are not flattened, so resource counts may be incomplete.}}
     %out = func.call @recursive(%arg0) : (!quantum.bit) -> !quantum.bit
     return %out : !quantum.bit
+}
+
+// -----
+
+// A controlled self-call must warn and complete without creating an unbounded
+// sequence of modifier contexts.
+
+// CHECK-NOT: C_recursive_controlled
+// CHECK-LABEL: "recursive_controlled": {
+// CHECK: "function_calls"
+// CHECK:   "static":
+// CHECK:     "recursive_controlled": 1
+// CHECK: "quantum_operations": {}
+
+// expected-warning@+1 {{ResourceAnalysis encountered recursive call to 'recursive_controlled'. Recursive calls are not flattened, so resource counts may be incomplete.}}
+func.func @recursive_controlled(%q: !quantum.bit, %c: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    %true = arith.constant true
+    %oc, %oq = quantum.ctrl(%c) ctrlvals(%true) (%q) : !quantum.bit -> !quantum.bit {
+    ^bb0(%a: !quantum.bit):
+        %r:2 = func.call @recursive_controlled(%a, %c) : (!quantum.bit, !quantum.bit) -> (!quantum.bit, !quantum.bit)
+        quantum.yield %r#0 : !quantum.bit
+    }
+    return %oq, %oc : !quantum.bit, !quantum.bit
 }
 
 // -----
@@ -2511,7 +2560,7 @@ module @nested_resource_module {
 // CHECK:   "Adjoint(T)": 1
 // CHECK:   "PauliX": 1
 // CHECK: "2"
-// CHECK:   "C(Adjoint(S))": 1
+// CHECK:   "1C(Adjoint(S))": 1
 // CHECK:   "CY": 1
 // CHECK: "3"
 // CHECK:   "2C(S)": 1
@@ -2548,8 +2597,8 @@ func.func public @test_ops_with_ctrl() -> tensor<8xf64> {
 // CHECK:   "Adjoint(T)": 1
 // CHECK:   "PauliX": 1
 // CHECK: "2"
-// CHECK:   "C(Adjoint(S))": 1
-// CHECK:   "C(PauliY)": 1
+// CHECK:   "1C(Adjoint(S))": 1
+// CHECK:   "1C(PauliY)": 1
 // CHECK: "3"
 // CHECK:   "2C(S)": 1
 
@@ -2597,7 +2646,7 @@ func.func public @test_ops_with_ctrl_region() -> tensor<8xf64> {
 // CHECK:   "Adjoint(T)": 1
 // CHECK:   "PauliX": 1
 // CHECK: "2"
-// CHECK:   "C(S)": 1
+// CHECK:   "1C(S)": 1
 // CHECK:   "CY": 1
 // CHECK: "3"
 // CHECK:   "2C(S)": 1
@@ -2688,7 +2737,7 @@ func.func @pbc_prepare_fabricate() {
 // CHECK: "1"
 // CHECK:   "Adjoint(MyOpD)": 1
 // CHECK: "2"
-// CHECK:   "C(MyOpB)": 1
+// CHECK:   "1C(MyOpB)": 1
 // CHECK:   "MyOpA": 1
 // CHECK: "3"
 // CHECK:   "2C(MyOpC)": 1
@@ -2744,7 +2793,7 @@ func.func @same_name_different_params(%q: !quantum.bit, %theta: f64) -> !quantum
 // CHECK: "1"
 // CHECK:   "Adjoint(MyOpD)": 1
 // CHECK: "2"
-// CHECK:   "C(MyOpB)": 1
+// CHECK:   "1C(MyOpB)": 1
 // CHECK:   "MyOpA": 1
 // CHECK: "3"
 // CHECK:   "2C(MyOpC)": 1
