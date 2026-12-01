@@ -29,7 +29,7 @@
 #include "DataView.hpp"
 #include "Exception.hpp"
 #include "QuantumDevice.hpp"
-#include "RecordingQuantumDevice.hpp"
+#include "TrackingQuantumDevice.hpp"
 
 namespace Catalyst::Runtime {
 
@@ -276,7 +276,7 @@ class RTDevice {
                 : nullptr);
         if (rtd_qdevice && !tracking_file.empty()) {
             rtd_qdevice =
-                std::make_unique<RecordingQuantumDevice>(std::move(rtd_qdevice), tracking_file);
+                std::make_unique<TrackingQuantumDevice>(std::move(rtd_qdevice), tracking_file);
         }
         return rtd_qdevice;
     }

@@ -2,7 +2,7 @@
 # Shared Lib rt_capi #
 ######################
 
-add_library(rt_capi SHARED RuntimeCAPI.cpp RecordingQuantumDevice.cpp)
+add_library(rt_capi SHARED RuntimeCAPI.cpp TrackingQuantumDevice.cpp)
 
 target_include_directories(rt_capi
     PUBLIC

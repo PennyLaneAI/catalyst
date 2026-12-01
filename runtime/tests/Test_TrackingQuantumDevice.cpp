@@ -20,9 +20,9 @@
 
 #include "ExecutionContext.hpp"
 #include "NullQubit.hpp"
-#include "RecordingQuantumDevice.hpp"
 #include "RuntimeCAPI.h"
 #include "TestUtils.hpp"
+#include "TrackingQuantumDevice.hpp"
 
 #include <unistd.h>
 
@@ -45,11 +45,11 @@ auto readFile(const std::string &path) -> std::string {
 
 } // namespace
 
-TEST_CASE("RecordingQuantumDevice reuses NullQubit resource tracking", "[RecordingQuantumDevice]") {
+TEST_CASE("TrackingQuantumDevice reuses NullQubit resource tracking", "[TrackingQuantumDevice]") {
     auto path = uniqueTempFile("forward");
     {
         auto device =
-            std::make_unique<RecordingQuantumDevice>(std::make_unique<NullQubit>(""), path);
+            std::make_unique<TrackingQuantumDevice>(std::make_unique<NullQubit>(""), path);
         auto qubits = device->AllocateQubits(2);
         device->NamedOperation("Hadamard", {}, {qubits[0]}, false, {}, {}, {});
         device->NamedOperation("RX", {0.5}, {qubits[1]}, true, {qubits[0]}, {true}, {});
@@ -69,7 +69,7 @@ TEST_CASE("RecordingQuantumDevice reuses NullQubit resource tracking", "[Recordi
     CHECK(resources.find("\"expval(PauliZ)\": 1") != std::string::npos);
 }
 
-TEST_CASE("RecordingQuantumDevice replaces an existing record file", "[RecordingQuantumDevice]") {
+TEST_CASE("TrackingQuantumDevice replaces an existing tracking file", "[TrackingQuantumDevice]") {
     auto path = uniqueTempFile("replace");
     {
         std::ofstream stale(path);
@@ -79,7 +79,7 @@ TEST_CASE("RecordingQuantumDevice replaces an existing record file", "[Recording
     // Destruction must not propagate an exception: doing so aborts the host process.
     {
         auto device =
-            std::make_unique<RecordingQuantumDevice>(std::make_unique<NullQubit>(""), path);
+            std::make_unique<TrackingQuantumDevice>(std::make_unique<NullQubit>(""), path);
         auto qubits = device->AllocateQubits(1);
         device->NamedOperation("Hadamard", {}, {qubits[0]}, false, {}, {}, {});
         device->ReleaseQubits(qubits);
@@ -90,7 +90,7 @@ TEST_CASE("RecordingQuantumDevice replaces an existing record file", "[Recording
     CHECK(resources.find("\"Hadamard\": 1") != std::string::npos);
 }
 
-TEST_CASE("tracking file selects wrapped vs raw pooled devices", "[RecordingQuantumDevice]") {
+TEST_CASE("tracking file selects wrapped vs raw pooled devices", "[TrackingQuantumDevice]") {
     auto path = uniqueTempFile("pool");
     {
         ExecutionContext ctx;
@@ -114,8 +114,8 @@ TEST_CASE("tracking file selects wrapped vs raw pooled devices", "[RecordingQuan
     CHECK(resources.find("\"total_allocations\": 1") != std::string::npos);
 }
 
-TEST_CASE("CAPI device_init records NullQubit resources for a tracking file",
-          "[RecordingQuantumDevice]") {
+TEST_CASE("CAPI device_init tracks NullQubit resources for a tracking file",
+          "[TrackingQuantumDevice]") {
     auto path = uniqueTempFile("capi with, punctuation");
     __catalyst__rt__initialize(nullptr);
 

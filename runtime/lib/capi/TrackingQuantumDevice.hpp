@@ -24,7 +24,7 @@ namespace Catalyst::Runtime {
 
 struct ResourceTracker;
 
-class RecordingQuantumDevice final : public QuantumDevice {
+class TrackingQuantumDevice final : public QuantumDevice {
   private:
     std::unique_ptr<QuantumDevice> inner_;
     std::unique_ptr<ResourceTracker> tracker_;
@@ -37,13 +37,13 @@ class RecordingQuantumDevice final : public QuantumDevice {
     auto registerObservable(ObsIdType raw_id, ObsIdType tracked_id) -> ObsIdType;
 
   public:
-    RecordingQuantumDevice(std::unique_ptr<QuantumDevice> inner, const std::string &record_path);
-    ~RecordingQuantumDevice() override;
+    TrackingQuantumDevice(std::unique_ptr<QuantumDevice> inner, const std::string &tracking_file);
+    ~TrackingQuantumDevice() override;
 
-    RecordingQuantumDevice(const RecordingQuantumDevice &) = delete;
-    RecordingQuantumDevice &operator=(const RecordingQuantumDevice &) = delete;
-    RecordingQuantumDevice(RecordingQuantumDevice &&) = delete;
-    RecordingQuantumDevice &operator=(RecordingQuantumDevice &&) = delete;
+    TrackingQuantumDevice(const TrackingQuantumDevice &) = delete;
+    TrackingQuantumDevice &operator=(const TrackingQuantumDevice &) = delete;
+    TrackingQuantumDevice(TrackingQuantumDevice &&) = delete;
+    TrackingQuantumDevice &operator=(TrackingQuantumDevice &&) = delete;
 
     auto AllocateQubits(size_t num_qubits) -> std::vector<QubitIdType> override;
     void ReleaseQubits(const std::vector<QubitIdType> &qubits) override;
