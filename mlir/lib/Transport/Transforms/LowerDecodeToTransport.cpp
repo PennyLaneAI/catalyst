@@ -41,6 +41,7 @@
 
 #include "Transport/IR/TransportOps.h"
 #include "Transport/Transforms/Passes.h"
+#include "Transport/Utils/PayloadBytes.h"
 
 using namespace mlir;
 using namespace catalyst::transport;
@@ -56,16 +57,13 @@ namespace {
 constexpr llvm::StringRef kBacklineAttr = "catalyst.backline";
 
 // The bytes a buffer takes in a round, counted as the LLVM lowering of stage_payload and collect
-// counts them: one per i1, since the syndrome is not bit-packed, and eight per index. A buffer
-// with a dynamic shape has no size until run time.
-std::optional<int64_t> roundBytes(Type type) {
-    auto memTy = dyn_cast<MemRefType>(type);
-    if (!memTy || !memTy.hasStaticShape()) {
+// counts them. A buffer with a dynamic shape has no size until run time.
+std::optional<int64_t> roundBytes(Value buffer) {
+    auto memTy = cast<MemRefType>(buffer.getType());
+    if (!memTy.hasStaticShape()) {
         return std::nullopt;
     }
-    Type elemTy = memTy.getElementType();
-    int64_t elemBytes = isa<IndexType>(elemTy) ? 8 : (elemTy.getIntOrFloatBitWidth() + 7) / 8;
-    return memTy.getNumElements() * elemBytes;
+    return memTy.getNumElements() * roundElementBytes(memTy.getElementType());
 }
 
 struct LowerDecodeToTransportPass
@@ -200,7 +198,7 @@ struct LowerDecodeToTransportPass
         NodeAttr controller = backline.getController();
         auto fits = [](qecp::DecodeEsmCssOp anchor, Value buffer, StringRef what, StringRef field,
                        int64_t committed) {
-            std::optional<int64_t> bytes = roundBytes(buffer.getType());
+            std::optional<int64_t> bytes = roundBytes(buffer);
             if (!bytes || *bytes <= committed) {
                 return true;
             }
