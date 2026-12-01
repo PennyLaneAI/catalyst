@@ -1018,6 +1018,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
+  `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
+  rejects such a decode with an error.
+  [(#3456)](https://github.com/PennyLaneAI/catalyst/pull/3456)
+
 * The `catalyst.debug.instrumentation` console output lines up in columns again, and the compiler
   now reports CPU times. Lines printed by the frontend and by the compiler use the same column
   widths, and the name column is wide enough for stage names such as
