@@ -4,9 +4,9 @@ Resource Effects of Passes
 The ``estimate-transform-sequence`` pass estimates the resources of a program after each pass of
 its transform sequence, without running the passes. It analyzes the program once with the resource
 analysis, then updates the resources with the *resource effect* of each pass, in order. A pass
-without a resource effect is assumed not to change the resources, with a warning, which
-``qp.estimate`` shows to the user. With ``allow-unknown-passes=false``, it stops the estimate with
-an error instead.
+without a resource effect is assumed not to change the resources, with a warning, and its level is
+marked as an ``unknown_pass``, which ``qp.estimate`` reports to the user. With
+``allow-unknown-passes=false``, it stops the estimate with an error instead.
 
 A resource effect is declared in C++, next to the pass, in ``Catalyst/Analysis/ResourceEffect.h``.
 
@@ -60,8 +60,9 @@ Substitution
 
 A substitution rule is called once per distinct operation of each function. It returns
 ``std::nullopt`` to keep the operation, or the operations that replace one of it. ``wires.alloc``
-qubits are allocated for each replaced operation, and the peak rises by ``wires.peak`` once, since
-each replacement releases its qubits before the next one. The effect of ``ppr-to-ppm``, in
+qubits are allocated for each replaced operation, and the peak of the function rises by the largest
+``wires.peak`` among the replaced operations, not by their sum, since each replacement releases its
+qubits before the next one. The effect of ``ppr-to-ppm``, in
 ``mlir/lib/PBC/Transforms/ppr_to_ppm.cpp``:
 
 .. code-block:: cpp

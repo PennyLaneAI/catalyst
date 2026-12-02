@@ -306,8 +306,8 @@ func.func public @no_sequence() attributes {quantum.node} {
 
 // -----
 
-// The PPRs that to-ppr adds have no graph op ids, so their decomposition rules are not known, and a
-// later decomposition must have them in its gate set.
+// The PPRs and global phases that to-ppr adds have no graph op ids, so their decomposition rules are
+// not known, and a later decomposition must have them in its gate set.
 
 module {
   func.func public @undecomposable_after_effect(%q: !quantum.bit) -> !quantum.bit attributes {quantum.node} {
