@@ -14,7 +14,7 @@
 
 // RUN: quantum-opt -estimate-transform-sequence --split-input-file -verify-diagnostics %s -o /dev/null | FileCheck %s
 
-// A graph-decomposition pass, first in the sequence, is projected without being applied.
+// A graph-decomposition pass is projected without being applied.
 
 // CHECK:      "level": 0
 // CHECK-NEXT: "pass": null

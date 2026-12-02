@@ -14,6 +14,7 @@
 
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -187,7 +188,7 @@ struct EstimateTransformSequencePass
 
         llvm::StringMap<ResourceResult> resources = analysis.takeResults();
         // The graph op ids are kept to project the decompositions, but not written, so that the
-        // levels are the same as without a decomposition
+        // levels are the same as without a decomposition.
         for (auto &function : resources) {
             function.getValue().collectDetailedOperations = false;
         }

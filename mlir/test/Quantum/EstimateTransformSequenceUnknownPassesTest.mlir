@@ -32,7 +32,7 @@
 // CHECK:            "Hadamard": 1
 // CHECK:      "unknown_pass": true
 
-// Without unknown passes, the first one is an error.
+// With allow-unknown-passes=false, the first pass without a resource effect is an error.
 
 // STRICT: error: no resource effect is declared for the pass 'cse'
 // STRICT-NOT: "level"

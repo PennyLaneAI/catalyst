@@ -17,7 +17,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 
 #include "llvm/ADT/SmallVector.h"
@@ -46,7 +45,7 @@ struct WireEffect {
 /// counts. An empty `ops` removes the operation.
 struct Substitution {
     llvm::SmallVector<std::pair<OpKey, double>> ops;
-    WireEffect wires;
+    WireEffect wires = {};
 };
 
 /// How a compilation pass changes the resources of a function, declared next to the pass so that

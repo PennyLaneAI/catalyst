@@ -40,7 +40,9 @@ namespace quantum {
  * @param module The module that holds the decomposition rules.
  * @param resources The resources of each function, with detailed operations.
  * @param entryFunc The function whose operations, and those of its callees, are decomposed.
+ * @param options The options of the decomposition, as those of `graph-decomposition`.
  * @param loc Where to report an operation without a graph op id that is not in the gate set.
+ * @param verbose Whether to print the decomposition rule chosen for each operator to stderr.
  * @return The resources of each function and rule function, or failure if the decomposition graph
  * cannot be built, or an operation without a graph op id is not in the gate set.
  */

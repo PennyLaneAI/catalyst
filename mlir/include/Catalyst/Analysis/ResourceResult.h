@@ -59,7 +59,7 @@ struct ResourceResult {
     llvm::StringMap<double> detailedOperations;
 
     // The operations that are not decomposable ops, collected with `detailedOperations`. They
-    // have no GOID, so `resource-estimate` keeps them as they are.
+    // have no GOID, so decompositions keep them as they are.
     OperationCounts nonDecomposableOperations;
 
     // Set of GOIDs observed under this result when `collectDetailedOperations` is

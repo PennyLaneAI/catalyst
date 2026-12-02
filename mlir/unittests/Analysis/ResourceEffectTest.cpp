@@ -153,7 +153,7 @@ TEST(ResourceEffect, SubstitutionKeepsGraphOpIdOfItsOwnReplacement) {
         if (op.name != "A") {
             return std::nullopt;
         }
-        return Substitution{{{op, 1}, {{"B", 1, 0}, 1}}, {}};
+        return Substitution{{{op, 1}, {{"B", 1, 0}, 1}}};
     };
     makeSubstitutionEffect(addB)->apply(function, pass);
 
@@ -170,7 +170,7 @@ TEST(ResourceEffect, SubstitutionReplacesOperationsWithoutGraphOpIds) {
     function.unidentifiedOperations["M"][{1, 0}] = 1;
     function.operations["M"][{1, 0}] += 1;
     auto replaceM = [](const OpKey &op, const Pass &) -> std::optional<Substitution> {
-        return op.name == "M" ? std::optional<Substitution>(Substitution{{{{"N", 1, 0}, 2}}, {}})
+        return op.name == "M" ? std::optional<Substitution>(Substitution{{{{"N", 1, 0}, 2}}})
                               : std::nullopt;
     };
     makeSubstitutionEffect(replaceM)->apply(function, pass);
