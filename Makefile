@@ -153,9 +153,9 @@ PENNYLANE_TEST_VERSION = $(call dependency-version,pennylane,$(MK_DIR))
 LIGHTNING_TEST_VERSION = $(call dependency-version,lightning,$(MK_DIR))
 
 ifneq ($(filter git+%,$(PENNYLANE_TEST_VERSION)),)
-PENNYLANE_TEST_REQUIREMENT = pennylane @ $(PENNYLANE_TEST_VERSION)
+PENNYLANE_TEST_REQUIREMENT = pennylane2 @ $(PENNYLANE_TEST_VERSION)
 else
-PENNYLANE_TEST_REQUIREMENT = pennylane==$(PENNYLANE_TEST_VERSION)
+PENNYLANE_TEST_REQUIREMENT = pennylane2==$(PENNYLANE_TEST_VERSION)
 endif
 
 ifneq ($(filter git+%,$(LIGHTNING_TEST_VERSION)),)
@@ -182,9 +182,9 @@ install-pl-deps:
 .PHONY: frontend
 frontend:
 	@echo "install Catalyst Frontend"
-	# Uninstall pennylane before updating Catalyst, since pip will not replace two development
+	# Uninstall pennylane2 before updating Catalyst, since pip will not replace two development
 	# versions of a package with the same version tag (e.g. 0.38-dev0).
-	$(PYTHON) -m pip uninstall -y pennylane
+	$(PYTHON) -m pip uninstall -y pennylane2
 	$(PYTHON) -m pip install -e . --extra-index-url https://test.pypi.org/simple $(PIP_VERBOSE_FLAG)
 	$(MAKE) install-pl-deps
 	$(PYTHON) -m catalyst.decomposition.precompile_decomposition_rules

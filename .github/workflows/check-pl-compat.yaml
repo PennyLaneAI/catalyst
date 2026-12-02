@@ -71,8 +71,11 @@ jobs:
     - name: Install deps (Python)
       run: |
         python3 --version | grep ${{ needs.constants.outputs.primary_python_version }}
-        python3 -m pip install -r requirements.txt pennylane pennylane-lightning
-        pip install amazon-braket-pennylane-plugin
+        python3 -m pip install -r requirements.txt
+        # Temporary: only Classic Catalyst can use the Braket plugin.
+        if [ '${{ inputs.catalyst }}' != 'latest' ]; then
+          python3 -m pip install pennylane pennylane-lightning amazon-braket-pennylane-plugin
+        fi
         echo "AWS_DEFAULT_REGION=us-east-1" >> $GITHUB_ENV
 
     - name: Upperbound 'pytest' when testing with stable Catalyst

@@ -255,7 +255,7 @@ jobs:
         container_img: ["manylinux_2_28_aarch64"]
 
     name: Build Wheels (Python ${{ matrix.python_version }})
-    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
+    runs-on: blacksmith-32vcpu-ubuntu-2404-arm
     container: quay.io/pypa/${{ matrix.container_img }}
 
     steps:
@@ -425,7 +425,7 @@ jobs:
 
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Linux Arm
-    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
+    runs-on: blacksmith-32vcpu-ubuntu-2404-arm
 
     steps:
     - name: Checkout Catalyst repo
@@ -480,8 +480,8 @@ jobs:
 
     - name: Install PennyLane Plugins
       run: |
-        python${{ matrix.python_version }} -m pip install PennyLane-Lightning-Kokkos
-        python${{ matrix.python_version }} -m pip install 'amazon-braket-pennylane-plugin>=1.31.0'
+        python${{ matrix.python_version }} -m pip install --extra-index-url https://test.pypi.org/simple 'pennylane-lightning-kokkos>=0.46.0.dev0'
+        # Temporary: Braket installation is paused until PennyLane2 support.
 
     - name: Install OQC client
       run: |
@@ -506,7 +506,7 @@ jobs:
         python${{ matrix.python_version }} -m pytest frontend/test/pytest -n auto
         python${{ matrix.python_version }} -m pytest frontend/test/pytest --backend="lightning.kokkos" -n auto -m "not xdsl" -k "lightning.kokkos"
         python${{ matrix.python_version }} -m pytest frontend/test/async_tests
-        python${{ matrix.python_version }} -m pytest frontend/test/pytest --runbraket=LOCAL -n auto -m "not xdsl" || true
+        # Temporary: Braket tests are paused until its plugin supports PennyLane2.
         python${{ matrix.python_version }} -m pytest frontend/test/test_oqc/oqc -n auto
 
     - name: Run Standalone Plugin Tests

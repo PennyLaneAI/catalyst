@@ -25,6 +25,7 @@
 
 #include "Transport/IR/TransportOps.h"
 #include "Transport/Transforms/Passes.h"
+#include "Transport/Utils/PayloadBytes.h"
 
 using namespace mlir;
 using namespace catalyst::transport;
@@ -117,8 +118,7 @@ std::pair<Value, Value> memrefPtrAndBytes(ConversionPatternRewriter &rewriter, L
                                           Value descriptor, MemRefType memTy) {
     Value ptr = LLVM::ExtractValueOp::create(rewriter, loc, descriptor, ArrayRef<int64_t>{1});
     Value nelem = LLVM::ExtractValueOp::create(rewriter, loc, descriptor, ArrayRef<int64_t>{3, 0});
-    Type elemTy = memTy.getElementType();
-    int64_t elemBytes = isa<IndexType>(elemTy) ? 8 : (elemTy.getIntOrFloatBitWidth() + 7) / 8;
+    int64_t elemBytes = roundElementBytes(memTy.getElementType());
     Value ebytes = constInt(rewriter, loc, i64Ty(rewriter.getContext()), elemBytes);
     Value bytes = LLVM::MulOp::create(rewriter, loc, nelem, ebytes);
     return {ptr, bytes};
