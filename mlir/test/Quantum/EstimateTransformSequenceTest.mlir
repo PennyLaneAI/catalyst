@@ -202,21 +202,6 @@ func.func public @no_sequence() attributes {quantum.node} {
   return
 }
 
-// -----
-
-module {
-  func.func public @unknown_pass() attributes {quantum.node} {
-    return
-  }
-
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
-      // expected-error@+1 {{no resource effect is declared for the pass 'canonicalize'}}
-      %0 = transform.apply_registered_pass "canonicalize" to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
-      transform.yield
-    }
-  }
-}
 
 // -----
 

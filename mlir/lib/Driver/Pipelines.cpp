@@ -48,9 +48,9 @@ struct EstimateTransformStageOptions : public PassPipelineOptions<EstimateTransf
         llvm::cl::desc("The file to write the levels to. Prints to stdout if empty.")};
     Option<bool> allowUnknownPasses{
         *this, "allow-unknown-passes",
-        llvm::cl::desc(
-            "Assume that a pass without a resource effect does not change the resources."),
-        llvm::cl::init(false)};
+        llvm::cl::desc("Assume, with a warning, that a pass without a resource effect does not "
+                       "change the resources, instead of failing."),
+        llvm::cl::init(true)};
 };
 
 // The user transform stage, with the transform sequence estimated instead of applied.

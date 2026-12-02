@@ -376,7 +376,9 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
         A `graph-decomposition` pass of the sequence is estimated with its own options (gate set,
         fixed and excluded rules): its chosen rules are projected onto the resources of the level
         before it, as `resource-estimate` does. Every other pass is replaced by the resource effect
-        registered for it in `ResourceEffectRegistry`, configured with the options of the op.
+        registered for it in `ResourceEffectRegistry`, configured with the options of the op. A
+        pass without a resource effect is assumed not to change the resources, with a warning,
+        unless `allow-unknown-passes` is false, which makes it an error.
 
         The operations keep their graph op ids through the resource effects, so that a later
         decomposition can be projected. The operations that an effect adds have no graph op id, so
@@ -384,8 +386,9 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
         its gate set, and fails otherwise.
 
         Writes a JSON list with one entry per level, each with the `level`, the `pass` that ends
-        at it (null for level 0) and the `resources` of each function. Level 0 is the program
-        before the transform sequence, and level `i` the program after its `i`-th pass.
+        at it (null for level 0), whether that pass is an `unknown_pass` without a resource effect,
+        and the `resources` of each function. Level 0 is the program before the transform
+        sequence, and level `i` the program after its `i`-th pass.
 
         Usage:
             quantum-opt input.mlir -estimate-transform-sequence='output-fname=out.json'
@@ -402,7 +405,7 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
             /*C++ name*/"allowUnknownPasses",
             /*CLI name*/"allow-unknown-passes",
             /*Type*/"bool",
-            /*Default*/[{ false }],
+            /*Default*/[{ true }],
             /*Description*/"Assume, with a warning, that a pass without a resource effect does "
                            "not change the resources, instead of failing.">
     ];

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// RUN: catalyst --tool=opt --catalyst-pipeline="pipe(estimate-transform-stage{allow-unknown-passes=true})" %s -o %t.mlir 2> /dev/null | FileCheck %s
+// RUN: catalyst --tool=opt --catalyst-pipeline="pipe(estimate-transform-stage)" %s -o %t.mlir 2> /dev/null | FileCheck %s
 // RUN: FileCheck %s --check-prefix=PROGRAM --input-file=%t.mlir
 
 // The estimate stage runs the user transform stage, but estimates the transform sequence of each
@@ -21,10 +21,13 @@
 // CHECK:      "level": 0
 // CHECK:        "circuit": {
 // CHECK:            "Hadamard": 2
+// cancel-inverses declares no resource effect, so it is assumed not to change the resources.
+
 // CHECK:      "level": 1
 // CHECK-NEXT: "pass": "cancel-inverses"
 // CHECK:        "circuit": {
 // CHECK:            "Hadamard": 2
+// CHECK:      "unknown_pass": true
 
 // The passes of the sequence are not applied.
 // PROGRAM: quantum.custom "Hadamard"
