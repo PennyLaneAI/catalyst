@@ -4,8 +4,9 @@ Resource Effects of Passes
 The ``estimate-transform-sequence`` pass estimates the resources of a program after each pass of
 its transform sequence, without running the passes. It analyzes the program once with the resource
 analysis, then updates the resources with the *resource effect* of each pass, in order. A pass
-without a resource effect stops the estimate with an error, or, with the ``allow-unknown-passes``
-option, is assumed not to change the resources.
+without a resource effect is assumed not to change the resources, with a warning, which
+``qp.estimate`` shows to the user. With ``allow-unknown-passes=false``, it stops the estimate with
+an error instead.
 
 A resource effect is declared in C++, next to the pass, in ``Catalyst/Analysis/ResourceEffect.h``.
 
