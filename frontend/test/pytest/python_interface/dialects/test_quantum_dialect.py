@@ -178,7 +178,15 @@ expected_ops_init_kwargs = {
         {
             "operands": (int_ssa,),
             "properties": {"lib": StringAttr("lib"), "device_name": StringAttr("my_device")},
-        }
+        },
+        {
+            "operands": (int_ssa,),
+            "properties": {
+                "lib": StringAttr("lib"),
+                "device_name": StringAttr("my_device"),
+                "tracking_file": StringAttr("resources.json"),
+            },
+        },
     ],
     "DeviceReleaseOp": [{}],
     "ExpvalOp": [{"obs": obs}],
@@ -897,6 +905,10 @@ class TestAssemblyFormat:
         // Auto qubit management
         // CHECK: quantum.device shots([[SHOTS]]) ["foo", "bar", "baz"] {auto_qubit_management}
         quantum.device shots(%shots) ["foo", "bar", "baz"] {auto_qubit_management}
+
+        // Tracking file
+        // CHECK: quantum.device shots([[SHOTS]]) ["foo", "bar", "baz", "resources.json"]
+        quantum.device shots(%shots) ["foo", "bar", "baz", "resources.json"]
 
         //////////// **DeviceReleaseOp tests** ////////////
         // CHECK: quantum.device_release
