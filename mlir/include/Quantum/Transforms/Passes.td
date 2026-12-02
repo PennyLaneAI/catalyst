@@ -375,11 +375,13 @@ def EstimateTransformSequencePass : Pass<"estimate-transform-sequence", "mlir::M
 
         A `graph-decomposition` pass of the sequence is estimated with its own options (gate set,
         fixed and excluded rules): its chosen rules are projected onto the resources of the level
-        before it, as `resource-estimate` does. This fails if an earlier pass has changed the
-        operations since they were analyzed or last projected: the operations added by a resource
-        effect have no graph op ids, so their decomposition rules are not known. Every other pass
-        is replaced by the resource effect registered for it in `ResourceEffectRegistry`,
-        configured with the options of the op.
+        before it, as `resource-estimate` does. Every other pass is replaced by the resource effect
+        registered for it in `ResourceEffectRegistry`, configured with the options of the op.
+
+        The operations keep their graph op ids through the resource effects, so that a later
+        decomposition can be projected. The operations that an effect adds have no graph op id, so
+        their decomposition rules are not known: a later decomposition keeps them if they are in
+        its gate set, and fails otherwise.
 
         Writes a JSON list with one entry per level, each with the `level`, the `pass` that ends
         at it (null for level 0) and the `resources` of each function. Level 0 is the program

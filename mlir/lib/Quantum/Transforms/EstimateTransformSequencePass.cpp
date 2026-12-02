@@ -184,36 +184,26 @@ struct EstimateTransformSequencePass
         ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/decomposes);
         std::string entryFunc = analysis.getEntryFunc().str();
 
-        SmallVector<std::string> levels;
-        levels.push_back(formatLevel(0, std::nullopt, analysis.getResults()));
-
         llvm::StringMap<ResourceResult> resources = analysis.takeResults();
-        // The last pass whose effect changed the operations. A decomposition after it cannot be
-        // projected, since the operations it adds have no graph op ids.
-        std::optional<StringRef> changedOperations;
+        // The graph op ids are kept to project the decompositions, but not written, so that the
+        // levels are the same as without a decomposition
+        for (auto &function : resources) {
+            function.getValue().collectDetailedOperations = false;
+        }
+
+        SmallVector<std::string> levels;
+        levels.push_back(formatLevel(0, std::nullopt, resources));
         for (auto [index, op, pass] : llvm::enumerate(passOps, passes)) {
             if (std::optional<GraphPrep::PrepOptions> decomposition =
                     GraphPrep::getGraphDecompositionOptions(*pass)) {
-                if (changedOperations) {
-                    op.emitError() << "resource estimation does not support graph-decomposition "
-                                      "after '"
-                                   << *changedOperations << "', which changes the operations";
-                    return signalPassFailure();
-                }
                 FailureOr<llvm::StringMap<ResourceResult>> projected =
-                    projectDecomposition(module, resources, entryFunc, *decomposition);
+                    projectDecomposition(module, resources, entryFunc, *decomposition, op.getLoc());
                 if (failed(projected)) {
                     return signalPassFailure();
                 }
                 resources = std::move(*projected);
-            } else {
-                FailureOr<bool> changed = applyEffect(op, *pass, resources);
-                if (failed(changed)) {
-                    return signalPassFailure();
-                }
-                if (*changed) {
-                    changedOperations = op.getPassName();
-                }
+            } else if (failed(applyEffect(op, *pass, resources))) {
+                return signalPassFailure();
             }
             levels.push_back(formatLevel(index + 1, op.getPassName(), resources));
         }
@@ -222,9 +212,9 @@ struct EstimateTransformSequencePass
     }
 
   private:
-    /// Apply the effect of `pass` to `resources`, and return whether it changed their operations.
-    FailureOr<bool> applyEffect(transform::ApplyRegisteredPassOp op, const Pass &pass,
-                                llvm::StringMap<ResourceResult> &resources) const {
+    /// Apply the effect of `pass` to `resources`.
+    LogicalResult applyEffect(transform::ApplyRegisteredPassOp op, const Pass &pass,
+                              llvm::StringMap<ResourceResult> &resources) const {
         const ResourceEffect *effect = ResourceEffectRegistry::get().lookup(op.getPassName());
         if (!effect) {
             if (!allowUnknownPasses) {
@@ -233,19 +223,16 @@ struct EstimateTransformSequencePass
             }
             op.emitWarning() << "no resource effect is declared for the pass '" << op.getPassName()
                              << "'; it is assumed not to change the resources";
-            return false;
+            return success();
         }
 
         if (failed(effect->verify(pass, op.getLoc()))) {
             return failure();
         }
-        bool changed = false;
         for (auto &function : resources) {
-            ResourceResult::OperationCounts before = function.getValue().operations;
             effect->apply(function.getValue(), pass);
-            changed |= before != function.getValue().operations;
         }
-        return changed;
+        return success();
     }
 
     void writeJson(const std::string &json) const {

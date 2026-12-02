@@ -31,13 +31,6 @@
 
 namespace catalyst {
 
-/// An operation as `ResourceResult::operations` counts it.
-struct OpKey {
-    std::string name;
-    int numWires;
-    int numParams;
-};
-
 /// The qubits that the replacement of an operation allocates. `alloc` is added to the allocations
 /// of the function for every replaced operation. `peak` is how many of them are live at once.
 /// Since each replacement releases its qubits before the next operation, the peak of the function
@@ -58,6 +51,10 @@ struct Substitution {
 
 /// How a compilation pass changes the resources of a function, declared next to the pass so that
 /// the resources after it can be estimated without running it.
+///
+/// An effect updates the operations that the function counts, and their graph op ids with them,
+/// so that a later decomposition can be projected: an operation that the effect keeps keeps its
+/// graph op id, and an operation that it adds has none, in `unidentifiedOperations`.
 class ResourceEffect {
   public:
     virtual ~ResourceEffect() = default;
@@ -79,11 +76,15 @@ using OptionsVerifier = std::function<mlir::LogicalResult(const mlir::Pass &, ml
 std::unique_ptr<ResourceEffect> makeIdentityEffect();
 
 /// The effect of a pass that replaces each operation independently of the others. `rule` is called
-/// once per distinct operation of each function.
+/// once per distinct operation of each function. An operation that its own replacement lists keeps
+/// its graph op id.
 std::unique_ptr<ResourceEffect> makeSubstitutionEffect(SubstitutionRule rule,
                                                        OptionsVerifier verifier = nullptr);
 
-/// The effect of a pass that needs a whole function's resources, but not their order.
+/// The effect of a pass that needs a whole function's resources, but not their order. `transfer`
+/// updates `operations`, and the graph op ids follow their counts: those of an operation whose
+/// count drops are scaled down with it, and the operations whose count rises are added to
+/// `unidentifiedOperations`.
 std::unique_ptr<ResourceEffect> makeTransferEffect(TransferFunction transfer,
                                                    OptionsVerifier verifier = nullptr);
 

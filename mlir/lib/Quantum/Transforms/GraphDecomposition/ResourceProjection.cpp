@@ -16,10 +16,13 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "llvm/ADT/StringSet.h"
+#include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/OwningOpRef.h"
 
 #include "Quantum/IR/QuantumInterfaces.h"
@@ -39,7 +42,8 @@ namespace {
 
 class DecompositionProjection {
   public:
-    explicit DecompositionProjection(const GraphResult &solution) : solution(solution) {}
+    DecompositionProjection(const DecompositionGraph &graph, const GraphResult &solution)
+        : graph(graph), solution(solution) {}
 
     ResourceResult projectFunction(const ResourceResult &result) {
         ResourceResult projected;
@@ -66,10 +70,28 @@ class DecompositionProjection {
                 addOperator(projected, entry.getKey(), entry.getValue());
             }
         }
+        // Without a graph op id, the rules of an operation are not known, so it is kept only if it
+        // is in the gate set
+        for (const auto &opEntry : result.unidentifiedOperations) {
+            for (const auto &[size, count] : opEntry.getValue()) {
+                if (count == 0) {
+                    continue;
+                }
+                if (!graph.isTargetGate(GraphPrep::parseOperator(opEntry.getKey()))) {
+                    undecomposable.insert(opEntry.getKey().str());
+                    continue;
+                }
+                projected.operations[opEntry.getKey()][size] += count;
+                projected.unidentifiedOperations[opEntry.getKey()][size] += count;
+            }
+        }
         return projected;
     }
 
     llvm::StringMap<ResourceResult> takeRuleFunctions() { return std::move(ruleFunctions); }
+
+    /// The operations without a graph op id that are not in the gate set.
+    const std::set<std::string> &getUndecomposable() const { return undecomposable; }
 
   private:
     void addOperator(ResourceResult &resources, llvm::StringRef graphOpId, double count) {
@@ -79,10 +101,12 @@ class DecompositionProjection {
         if (chosen == solution.end() || chosen->second.isBasis) {
             int numQubits = static_cast<int>(getGraphOpNumQubits(graphOpId).value_or(-1));
             // The number of parameters is not in the graph op id.
-            resources.operations[GraphPrep::getGraphOpName(graphOpId)][{numQubits, -1}] += count;
+            OpKey op{GraphPrep::getGraphOpName(graphOpId).str(), numQubits, -1};
+            resources.operations[op.name][{op.numWires, op.numParams}] += count;
             // Keep the graph op id, so that a later decomposition can be projected too
             resources.detailedOperations[graphOpId] += count;
             resources.observedGraphOpIds.insert(graphOpId);
+            resources.graphOpKeys.try_emplace(graphOpId, std::move(op));
             return;
         }
         addRuleCall(resources, chosen->second, count);
@@ -106,8 +130,10 @@ class DecompositionProjection {
         ruleFunctions[name] = std::move(ruleResources);
     }
 
+    const DecompositionGraph &graph;
     const GraphResult &solution;
     llvm::StringMap<ResourceResult> ruleFunctions;
+    std::set<std::string> undecomposable;
 };
 
 /// Collect the graph op ids of `funcName` and of the functions and loop bodies it calls.
@@ -135,7 +161,7 @@ void collectGraphOpIds(const llvm::StringMap<ResourceResult> &resources, llvm::S
 
 FailureOr<llvm::StringMap<ResourceResult>>
 projectDecomposition(ModuleOp module, const llvm::StringMap<ResourceResult> &resources,
-                     llvm::StringRef entryFunc, const GraphPrep::PrepOptions &options,
+                     llvm::StringRef entryFunc, const GraphPrep::PrepOptions &options, Location loc,
                      bool verbose) {
     llvm::StringSet<> visited;
     llvm::StringSet<> observed;
@@ -158,10 +184,18 @@ projectDecomposition(ModuleOp module, const llvm::StringMap<ResourceResult> &res
         showSolution(solution);
     }
 
-    DecompositionProjection projection(solution);
+    DecompositionProjection projection(*graph, solution);
     llvm::StringMap<ResourceResult> projected;
     for (const auto &entry : resources) {
         projected[entry.getKey()] = projection.projectFunction(entry.getValue());
+    }
+    if (const std::set<std::string> &ops = projection.getUndecomposable(); !ops.empty()) {
+        InFlightDiagnostic diagnostic = emitError(loc) << "resource estimation cannot decompose ";
+        llvm::interleaveComma(ops, diagnostic,
+                              [&](const std::string &op) { diagnostic << "'" << op << "'"; });
+        diagnostic << ", which the resource effects of earlier passes add: their decomposition "
+                      "rules are not known, so they must be in the gate set";
+        return diagnostic;
     }
     for (auto &entry : projection.takeRuleFunctions()) {
         projected[entry.getKey()] = std::move(entry.getValue());

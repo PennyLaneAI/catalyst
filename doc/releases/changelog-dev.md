@@ -6,7 +6,9 @@
   of its transform sequence, without running the passes. It analyzes the program once, projects
   each `graph-decomposition` onto the resources of the level before it as `resource-estimate`
   does, and replaces every other pass by the resource effect that it registers in
-  `ResourceEffectRegistry`. The `estimate-transform-stage` pipeline runs it in place of
+  `ResourceEffectRegistry`. The graph op ids follow the operations through the resource effects,
+  so that a decomposition can come after any pass, as long as the operations that the effects add
+  are in its gate set. The `estimate-transform-stage` pipeline runs it in place of
   `apply-transform-sequence`.
   [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 

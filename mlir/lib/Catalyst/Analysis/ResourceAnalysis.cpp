@@ -640,11 +640,12 @@ void ResourceAnalysis::analyzeRegion(Region &region, ResourceResult &result, boo
                 });
 
             if (needsCollection) {
-                collectOperation(&op, result, isAdjoint, numControlQubits);
+                std::optional<OpKey> key =
+                    collectOperation(&op, result, isAdjoint, numControlQubits);
                 if (collectDetailedOperations) {
                     result.collectDetailedOperations = true;
-                    collectDetailedOperation(&op, result, isAdjoint, numControlQubits, numWorkWires,
-                                             isBorrowed);
+                    collectDetailedOperation(&op, result, key, isAdjoint, numControlQubits,
+                                             numWorkWires, isBorrowed);
                 }
             }
         }
@@ -668,9 +669,11 @@ void ResourceAnalysis::analyzeRegion(Region &region, ResourceResult &result, boo
  * @param isAdjoint Whether the current region is under an adjoint (quantum.adjoint) operation.
  * @param numControlQubits The number of control qubits added by the current region.
  * @param numWorkWires The number of work wires from enclosing ctrl regions.
+ * @return The key under which the operation is counted in `operations`, if it is.
  */
-void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, bool isAdjoint,
-                                        unsigned numControlQubits, unsigned numWorkWires) {
+std::optional<OpKey> ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result,
+                                                        bool isAdjoint, unsigned numControlQubits,
+                                                        unsigned numWorkWires) {
     // Collect extensions for the operation
     assert(result.extensions.size() == extensionAnalyses.size() &&
            "extension data/collector size mismatch");
@@ -682,14 +685,14 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 
     // Skipped ops
     if (isSkippedOp(op)) {
-        return;
+        return std::nullopt;
     }
 
     // Metadata: device init
     if (auto deviceOp = dyn_cast<quantum::DeviceInitOp>(op)) {
         result.deviceName = deviceOp.getDeviceName().str();
         result.autoQubitManagement = deviceOp.getAutoQubitManagement();
-        return;
+        return std::nullopt;
     }
 
     // Quantum operations
@@ -716,20 +719,20 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
             result.numAllocQubits += alloc.getResourceNumAllocQubits();
             addLiveQubits(result, alloc.getResourceNumAllocQubits());
         }
-        return;
+        return OpKey{name, static_cast<int>(nQubits), static_cast<int>(nParams)};
     }
 
     // Measurements
     if (auto inst = dyn_cast<ResourceMeasurementOpInterface>(op)) {
         result.measurements[inst.getResourceMeasurementName()] += 1;
-        return;
+        return std::nullopt;
     }
 
     // Qubit allocations
     if (auto inst = dyn_cast<ResourceAllocQubitOpInterface>(op)) {
         result.numAllocQubits += inst.getResourceNumAllocQubits();
         addLiveQubits(result, inst.getResourceNumAllocQubits());
-        return;
+        return std::nullopt;
     }
 
     // Function calls
@@ -748,7 +751,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
                 recordLiveQubitsAtCall(result, modCtxName, result.liveQubits);
                 result.functionCalls[modCtxName] += 1;
                 result.unexpandedFunctionCalls.insert(modCtxName);
-                return;
+                return std::nullopt;
             }
         }
 
@@ -756,7 +759,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
         if (!isAdjoint && numControlQubits == 0) {
             recordLiveQubitsAtCall(result, modCtxName, result.liveQubits);
             result.functionCalls[modCtxName] += 1;
-            return;
+            return std::nullopt;
         }
 
         // With modifiers: count the function call under the modifier context name, and register the
@@ -785,22 +788,24 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
             result.functionCalls[modCtxName] += 1;
         }
 
-        return;
+        return std::nullopt;
     }
 
     // Other ops from custom dialects: emit a warning so users are aware
     if (isCustomDialectOp(op)) {
         op->emitWarning() << "ResourceAnalysis encountered an unknown operation '" << op->getName()
                           << "' from a tracked dialect. Some resource data may be missing.";
-        return;
+        return std::nullopt;
     }
 
     result.classicalInstructions[op->getName().getStringRef()] += 1;
+    return std::nullopt;
 }
 
 void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &result,
-                                                bool isAdjoint, unsigned numControlQubits,
-                                                unsigned numWorkWires, bool isBorrowed) const {
+                                                const std::optional<OpKey> &key, bool isAdjoint,
+                                                unsigned numControlQubits, unsigned numWorkWires,
+                                                bool isBorrowed) const {
     if (auto inst = dyn_cast<quantum::DecomposableOp>(op)) {
         unsigned opCtrl = 0;
         if (auto gate = dyn_cast<quantum::QuantumGate>(op)) {
@@ -825,6 +830,9 @@ void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &r
             inst.getGraphOpIdExplicitModifiers(adj, nCtrl, finalWorkWires, finalBorrowed);
         result.detailedOperations[opID] += 1;
         result.observedGraphOpIds.insert(opID);
+        if (key) {
+            result.graphOpKeys.try_emplace(opID, *key);
+        }
         return;
     }
 
@@ -863,6 +871,9 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
     }
     for (const auto &opId : source.observedGraphOpIds) {
         dest.observedGraphOpIds.insert(opId.getKey());
+    }
+    for (const auto &entry : source.graphOpKeys) {
+        dest.graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
     }
     for (const auto &m : source.measurements) {
         dest.measurements[m.getKey()] += m.getValue() * count;
@@ -939,6 +950,9 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
         }
         for (const auto &opId : child->observedGraphOpIds) {
             flat.observedGraphOpIds.insert(opId.getKey());
+        }
+        for (const auto &entry : child->graphOpKeys) {
+            flat.graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
         }
     }
     return &flat;
