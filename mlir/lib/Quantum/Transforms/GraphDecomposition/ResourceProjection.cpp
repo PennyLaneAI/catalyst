@@ -14,7 +14,6 @@
 
 #include "ResourceProjection.hpp"
 
-#include <algorithm>
 #include <memory>
 #include <optional>
 #include <set>
@@ -53,9 +52,6 @@ class DecompositionProjection {
         projected.varFunctionCalls = result.varFunctionCalls;
         projected.numAllocQubits = result.numAllocQubits;
         projected.numArgQubits = result.numArgQubits;
-        projected.liveQubits = result.liveQubits;
-        projected.peakQubits = result.peakQubits;
-        projected.liveQubitsAtCall = result.liveQubitsAtCall;
         projected.unexpandedFunctionCalls = result.unexpandedFunctionCalls;
         projected.deviceName = result.deviceName;
         projected.isQnode = result.isQnode;
@@ -115,9 +111,6 @@ class DecompositionProjection {
     void addRuleCall(ResourceResult &resources, const ChosenDecompRule &rule, double count) {
         std::string name = rule.ruleName + "(" + rule.op.id + ")";
         resources.functionCalls[name] += count;
-        // Where the gate is in the function is not known, so all its qubits may be live.
-        double &live = resources.liveQubitsAtCall[name];
-        live = std::max(live, resources.peakQubits);
 
         if (ruleFunctions.contains(name)) {
             return;

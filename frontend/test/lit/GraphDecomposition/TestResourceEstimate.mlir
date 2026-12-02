@@ -31,9 +31,6 @@
 // CHECK: "num_qubits"
 // CHECK:   "alloc": 1
 // CHECK:   "arg": 0
-// CHECK:   "live_at_call"
-// CHECK:       "__builtin_h_to_rz_rx(testHadamard{}{wires:1}{})": 1
-// CHECK:   "peak": 1
 // CHECK:   "total": 1
 // CHECK: "quantum_operations"
 // CHECK:   "1"

@@ -219,11 +219,6 @@
 
 <h3>Improvements 🛠</h3>
 
-* The resource analysis reports the qubit liveness of each function: its peak number of live
-  qubits (`num_qubits.peak`) and the qubits live at each call (`num_qubits.live_at_call`), from
-  which the peak of a whole program follows.
-  [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
-
 * `resource-estimate` reports each chosen decomposition rule as a function of its own, called where
   the decomposed gate was, as in the program after `graph-decomposition`. Basis gates get their
   number of wires, and operations that are not decomposable ops, such as mid-circuit
