@@ -34,18 +34,20 @@ namespace quantum {
  * rules of its other operators. The other operations are kept as they are.
  *
  * The decomposable ops left as they are keep their graph op ids, so the result can be projected
- * onto a later decomposition.
+ * onto a later decomposition. The operations without a graph op id, which resource effects add,
+ * are kept if they are in the gate set.
  *
  * @param module The module that holds the decomposition rules.
  * @param resources The resources of each function, with detailed operations.
  * @param entryFunc The function whose operations, and those of its callees, are decomposed.
+ * @param loc Where to report an operation without a graph op id that is not in the gate set.
  * @return The resources of each function and rule function, or failure if the decomposition graph
- * cannot be built.
+ * cannot be built, or an operation without a graph op id is not in the gate set.
  */
 mlir::FailureOr<llvm::StringMap<ResourceResult>>
 projectDecomposition(mlir::ModuleOp module, const llvm::StringMap<ResourceResult> &resources,
                      llvm::StringRef entryFunc, const GraphPrep::PrepOptions &options,
-                     bool verbose = false);
+                     mlir::Location loc, bool verbose = false);
 
 } // namespace quantum
 } // namespace catalyst

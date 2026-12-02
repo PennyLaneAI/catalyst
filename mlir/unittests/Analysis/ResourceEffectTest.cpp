@@ -14,6 +14,8 @@
 
 #include "Catalyst/Analysis/ResourceEffect.h"
 
+#include <tuple>
+
 #include "gtest/gtest.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Pass/Pass.h"
@@ -112,6 +114,93 @@ TEST(ResourceEffect, TransferUpdatesFunction) {
 
     EXPECT_FALSE(function.operations.contains("A"));
     EXPECT_TRUE(function.operations.contains("C"));
+}
+
+// The function of `makeFunction`, with the graph op ids of its operations, and a measurement that
+// is not a decomposable op.
+ResourceResult makeFunctionWithGraphOpIds() {
+    ResourceResult function = makeFunction();
+    for (auto [opId, op, count] : {std::tuple{"A{}{wires:1}{}", OpKey{"A", 1, 0}, 3.0},
+                                   std::tuple{"C{}{wires:2}{}", OpKey{"C", 2, 0}, 1.0}}) {
+        function.detailedOperations[opId] = count;
+        function.observedGraphOpIds.insert(opId);
+        function.graphOpKeys.try_emplace(opId, op);
+    }
+    function.operations["M"][{1, 0}] = 2;
+    function.nonDecomposableOperations["M"][{1, 0}] = 2;
+    return function;
+}
+
+TEST(ResourceEffect, SubstitutionKeepsGraphOpIdsOfKeptOperations) {
+    TestPass pass;
+    ResourceResult function = makeFunctionWithGraphOpIds();
+    makeSubstitutionEffect(replaceA)->apply(function, pass);
+
+    EXPECT_FALSE(function.observedGraphOpIds.contains("A{}{wires:1}{}"));
+    EXPECT_FALSE(function.detailedOperations.contains("A{}{wires:1}{}"));
+    EXPECT_FALSE(function.graphOpKeys.contains("A{}{wires:1}{}"));
+    EXPECT_TRUE(function.observedGraphOpIds.contains("C{}{wires:2}{}"));
+    EXPECT_EQ(function.detailedOperations.lookup("C{}{wires:2}{}"), 1);
+    EXPECT_EQ((function.nonDecomposableOperations["M"][{1, 0}]), 2);
+    // The operations that the effect adds have no graph op id
+    EXPECT_EQ((function.unidentifiedOperations["B"][{1, -1}]), 6);
+}
+
+TEST(ResourceEffect, SubstitutionKeepsGraphOpIdOfItsOwnReplacement) {
+    TestPass pass;
+    ResourceResult function = makeFunctionWithGraphOpIds();
+    auto addB = [](const OpKey &op, const Pass &) -> std::optional<Substitution> {
+        if (op.name != "A") {
+            return std::nullopt;
+        }
+        return Substitution{{{op, 1}, {{"B", 1, 0}, 1}}, {}};
+    };
+    makeSubstitutionEffect(addB)->apply(function, pass);
+
+    EXPECT_EQ((function.operations["A"][{1, 0}]), 3);
+    EXPECT_EQ(function.detailedOperations.lookup("A{}{wires:1}{}"), 3);
+    EXPECT_TRUE(function.observedGraphOpIds.contains("A{}{wires:1}{}"));
+    EXPECT_EQ((function.unidentifiedOperations["B"][{1, 0}]), 3);
+    EXPECT_FALSE(function.unidentifiedOperations.contains("A"));
+}
+
+TEST(ResourceEffect, SubstitutionReplacesOperationsWithoutGraphOpIds) {
+    TestPass pass;
+    ResourceResult function = makeFunctionWithGraphOpIds();
+    function.unidentifiedOperations["M"][{1, 0}] = 1;
+    function.operations["M"][{1, 0}] += 1;
+    auto replaceM = [](const OpKey &op, const Pass &) -> std::optional<Substitution> {
+        return op.name == "M" ? std::optional<Substitution>(Substitution{{{{"N", 1, 0}, 2}}, {}})
+                              : std::nullopt;
+    };
+    makeSubstitutionEffect(replaceM)->apply(function, pass);
+
+    EXPECT_FALSE(function.nonDecomposableOperations.contains("M"));
+    EXPECT_FALSE(function.unidentifiedOperations.contains("M"));
+    EXPECT_EQ((function.unidentifiedOperations["N"][{1, 0}]), 6);
+    EXPECT_EQ((function.operations["N"][{1, 0}]), 6);
+}
+
+TEST(ResourceEffect, TransferScalesGraphOpIdsWithTheirOperations) {
+    TestPass pass;
+    ResourceResult function = makeFunctionWithGraphOpIds();
+    function.detailedOperations["A{0:[f64]}{wires:1}{}"] = 1;
+    function.observedGraphOpIds.insert("A{0:[f64]}{wires:1}{}");
+    function.graphOpKeys.try_emplace("A{0:[f64]}{wires:1}{}", OpKey{"A", 1, 0});
+    function.operations["A"][{1, 0}] = 4;
+    auto merge = [](ResourceResult &resources, const Pass &) {
+        resources.operations["A"][{1, 0}] = 1;
+        resources.operations.erase("C");
+        resources.operations["D"][{1, 0}] = 1;
+    };
+    makeTransferEffect(merge)->apply(function, pass);
+
+    EXPECT_EQ(function.detailedOperations.lookup("A{}{wires:1}{}"), 0.75);
+    EXPECT_EQ(function.detailedOperations.lookup("A{0:[f64]}{wires:1}{}"), 0.25);
+    EXPECT_FALSE(function.observedGraphOpIds.contains("C{}{wires:2}{}"));
+    EXPECT_FALSE(function.graphOpKeys.contains("C{}{wires:2}{}"));
+    EXPECT_EQ((function.nonDecomposableOperations["M"][{1, 0}]), 2);
+    EXPECT_EQ((function.unidentifiedOperations["D"][{1, 0}]), 1);
 }
 
 TEST(ResourceEffect, VerifyUsesOptionsVerifier) {

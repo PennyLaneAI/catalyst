@@ -64,6 +64,13 @@ prepareGraph(mlir::ModuleOp module, llvm::ArrayRef<std::string> opIDs, const Pre
 /// "2C(RX){0:[f64]}{wires:1}{}".
 llvm::StringRef getGraphOpName(llvm::StringRef id);
 
+/// Parse a graphOpId string into an OperatorNode. The graphOpId format is
+/// "<name>{params}{wires}{static}[uid]", where <name> already carries any name-wrapped op-level
+/// modifiers produced by `defaultGetGraphOpId`, e.g. "1C(Adjoint(RX)){0:[f64]}{wires:1}{}". The
+/// name of the node drops the number of control qubits, so that it can be checked against a gate
+/// set.
+DecompGraph::Core::OperatorNode parseOperator(llvm::StringRef id);
+
 /// Import selected library rules and their transitive function dependencies.
 mlir::LogicalResult materializeSelectedLibraryRules(mlir::ModuleOp module,
                                                     mlir::ModuleOp ruleLibrary,

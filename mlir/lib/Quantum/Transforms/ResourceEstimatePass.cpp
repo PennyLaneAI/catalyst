@@ -62,7 +62,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
                                      .libQPDPath = libQPDPath,
                                      .libpythonPath = libpythonPath,
                                  },
-                                 verboseOption);
+                                 module.getLoc(), verboseOption);
         if (failed(estimates)) {
             return signalPassFailure();
         }

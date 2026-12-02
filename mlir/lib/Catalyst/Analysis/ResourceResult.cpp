@@ -81,6 +81,7 @@ static void scaleOperationCounts(ResourceResult::OperationCounts &counts, double
 void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) {
     mergeOperationCounts(operations, other.operations, method);
     mergeOperationCounts(nonDecomposableOperations, other.nonDecomposableOperations, method);
+    mergeOperationCounts(unidentifiedOperations, other.unidentifiedOperations, method);
 
     liveQubits = std::max(liveQubits, other.liveQubits);
     peakQubits = std::max(peakQubits, other.peakQubits);
@@ -91,6 +92,9 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
 
     for (const auto &opId : other.observedGraphOpIds) {
         observedGraphOpIds.insert(opId.getKey());
+    }
+    for (const auto &entry : other.graphOpKeys) {
+        graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
     }
     for (const auto &[ctx, name] : other.modifierContexts) {
         modifierContexts.emplace(ctx, name);
@@ -128,6 +132,7 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
 void ResourceResult::multiplyBy(double scalar) {
     scaleOperationCounts(operations, scalar);
     scaleOperationCounts(nonDecomposableOperations, scalar);
+    scaleOperationCounts(unidentifiedOperations, scalar);
 
     for (auto &entry : measurements) {
         entry.getValue() *= scalar;
