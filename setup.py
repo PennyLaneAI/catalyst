@@ -108,7 +108,7 @@ pl_version = dep_versions.get("pennylane")
 lq_version = dep_versions.get("lightning")
 
 pl_min_release = "2.0.0.dev0"
-lq_min_release = "0.45.0"
+lq_min_release = "0.46.0.dev0"
 
 if pl_version is not None:
     pennylane_dep = (

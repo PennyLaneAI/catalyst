@@ -528,8 +528,7 @@ jobs:
 
     - name: Install PennyLane Plugins
       run: |
-        # Temporary: build Kokkos from the companion branch in .dep-versions.
-        PYTHON=python${{ matrix.python_version }} bash bin/install-lightning-kokkos.sh
+        python${{ matrix.python_version }} -m pip install --extra-index-url https://test.pypi.org/simple 'pennylane-lightning-kokkos>=0.46.0.dev0'
         # Temporary: Braket installation is paused until PennyLane2 support.
 
     - name: Install OQC client

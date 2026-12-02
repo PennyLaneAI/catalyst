@@ -30,7 +30,8 @@ sphinx-sitemap
 matplotlib==3.10.0
 lxml_html_clean
 
-# Temporary companion branches, matching .dep-versions until the PennyLane2 cutover.
+# Pre-install PL development wheels
 --extra-index-url https://test.pypi.org/simple/
-pennylane-lightning @ git+https://github.com/PennyLaneAI/pennylane-lightning.git@chore/update-pennylane-rename
-pennylane2 @ git+https://github.com/PennyLaneAI/pennylane.git@chore/rename-pennylane-module
+pennylane-lightning-kokkos==0.46.0-dev51
+pennylane-lightning==0.46.0-dev51
+pennylane2==2.0.0-dev1

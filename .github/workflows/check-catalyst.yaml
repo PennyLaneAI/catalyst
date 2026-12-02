@@ -607,7 +607,6 @@ jobs:
         python3 --version | grep ${{ needs.constants.outputs.primary_python_version }}
         python3 -m pip install -r requirements.txt
         make frontend
-        bash bin/install-lightning-kokkos.sh
 
     - name: Run Python Pytest Tests (backend=lightning.kokkos)
       run: |

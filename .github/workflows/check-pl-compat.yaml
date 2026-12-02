@@ -210,12 +210,7 @@ jobs:
     - name: Install PennyLane (latest)
       if: ${{ inputs.pennylane == 'latest' }}
       run: |
-        # Temporary companion source; Classic jobs retain their existing main selection.
-        if [ '${{ inputs.catalyst }}' = 'latest' ]; then
-          pip install --no-deps --force "$(sed -n 's/^pennylane=//p' .dep-versions)"
-        else
-          pip install --no-deps --force git+https://github.com/PennyLaneAI/pennylane@main
-        fi
+        pip install --no-deps --force git+https://github.com/PennyLaneAI/pennylane@main
 
     - name: Install PennyLane (stable)
       if: ${{ inputs.pennylane == 'stable' }}
@@ -231,10 +226,6 @@ jobs:
     - name: Run Frontend Tests
       run: |
         make pytest
-
-    - name: Install companion Lightning-Kokkos
-      if: ${{ inputs.catalyst == 'latest' && inputs.lightning == 'latest' }}
-      run: bash bin/install-lightning-kokkos.sh
 
     - name: Run Frontend Tests (Kokkos)
       run: |
