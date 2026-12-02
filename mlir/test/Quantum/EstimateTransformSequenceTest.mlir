@@ -237,6 +237,63 @@ module {
 
 // -----
 
+// A decomposition after a pass whose effect changes the operations decomposes those that the effect
+// keeps, which keep their graph op ids, such as the CNOT. The operations that gridsynth adds have no
+// graph op id, and are kept, since they are in the gate set.
+
+// CHECK:      "level": 2
+// CHECK-NEXT: "pass": "graph-decomposition"
+// CHECK:        "cnot_to_cz(CNOT{}{wires:2}{})": {
+// CHECK:            "2": {
+// CHECK-NEXT:         "CZ": 1
+// CHECK:        "decomposition_after_effect": {
+// CHECK:            "static": {
+// CHECK-NEXT:         "cnot_to_cz(CNOT{}{wires:2}{})": 1
+// CHECK:          "quantum_operations": {
+// CHECK-NEXT:       "0": {
+// CHECK-NEXT:         "GlobalPhase": 1
+// CHECK-NEXT:       },
+// CHECK-NEXT:       "1": {
+// CHECK-NEXT:         "Adjoint(S)": {{[0-9.]+}},
+// CHECK-NEXT:         "Hadamard": {{[0-9.]+}},
+// CHECK-NEXT:         "Identity": {{[0-9.]+}},
+// CHECK-NEXT:         "PauliX": {{[0-9.]+}},
+// CHECK-NEXT:         "PauliY": {{[0-9.]+}},
+// CHECK-NEXT:         "PauliZ": {{[0-9.]+}},
+// CHECK-NEXT:         "S": {{[0-9.]+}},
+// CHECK-NEXT:         "T": {{[0-9.]+}}
+// CHECK-NEXT:       }
+// CHECK-NEXT:     }
+module {
+  func.func public @decomposition_after_effect(%a: f64) attributes {quantum.node} {
+    %r = quantum.alloc( 2) : !quantum.reg
+    %q0 = quantum.extract %r[ 0] : !quantum.reg -> !quantum.bit
+    %q1 = quantum.extract %r[ 1] : !quantum.reg -> !quantum.bit
+    %0:2 = quantum.custom "CNOT"() %q0, %q1 : !quantum.bit, !quantum.bit
+    %1 = quantum.custom "RZ"(%a) %0#1 : !quantum.bit
+    %2 = quantum.insert %r[ 0], %0#0 : !quantum.reg, !quantum.bit
+    %3 = quantum.insert %2[ 1], %1 : !quantum.reg, !quantum.bit
+    quantum.dealloc %3 : !quantum.reg
+    return
+  }
+
+  func.func private @cnot_to_cz(%q: !quantum.bit) -> !quantum.bit attributes {
+      target_gate = "CNOT{}{wires:2}{}",
+      resources = {operations = {"CZ{}{wires:2}{}" = 1 : i64, "Hadamard{}{wires:1}{}" = 2 : i64}}} {
+    return %q : !quantum.bit
+  }
+
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
+      %0 = transform.apply_registered_pass "gridsynth" with options = {"epsilon" = 1.0e-3 : f64} to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      %1 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["CZ=1.0", "Hadamard=1.0", "S=1.0", "Adjoint(S)=1.0", "T=1.0", "Identity=1.0", "PauliX=1.0", "PauliY=1.0", "PauliZ=1.0", "GlobalPhase=1.0"]} to %0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
+      transform.yield
+    }
+  }
+}
+
+// -----
+
 // Without a transform sequence, only level 0 is written.
 
 // CHECK:      "level": 0
@@ -264,11 +321,11 @@ module {
 
 // -----
 
-// A decomposition after a pass whose effect changes the operations cannot be projected, since the
-// PPRs that to-ppr adds have no graph op ids.
+// The PPRs that to-ppr adds have no graph op ids, so their decomposition rules are not known, and a
+// later decomposition must have them in its gate set.
 
 module {
-  func.func public @decomposition_after_effect(%q: !quantum.bit) -> !quantum.bit attributes {quantum.node} {
+  func.func public @undecomposable_after_effect(%q: !quantum.bit) -> !quantum.bit attributes {quantum.node} {
     %0 = quantum.custom "T"() %q : !quantum.bit
     return %0 : !quantum.bit
   }
@@ -276,7 +333,7 @@ module {
   module attributes {transform.with_named_sequence} {
     transform.named_sequence @__transform_main(%arg0: !transform.op<"builtin.module">) {
       %0 = transform.apply_registered_pass "to-ppr" to %arg0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
-      // expected-error@+1 {{resource estimation does not support graph-decomposition after 'to-ppr', which changes the operations}}
+      // expected-error@+1 {{resource estimation cannot decompose 'GlobalPhase', 'PPR-pi/8', which the resource effects of earlier passes add: their decomposition rules are not known, so they must be in the gate set}}
       %1 = transform.apply_registered_pass "graph-decomposition" with options = {"gate-set" = ["T=1.0"]} to %0 : (!transform.op<"builtin.module">) -> !transform.op<"builtin.module">
       transform.yield
     }

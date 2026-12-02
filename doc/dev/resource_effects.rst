@@ -25,6 +25,13 @@ Loop bodies and callees are functions of their own, weighted by their number of 
 functions are combined, so an effect never multiplies by a trip count. Counts may be expected
 values, from hints or from the effects of earlier passes. Classical instructions are not updated.
 
+The graph op ids of the operations follow them through the effect, so that a later
+``graph-decomposition`` can be projected onto the resources. An operation that the effect keeps
+keeps its graph op id, and one that it adds has none, in ``unidentifiedOperations``. A later
+decomposition keeps the operations without a graph op id that are in its gate set, and fails on the
+others, since their decomposition rules are not known. The kinds of effects below update the graph
+op ids, so an effect does not need to.
+
 Kinds of effects
 ================
 
