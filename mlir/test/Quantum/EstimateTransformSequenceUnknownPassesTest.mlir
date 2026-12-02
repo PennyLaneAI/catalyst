@@ -12,21 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// RUN: quantum-opt -estimate-transform-sequence=allow-unknown-passes=true -verify-diagnostics %s -o /dev/null | FileCheck %s
+// RUN: quantum-opt -estimate-transform-sequence -verify-diagnostics %s -o /dev/null | FileCheck %s
+// RUN: not quantum-opt -estimate-transform-sequence=allow-unknown-passes=false %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=STRICT
 
-// When unknown passes are allowed, a pass without a resource effect is assumed not to change the
-// resources. Every level of the sequence is written.
+// By default, a pass without a resource effect is assumed not to change the resources, with a
+// warning, and its level is marked as an unknown pass. Every level of the sequence is written.
 
 // CHECK:      "level": 0
 // CHECK-NEXT: "pass": null
 // CHECK:            "Hadamard": 1
+// CHECK:      "unknown_pass": false
 // CHECK:      "level": 1
 // CHECK-NEXT: "pass": "cse"
 // CHECK:            "Hadamard": 1
+// CHECK:      "unknown_pass": true
 // CHECK:      "level": 2
 // CHECK-NEXT: "pass": "canonicalize"
 // CHECK:        "circuit": {
 // CHECK:            "Hadamard": 1
+// CHECK:      "unknown_pass": true
+
+// Without unknown passes, the first one is an error.
+
+// STRICT: error: no resource effect is declared for the pass 'cse'
+// STRICT-NOT: "level"
 module {
   func.func public @circuit() attributes {quantum.node} {
     %0 = quantum.alloc( 1) : !quantum.reg

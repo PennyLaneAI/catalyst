@@ -6,10 +6,12 @@
   of its transform sequence, without running the passes. It analyzes the program once, projects
   each `graph-decomposition` onto the resources of the level before it as `resource-estimate`
   does, and replaces every other pass by the resource effect that it registers in
-  `ResourceEffectRegistry`. The graph op ids follow the operations through the resource effects,
-  so that a decomposition can come after any pass, as long as the operations that the effects add
-  are in its gate set. The `estimate-transform-stage` pipeline runs it in place of
-  `apply-transform-sequence`.
+  `ResourceEffectRegistry`. A pass without a resource effect is assumed not to change the
+  resources, with a warning, and its level is marked as an `unknown_pass`; with
+  `allow-unknown-passes=false`, it is an error instead. The graph op ids follow the operations
+  through the resource effects, so that a decomposition can come after any pass, as long as the
+  operations that the effects add are in its gate set. The `estimate-transform-stage` pipeline
+  runs it in place of `apply-transform-sequence`.
   [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 
 * The `to-ppr`, `ppr-to-ppm`, `combine-global-phases` and `gridsynth` passes declare their resource

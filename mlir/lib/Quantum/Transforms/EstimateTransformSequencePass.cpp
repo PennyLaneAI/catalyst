@@ -138,8 +138,8 @@ FailureOr<const Pass *> createPass(transform::ApplyRegisteredPassOp op, OpPassMa
 }
 
 /// The JSON of a level, formatted right away: it borrows names from `resources`, which the next
-/// passes change.
-std::string formatLevel(unsigned level, std::optional<StringRef> passName,
+/// passes change. `unknownPass` is whether the pass that ends at the level has no resource effect.
+std::string formatLevel(unsigned level, std::optional<StringRef> passName, bool unknownPass,
                         const llvm::StringMap<ResourceResult> &resources) {
     llvm::json::Object functions;
     for (const auto &entry : resources) {
@@ -149,6 +149,7 @@ std::string formatLevel(unsigned level, std::optional<StringRef> passName,
     levelObject["level"] = level;
     levelObject["pass"] = passName ? llvm::json::Value(*passName) : llvm::json::Value(nullptr);
     levelObject["resources"] = std::move(functions);
+    levelObject["unknown_pass"] = unknownPass;
     return llvm::formatv("{0:2}", llvm::json::Value(std::move(levelObject))).str();
 }
 
@@ -192,8 +193,9 @@ struct EstimateTransformSequencePass
         }
 
         SmallVector<std::string> levels;
-        levels.push_back(formatLevel(0, std::nullopt, resources));
+        levels.push_back(formatLevel(0, std::nullopt, /*unknownPass=*/false, resources));
         for (auto [index, op, pass] : llvm::enumerate(passOps, passes)) {
+            bool unknownPass = false;
             if (std::optional<GraphPrep::PrepOptions> decomposition =
                     GraphPrep::getGraphDecompositionOptions(*pass)) {
                 FailureOr<llvm::StringMap<ResourceResult>> projected =
@@ -202,19 +204,23 @@ struct EstimateTransformSequencePass
                     return signalPassFailure();
                 }
                 resources = std::move(*projected);
-            } else if (failed(applyEffect(op, *pass, resources))) {
+            } else if (failed(applyEffect(op, *pass, resources, unknownPass))) {
                 return signalPassFailure();
             }
-            levels.push_back(formatLevel(index + 1, op.getPassName(), resources));
+            levels.push_back(formatLevel(index + 1, op.getPassName(), unknownPass, resources));
         }
 
         writeJson("[\n" + llvm::join(levels, ",\n") + "\n]\n");
     }
 
   private:
-    /// Apply the effect of `pass` to `resources`.
+    /// Apply the effect of `pass` to `resources`. A pass without a resource effect is assumed not
+    /// to change the resources, with a warning, and sets `unknownPass`, unless unknown passes are
+    /// not allowed.
     LogicalResult applyEffect(transform::ApplyRegisteredPassOp op, const Pass &pass,
-                              llvm::StringMap<ResourceResult> &resources) const {
+                              llvm::StringMap<ResourceResult> &resources, bool &unknownPass) const {
+        static const std::unique_ptr<ResourceEffect> identity = makeIdentityEffect();
+
         const ResourceEffect *effect = ResourceEffectRegistry::get().lookup(op.getPassName());
         if (!effect) {
             if (!allowUnknownPasses) {
@@ -223,7 +229,8 @@ struct EstimateTransformSequencePass
             }
             op.emitWarning() << "no resource effect is declared for the pass '" << op.getPassName()
                              << "'; it is assumed not to change the resources";
-            return success();
+            unknownPass = true;
+            effect = identity.get();
         }
 
         if (failed(effect->verify(pass, op.getLoc()))) {
