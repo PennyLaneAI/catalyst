@@ -33,7 +33,6 @@
 // ESTIMATE:      "circuit": {
 // ESTIMATE:        "num_qubits": {
 // ESTIMATE-NEXT:     "alloc": 1,
-// ESTIMATE:          "peak": 1,
 // ESTIMATE:        "quantum_operations": {
 // ESTIMATE-NEXT:     "0": {
 // ESTIMATE-NEXT:       "GlobalPhase": 4
@@ -78,7 +77,6 @@ module {
 // ESTIMATE:      "circuit": {
 // ESTIMATE:        "num_qubits": {
 // ESTIMATE-NEXT:     "alloc": 4,
-// ESTIMATE:          "peak": 2,
 // ESTIMATE:        "quantum_operations": {
 // ESTIMATE-NEXT:     "0": {
 // ESTIMATE-NEXT:       "GlobalPhase": 4

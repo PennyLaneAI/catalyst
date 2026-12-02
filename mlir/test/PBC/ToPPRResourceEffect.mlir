@@ -22,7 +22,6 @@
 // CHECK:       "circuit": {
 // CHECK:         "num_qubits": {
 // CHECK-NEXT:      "alloc": 2,
-// CHECK:           "peak": 2,
 // CHECK:         "quantum_operations": {
 // CHECK-NEXT:      "0": {
 // CHECK-NEXT:        "GlobalPhase": 5

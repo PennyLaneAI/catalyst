@@ -19,8 +19,7 @@ computes it:
 - ``operations`` counts each operation by its name, number of wires and number of parameters. The
   names are those of ``getResourceName()``, wrapped as ``Adjoint(...)`` and ``<n>C(...)`` for
   adjoint and controlled operations, such as ``PPR-pi/8`` or ``Adjoint(S)``.
-- ``numAllocQubits`` and ``peakQubits`` hold the qubits that the function allocates, and the most
-  of them live at once.
+- ``numAllocQubits`` counts the qubits that the function allocates.
 
 Loop bodies and callees are functions of their own, weighted by their number of calls when the
 functions are combined, so an effect never multiplies by a trip count. Counts may be expected
@@ -59,10 +58,8 @@ Substitution
 ------------
 
 A substitution rule is called once per distinct operation of each function. It returns
-``std::nullopt`` to keep the operation, or the operations that replace one of it. ``wires.alloc``
-qubits are allocated for each replaced operation, and the peak of the function rises by the largest
-``wires.peak`` among the replaced operations, not by their sum, since each replacement releases its
-qubits before the next one. The effect of ``ppr-to-ppm``, in
+``std::nullopt`` to keep the operation, or the operations that replace one of it.
+``numAllocQubits`` qubits are allocated for each replaced operation. The effect of ``ppr-to-ppm``, in
 ``mlir/lib/PBC/Transforms/ppr_to_ppm.cpp``:
 
 .. code-block:: cpp
@@ -73,7 +70,7 @@ qubits before the next one. The effect of ``ppr-to-ppm``, in
         }
         Substitution substitution{
             {{{"PPM", op.numWires + 1, 0}, 1}, {{"PPM", 1, 0}, 1}, {{"PPR-pi/2", op.numWires, 0}, 1}},
-            {/*alloc=*/1, /*peak=*/1}};
+            /*numAllocQubits=*/1};
         if (op.name == "PPR-pi/8") {
             substitution.ops.push_back({{"pbc.fabricate", 0, 0}, 1});
         }

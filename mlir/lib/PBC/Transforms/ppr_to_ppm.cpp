@@ -78,7 +78,7 @@ static std::optional<Substitution> getPPRToPPMSubstitution(const OpKey &op, cons
     }
     Substitution substitution{
         {{{"PPM", op.numWires + 1, 0}, 1}, {{"PPM", 1, 0}, 1}, {{"PPR-pi/2", op.numWires, 0}, 1}},
-        {/*alloc=*/1, /*peak=*/1}};
+        /*numAllocQubits=*/1};
     if (op.name == "PPR-pi/8") {
         substitution.ops.push_back({{"pbc.fabricate", 0, 0}, 1});
     }

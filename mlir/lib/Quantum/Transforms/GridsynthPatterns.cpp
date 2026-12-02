@@ -903,7 +903,7 @@ std::optional<catalyst::Substitution> getGridsynthSubstitution(const catalyst::O
                         pprBasis ? fallbackRecoveryPPRStatistics
                                  : fallbackRecoveryCliffordTStatistics,
                         pprBasis, epsilon, fallbackFailureProbability);
-    substitution.wires = {/*alloc=*/1, /*peak=*/1};
+    substitution.numAllocQubits = 1;
     return substitution;
 }
 

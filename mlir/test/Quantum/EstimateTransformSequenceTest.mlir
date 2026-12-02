@@ -207,7 +207,6 @@ module {
 // CHECK:      "level": 2
 // CHECK-NEXT: "pass": "ppr-to-ppm"
 // CHECK:          "alloc": 5,
-// CHECK:          "peak": 2,
 // CHECK:            "GlobalPhase": 2,
 // CHECK-NEXT:       "pbc.fabricate": 1
 // CHECK:            "PPM": 4,
