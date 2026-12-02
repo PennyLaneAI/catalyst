@@ -71,7 +71,7 @@ class DecompositionProjection {
             }
         }
         // Without a graph op id, the rules of an operation are not known, so it is kept only if it
-        // is in the gate set
+        // is in the gate set.
         for (const auto &opEntry : result.unidentifiedOperations) {
             for (const auto &[size, count] : opEntry.getValue()) {
                 if (count == 0) {
@@ -103,7 +103,7 @@ class DecompositionProjection {
             // The number of parameters is not in the graph op id.
             OpKey op{GraphPrep::getGraphOpName(graphOpId).str(), numQubits, -1};
             resources.operations[op.name][{op.numWires, op.numParams}] += count;
-            // Keep the graph op id, so that a later decomposition can be projected too
+            // Keep the graph op id, so that a later decomposition can be projected too.
             resources.detailedOperations[graphOpId] += count;
             resources.observedGraphOpIds.insert(graphOpId);
             resources.graphOpKeys.try_emplace(graphOpId, std::move(op));

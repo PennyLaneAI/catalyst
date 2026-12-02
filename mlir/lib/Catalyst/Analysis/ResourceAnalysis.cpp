@@ -843,16 +843,6 @@ void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &r
     }
 }
 
-static void accumulateScaled(ResourceResult::OperationCounts &dest,
-                             const ResourceResult::OperationCounts &source, double count) {
-    for (const auto &opEntry : source) {
-        auto &innerDst = dest[opEntry.getKey()];
-        for (const auto &sizeEntry : opEntry.getValue()) {
-            innerDst[sizeEntry.first] += sizeEntry.second * count;
-        }
-    }
-}
-
 /**
  * @brief Merge `source`'s quantum content, classical content, and transitive
  * call counts into `dest`, scaled by `count`. Used to fold callee/loop-body
@@ -864,16 +854,17 @@ static void accumulateScaled(ResourceResult::OperationCounts &dest,
  */
 static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
                              double count = 1.0) {
-    accumulateScaled(dest.operations, source.operations, count);
-    accumulateScaled(dest.nonDecomposableOperations, source.nonDecomposableOperations, count);
+    for (const auto &opEntry : source.operations) {
+        auto &innerDst = dest.operations[opEntry.getKey()];
+        for (const auto &sizeEntry : opEntry.getValue()) {
+            innerDst[sizeEntry.first] += sizeEntry.second * count;
+        }
+    }
     for (const auto &opEntry : source.detailedOperations) {
         dest.detailedOperations[opEntry.getKey()] += opEntry.getValue() * count;
     }
     for (const auto &opId : source.observedGraphOpIds) {
         dest.observedGraphOpIds.insert(opId.getKey());
-    }
-    for (const auto &entry : source.graphOpKeys) {
-        dest.graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
     }
     for (const auto &m : source.measurements) {
         dest.measurements[m.getKey()] += m.getValue() * count;
@@ -950,9 +941,6 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
         }
         for (const auto &opId : child->observedGraphOpIds) {
             flat.observedGraphOpIds.insert(opId.getKey());
-        }
-        for (const auto &entry : child->graphOpKeys) {
-            flat.graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
         }
     }
     return &flat;
