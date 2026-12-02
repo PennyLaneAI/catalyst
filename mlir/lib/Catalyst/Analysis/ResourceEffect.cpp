@@ -14,7 +14,6 @@
 
 #include "Catalyst/Analysis/ResourceEffect.h"
 
-#include <algorithm>
 #include <map>
 #include <tuple>
 
@@ -220,16 +219,11 @@ class SubstitutionEffect : public EffectWithVerifier {
         Substitutions substitutions(rule, pass);
 
         OperationCounts added;
-        double extraPeak = 0;
         substitute(function.operations, substitutions, added,
                    [&](const Substitution &substitution, double count) {
-                       function.numAllocQubits += substitution.wires.alloc * count;
-                       if (count != 0) {
-                           extraPeak = std::max(extraPeak, substitution.wires.peak);
-                       }
+                       function.numAllocQubits += substitution.numAllocQubits * count;
                    });
         addCounts(function.operations, added);
-        function.peakQubits += extraPeak;
 
         // The graph op ids follow the operations
         OperationCounts unidentified;

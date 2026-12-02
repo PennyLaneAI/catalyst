@@ -38,7 +38,6 @@ ResourceResult makeFunction() {
     function.operations["A"][{1, 0}] = 3;
     function.operations["C"][{2, 0}] = 1;
     function.numAllocQubits = 5;
-    function.peakQubits = 5;
     return function;
 }
 
@@ -49,7 +48,7 @@ std::optional<Substitution> replaceA(const OpKey &op, const Pass &pass) {
     }
     int multiplicity = static_cast<const TestPass &>(pass).multiplicity;
     return Substitution{{{{"B", op.numWires, -1}, static_cast<double>(multiplicity)}},
-                        {/*alloc=*/1, /*peak=*/1}};
+                        /*numAllocQubits=*/1};
 }
 
 TEST(ResourceEffect, SubstitutionReplacesMatchingOperations) {
@@ -61,7 +60,6 @@ TEST(ResourceEffect, SubstitutionReplacesMatchingOperations) {
     EXPECT_EQ((function.operations["B"][{1, -1}]), 6);
     EXPECT_EQ((function.operations["C"][{2, 0}]), 1);
     EXPECT_EQ(function.numAllocQubits, 8);
-    EXPECT_EQ(function.peakQubits, 6);
 }
 
 TEST(ResourceEffect, SubstitutionMergesWithExistingOperations) {
@@ -84,16 +82,6 @@ TEST(ResourceEffect, SubstitutionCanRemoveOperations) {
     EXPECT_FALSE(function.operations.contains("C"));
     EXPECT_EQ((function.operations["A"][{1, 0}]), 3);
     EXPECT_EQ(function.numAllocQubits, 5);
-    EXPECT_EQ(function.peakQubits, 5);
-}
-
-TEST(ResourceEffect, SubstitutionOfAbsentOperationKeepsPeak) {
-    TestPass pass;
-    ResourceResult function = makeFunction();
-    function.operations["A"][{1, 0}] = 0;
-    makeSubstitutionEffect(replaceA)->apply(function, pass);
-
-    EXPECT_EQ(function.peakQubits, 5);
 }
 
 TEST(ResourceEffect, IdentityKeepsResources) {
