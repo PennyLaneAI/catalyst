@@ -827,7 +827,9 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         ext_i64 = arith.ExtUIOp(mres, IntegerType(64)).result
         return arith.IndexCastOp(ext_i64, target_type=IndexType()).result
 
-    def _apply_encoding_correction_steane(self, measure_ops, encoded_codeblock):
+    def _apply_encoding_correction_steane(
+        self, measure_ops, encoded_codeblock
+    ) -> OpResult[qecp.PhysicalCodeblockType]:
         """Apply syndrome-based Pauli-Z correction for Steane code (0-indexed qubits 0..6)."""
         m0_idx = self._mres_to_index(measure_ops[0].mres)
         m1_idx = self._mres_to_index(measure_ops[1].mres)
@@ -845,32 +847,40 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             m2_idx,
         ).result
 
-        # Map syndrome s in {0..7} -> qubit index in {0..6}:
-        # s=1->6, s=2->4, s=3->5, s=4->0, s=5->3, s=6->1, s=7->2 (s=0->0)
-        idx_map = {
-            7: 2,
-            6: 1,
-            5: 3,
-            4: 0,
-            3: 5,
-            2: 4,
-            1: 6,
-        }
-        corr_idx = arith.ConstantOp.from_int_and_width(0, IndexType()).result
-        for s_val, q_idx in idx_map.items():
-            s_const = arith.ConstantOp.from_int_and_width(s_val, IndexType()).result
-            q_const = arith.ConstantOp.from_int_and_width(q_idx, IndexType()).result
-            is_match = arith.CmpiOp(syndrome, s_const, "eq").result
-            corr_idx = arith.SelectOp(is_match, q_const, corr_idx).result
+        lut = [-1, 6, 4, 5, 0, 3, 1, 2]
+        lut_op = arith.ConstantOp(
+            builtin.DenseIntOrFPElementsAttr.from_list(
+                type=TensorType(IndexType(), shape=(len(lut),)), data=lut
+            )
+        )
 
-        extract_op = qecp.ExtractQubitOp(codeblock=encoded_codeblock, idx=corr_idx)
-        corr_qubit_op = qecp.PauliZOp(in_qubit=extract_op.qubit)
-        return qecp.InsertQubitOp(
-            in_codeblock=encoded_codeblock,
-            idx=corr_idx,
-            qubit=corr_qubit_op.out_qubit,
-        ).out_codeblock
+        corr_idx = tensor.ExtractOp(lut_op.result, [syndrome]).result
 
+        minus_one_idx = arith.ConstantOp.from_int_and_width(-1, IndexType()).result
+        do_corr = arith.CmpiOp(corr_idx, minus_one_idx, "ne").result
+
+        codeblock_type = encoded_codeblock.type
+
+        true_block = Block()
+        with ImplicitBuilder(true_block):
+            q = qecp.ExtractQubitOp(codeblock=encoded_codeblock, idx=corr_idx).qubit
+            q_z = qecp.PauliZOp(in_qubit=q).out_qubit
+            cb_corr = qecp.InsertQubitOp(
+                in_codeblock=encoded_codeblock,
+                idx=corr_idx,
+                qubit=q_z,
+            ).out_codeblock
+            scf.YieldOp(cb_corr)
+
+        false_block = Block(ops=[scf.YieldOp(encoded_codeblock)])
+
+        return scf.IfOp(
+            do_corr,
+            [codeblock_type],
+            Region(true_block),
+            Region(false_block),
+        ).results[0]
+    
     def create_encode_subroutine(self) -> func.FuncOp:
         codeblock_type = qecp.PhysicalCodeblockType(self.qec_code.k, self.qec_code.n)
         input_types = (codeblock_type,)
