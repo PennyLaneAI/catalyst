@@ -19,7 +19,7 @@ from functools import partial
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from jax._src import core
 from pennylane.testing import find_eqns
