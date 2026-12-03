@@ -880,7 +880,7 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             Region(true_block),
             Region(false_block),
         ).results[0]
-    
+
     def create_encode_subroutine(self) -> func.FuncOp:
         codeblock_type = qecp.PhysicalCodeblockType(self.qec_code.k, self.qec_code.n)
         input_types = (codeblock_type,)

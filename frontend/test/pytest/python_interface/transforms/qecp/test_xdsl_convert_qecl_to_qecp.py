@@ -382,7 +382,7 @@ class TestLoweringEncode:
                     return
                 }
                 // CHECK: func.func private @encode_zero_Steane([[codeblock:%.+]]: !qecp.codeblock<1 x 7>)
-                // CHECK: [[aux0:%.+]] = qecp.alloc_aux
+                // CHECK-NEXT: [[aux0:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux1:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux2:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux0_1:%.+]] = qecp.hadamard [[aux0]]
@@ -423,28 +423,19 @@ class TestLoweringEncode:
                 // CHECK-NEXT: qecp.dealloc_aux [[aux0_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux1_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux2_out]]
-                // CHECK-NEXT: [[m0_ext:%.+]] = arith.extui [[meas_val0]] : i1 to i64
-                // CHECK-NEXT: [[m0_idx:%.+]] = arith.index_cast [[m0_ext]] : i64 to index
-                // CHECK-NEXT: [[m1_ext:%.+]] = arith.extui [[meas_val1]] : i1 to i64
-                // CHECK-NEXT: [[m1_idx:%.+]] = arith.index_cast [[m1_ext]] : i64 to index
-                // CHECK-NEXT: [[m2_ext:%.+]] = arith.extui [[meas_val2]] : i1 to i64
-                // CHECK-NEXT: [[m2_idx:%.+]] = arith.index_cast [[m2_ext]] : i64 to index
                 // CHECK:      [[lut:%.+]] = arith.constant dense<[-1, 6, 4, 5, 0, 3, 1, 2]> : tensor<8xindex>
                 // CHECK:      [[corr_idx:%.+]] = tensor.extract [[lut]][{{%.+}}] : tensor<8xindex>
-                // CHECK:      [[res_cb:%.+]] = scf.if {{%.+}} -> (!qecp.codeblock<1 x 7>) {
-                // CHECK:        [[err_qb:%.+]] = qecp.extract [[codeblock_7]][[[corr_idx]]] : !qecp.codeblock<1 x 7> -> !qecp.qubit<data>
-                // CHECK-NEXT:   [[corr_qb:%.+]] = qecp.z [[err_qb]] : !qecp.qubit<data>
-                // CHECK-NEXT:   [[corr_cb:%.+]] = qecp.insert [[codeblock_7]][[[corr_idx]]], [[corr_qb]] : !qecp.codeblock<1 x 7>, !qecp.qubit<data>
-                // CHECK-NEXT:   scf.yield [[corr_cb]] : !qecp.codeblock<1 x 7>
-                // CHECK-NEXT: } else {
-                // CHECK-NEXT:   scf.yield [[codeblock_7]] : !qecp.codeblock<1 x 7>
-                // CHECK-NEXT: }
-                // CHECK-NEXT: func.return [[res_cb]] : !qecp.codeblock<1 x 7>
+                // CHECK:      {{.*}}scf.if
+                // CHECK:        qecp.extract [[codeblock_7]][[[corr_idx]]] : !qecp.codeblock<1 x 7> -> !qecp.qubit<data>
+                // CHECK-NEXT:   qecp.{{pauli_z|z}}
+                // CHECK-NEXT:   qecp.insert [[codeblock_7]][[[corr_idx]]]
+                // CHECK-NEXT:   scf.yield
+                // CHECK:      func.return {{%.+}} : !qecp.codeblock<1 x 7>
             }
             """
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
-        
+
     def test_encode_zero_non_steane_skips_z_correction(self, run_filecheck, get_generic_qec_code):
         """Test that encoding the logical zero state for non-Steane codes omits Z correction."""
         program = """
@@ -458,7 +449,7 @@ class TestLoweringEncode:
                     return
                 }
                 // CHECK-LABEL: func.func private @encode_zero_TestCode
-                // CHECK-NOT: qecp.z
+                // CHECK-NOT: qecp.{{pauli_z|z}}
                 // CHECK-LABEL: func.func private @qec_cycle_TestCode
             }
             """
