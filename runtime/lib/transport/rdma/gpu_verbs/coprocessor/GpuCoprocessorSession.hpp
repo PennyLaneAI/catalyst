@@ -40,9 +40,8 @@ using namespace catalyst::transport::coproc; // GpuRuntime, launchers
 
 // The controller writes each request into a ring in GPU memory, a persistent kernel decodes it
 // and writes the reply frame into a ring the host maps, and a pinned CPU thread sends the reply.
-// Facing HSB, a kernel that can sends the reply itself (CoprocSendQueue), and on a GPU that shares
-// host memory the request ring is in host memory. The link connects the session to its controller
-// (PeerLink.hpp).
+// Facing HSB, a kernel that can sends the reply itself (CoprocSendQueue). The link connects the
+// session to its controller (PeerLink.hpp).
 class GpuCoprocessorSession final : public CoprocessorSession {
   public:
     // The coprocessor only receives on an RC link's fwd queue pair (the controller writes into its
@@ -130,9 +129,11 @@ class GpuCoprocessorSession final : public CoprocessorSession {
     common::frame::RingGeometry ring_; // both rings, the request ring and the handoff
     GpuRuntime gpu_;                   // HIP wrapper: owns GPU mem/stream/sync; the decode
                                        // kernel itself is launched by the bound CoprocessorFn
-    GpuRuntime::RequestRing requests_; // the ring the peer writes requests into
+    GpuRuntime::HbmRing hbm_{};        // the HBM receive-ring buffer itself (device
+                                       // ptr + size + dma-buf fd)
     GpuRuntime::Handoff handoff_{};    // host-mapped GPU->CPU ring of reply frames
-    std::optional<common::MemoryRegion> requests_mr_; // gives the peer the rkey of requests_
+    std::optional<common::MemoryRegion>
+        hbm_ring_; // ibverbs dma-buf MR registering hbm_ (gives the rkey)
 
     // Launcher used by start() to launch the on-device decode kernel (one-shot,
     // not per-message); nullptr selects the built-in echo launcher.

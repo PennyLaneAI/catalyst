@@ -47,22 +47,19 @@ GpuRuntime::~GpuRuntime() {
     if (handoff_host_) {
         (void)hipHostFree(handoff_host_);
     }
-    if (host_ring_) {
-        (void)hipHostFree(host_ring_);
-    }
-    if (device_ring_) {
-        (void)hipFree(device_ring_);
+    if (hbm_ptr_) {
+        (void)hipFree(hbm_ptr_);
     }
     if (stream_) {
         (void)hipStreamDestroy(static_cast<hipStream_t>(stream_));
     }
 }
 
-GpuRuntime::RequestRing GpuRuntime::alloc_device_ring(std::size_t bytes) {
-    TP_CHECK(!device_ring_ && !host_ring_, "GpuRuntime: a runtime allocates one request ring");
+GpuRuntime::HbmRing GpuRuntime::alloc_hbm_ring(std::size_t bytes) {
+    TP_CHECK(!hbm_ptr_, "GpuRuntime: alloc_hbm_ring allocates one ring");
     // dma-buf export needs a page-aligned range, so round the size up and align the start.
     const std::size_t page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
-    RequestRing r{.size = (bytes + page - 1) / page * page};
+    HbmRing r{.size = (bytes + page - 1) / page * page};
     void *base = nullptr;
 #if defined(__HIP_PLATFORM_AMD__)
     // NOTE: fine grained coherence is AMD specific and does not have
@@ -74,7 +71,7 @@ GpuRuntime::RequestRing GpuRuntime::alloc_device_ring(std::size_t bytes) {
 #else
 #error "Unsupported HIP platform"
 #endif
-    device_ring_ = base;
+    hbm_ptr_ = base;
     r.ptr = reinterpret_cast<void *>((reinterpret_cast<std::uintptr_t>(base) + page - 1) &
                                      ~static_cast<std::uintptr_t>(page - 1));
     HIP_CHECK(hipMemset(r.ptr, 0, r.size), "hipMemset(ring)");
@@ -89,17 +86,6 @@ GpuRuntime::RequestRing GpuRuntime::alloc_device_ring(std::size_t bytes) {
                                              r.size, hipMemRangeHandleTypeDmaBufFd, 0),
               "hipMemGetHandleForAddressRange(DmaBufFd)");
 #endif
-    return r;
-}
-
-GpuRuntime::RequestRing GpuRuntime::alloc_host_ring(std::size_t bytes) {
-    TP_CHECK(!device_ring_ && !host_ring_, "GpuRuntime: a runtime allocates one request ring");
-    const std::size_t page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
-    RequestRing r{.size = (bytes + page - 1) / page * page};
-    HIP_CHECK(hipHostMalloc(&r.host, r.size, hipHostMallocMapped), "hipHostMalloc(ring)");
-    host_ring_ = r.host;
-    std::fill_n(static_cast<std::uint8_t *>(r.host), r.size, std::uint8_t{0});
-    HIP_CHECK(hipHostGetDevicePointer(&r.ptr, r.host, 0), "hipHostGetDevicePointer(ring)");
     return r;
 }
 

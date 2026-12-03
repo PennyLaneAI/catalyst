@@ -62,27 +62,22 @@ MemRegion GpuCoprocessorSession::alloc_memory(std::size_t size, MemKind kind) {
     TP_CHECK(kind == MemKind::GpuHbm, "gpu_verbs: only MemKind::GpuHbm supported");
     // The peer writes a ring of frames into the region, which may be larger than asked for. It
     // comes zeroed, so no stale seq looks like a request.
-    const std::size_t bytes = std::max(size, ring_.region_bytes());
-    // A kernel that posts its replies reads each request in one load, which a device sharing host
-    // memory does sooner from there.
-    if (offers_send_queue() && gpu_.shares_host_memory()) {
-        requests_ = gpu_.alloc_host_ring(bytes);
-        requests_mr_.emplace(link_->pd(), requests_.host, requests_.size,
-                             link_->ring_iova(requests_.host), MemAccess::REMOTE_WRITE, nullptr);
-    } else {
-        requests_ = gpu_.alloc_device_ring(bytes);
-        requests_mr_.emplace(link_->pd(), /*offset=*/std::uint64_t{0}, requests_.size,
-                             link_->ring_iova(requests_.ptr), requests_.dmabuf_fd,
-                             MemAccess::REMOTE_WRITE);
-        ::close(requests_.dmabuf_fd); // MR holds its own reference
-        requests_.dmabuf_fd = -1;
-    }
+    hbm_ = gpu_.alloc_hbm_ring(std::max(size, ring_.region_bytes()));
+    // HSB sends each request in one 64 B write, so relaxed ordering cannot expose half a frame. It
+    // pays off where the NIC reaches GPU memory through the CPU, over a GH200's NVLink-C2C.
+    const MemAccess access = link_->peer() == Peer::HSB && gpu_.shares_host_memory()
+                                 ? MemAccess::REMOTE_WRITE | MemAccess::RELAXED_ORDERING
+                                 : MemAccess::REMOTE_WRITE;
+    hbm_ring_.emplace(link_->pd(), /*offset=*/std::uint64_t{0}, hbm_.size,
+                      link_->ring_iova(hbm_.ptr), hbm_.dmabuf_fd, access);
+    ::close(hbm_.dmabuf_fd); // MR holds its own reference
+    hbm_.dmabuf_fd = -1;
     return MemRegion{
-        .addr = requests_.ptr,
-        .size = requests_.size,
-        .lkey = requests_mr_->lkey(),
-        .rkey = requests_mr_->rkey(),
-        .kind = requests_.host ? MemKind::CpuRam : MemKind::GpuHbm,
+        .addr = hbm_.ptr,
+        .size = hbm_.size,
+        .lkey = hbm_ring_->lkey(),
+        .rkey = hbm_ring_->rkey(),
+        .kind = MemKind::GpuHbm,
     };
 }
 
@@ -303,7 +298,7 @@ void GpuCoprocessorSession::start() {
     // zero, and may hold a request HSB sent after Ready.
     if (launched_) {
         std::memset(handoff_.host, 0, replies_bytes());
-        gpu_.zero(requests_.ptr, requests_.size);
+        gpu_.zero(hbm_.ptr, hbm_.size);
     }
     std::memset(rx_flags_host(), 0, flags_bytes());
     // Launch the persistent kernel once via the bound launcher (nullptr selects
@@ -311,7 +306,7 @@ void GpuCoprocessorSession::start() {
     // (total = 0); the session keeps owning the stream/stop/sync + reply thread.
     // CoprocLaunchDesc is the HIP-free bridge to the launcher.
     CoprocLaunchDesc L{
-        .ring = requests_.ptr,
+        .ring = hbm_.ptr,
         .ring_slots = ring_.slots,
         .handoff = handoff_.dev,
         .stop = handoff_.stop_dev,

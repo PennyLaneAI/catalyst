@@ -25,15 +25,13 @@ class GpuRuntime {
     GpuRuntime(const GpuRuntime &) = delete;
     GpuRuntime &operator=(const GpuRuntime &) = delete;
 
-    /// The ring a peer writes requests into, in device memory or in host memory. One per runtime.
-    struct RequestRing {
-        void *ptr = nullptr;  // device pointer; for a device ring also the NIC's I/O address
-        void *host = nullptr; // host pointer of a ring in host memory
+    struct HbmRing {
+        void *ptr = nullptr;  // device pointer; also acts as MR addr and I/O
+                              // virtual address for NIC
         std::size_t size = 0; // ring size, in whole host pages
-        int dmabuf_fd = -1;   // a device ring's export fd; caller closes after ibv_reg_dmabuf_mr
+        int dmabuf_fd = -1;   // export fd; caller closes after ibv_reg_dmabuf_mr
     };
-    RequestRing alloc_device_ring(std::size_t bytes);
-    RequestRing alloc_host_ring(std::size_t bytes);
+    HbmRing alloc_hbm_ring(std::size_t bytes);
 
     // The host-mapped GPU->CPU reply ring: the persistent kernel writes a reply frame per message
     // into it, laid out like the request ring, and a CPU thread polls it.
@@ -64,8 +62,7 @@ class GpuRuntime {
   private:
     int device_;
     void *stream_ = nullptr;               // hipStream_t
-    void *device_ring_ = nullptr;          // owned; hipFree in dtor
-    void *host_ring_ = nullptr;            // owned; hipHostFree in dtor
+    void *hbm_ptr_ = nullptr;              // owned; hipFree in dtor
     std::uint8_t *handoff_host_ = nullptr; // owned; hipHostFree in dtor
     std::uint32_t *stop_host_ = nullptr;   // owned; hipHostFree in dtor
     void *io_ = nullptr;                   // map_io's pages; hipHostUnregister in dtor
