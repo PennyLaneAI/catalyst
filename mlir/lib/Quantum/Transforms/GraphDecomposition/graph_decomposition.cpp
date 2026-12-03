@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -22,6 +25,9 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
@@ -29,6 +35,7 @@
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
 #include "stablehlo/dialect/StablehloOps.h"
@@ -74,6 +81,136 @@ class ScopedDiagnosticTimer {
     catalyst::utils::Timer<> timer;
     std::string name;
 };
+
+llvm::json::Object operatorToJson(const OperatorNode &op) {
+    llvm::json::Object obj;
+    obj["id"] = op.id;
+    obj["name"] = op.name;
+    if (op.numWires >= 0) {
+        obj["num_wires"] = op.numWires;
+    }
+    if (op.numParams >= 0) {
+        obj["num_params"] = op.numParams;
+    }
+    if (!op.staticNamedArgs.empty()) {
+        llvm::json::Object staticArgs;
+        for (const auto &[key, value] : op.staticNamedArgs) {
+            staticArgs[key] = value;
+        }
+        obj["static_named_args"] = std::move(staticArgs);
+    }
+    return obj;
+}
+
+llvm::json::Array ruleTermsToJson(const std::vector<RuleTerm> &terms) {
+    llvm::json::Array arr;
+    for (const auto &term : terms) {
+        llvm::json::Object obj;
+        obj["op"] = term.op.id;
+        obj["multiplicity"] = static_cast<int64_t>(term.multiplicity);
+        arr.push_back(std::move(obj));
+    }
+    return arr;
+}
+
+std::optional<std::string> lookupFrontendName(ModuleOp module, ModuleOp ruleLibrary,
+                                              llvm::StringRef ruleId) {
+    auto lookupIn = [&](ModuleOp m) -> std::optional<std::string> {
+        if (!m) {
+            return std::nullopt;
+        }
+        if (auto func = SymbolTable::lookupSymbolIn(m, ruleId)) {
+            if (auto nameAttr = func->getAttrOfType<StringAttr>("frontend_name")) {
+                return nameAttr.getValue().str();
+            }
+        }
+        return std::nullopt;
+    };
+    if (auto name = lookupIn(module)) {
+        return name;
+    }
+    return lookupIn(ruleLibrary);
+}
+
+void writeDecompositionGraphJson(const DecompositionGraph &graph, const GraphResult &solution,
+                                 ModuleOp module, ModuleOp ruleLibrary, llvm::StringRef path) {
+    llvm::json::Object root;
+    root["version"] = 1;
+    root["status"] = "solved";
+
+    llvm::json::Object gateset;
+    for (const auto &[name, cost] : graph.getGateset().ops) {
+        gateset[name] = cost;
+    }
+    root["gateset"] = std::move(gateset);
+
+    llvm::json::Array roots;
+    for (const auto &op : graph.getRootOps()) {
+        roots.push_back(op.id);
+    }
+    root["roots"] = std::move(roots);
+
+    std::unordered_map<std::string, OperatorNode> operatorsById;
+    auto addOp = [&](const OperatorNode &op) { operatorsById.emplace(op.id, op); };
+    for (const auto &op : graph.getRootOps()) {
+        addOp(op);
+    }
+    for (const auto &rule : graph.getRules()) {
+        addOp(rule.output);
+        for (const auto &input : rule.inputs) {
+            addOp(input.op);
+        }
+    }
+    for (const auto &[op, _] : solution) {
+        addOp(op);
+    }
+
+    llvm::json::Array operators;
+    for (const auto &[_, op] : operatorsById) {
+        operators.push_back(operatorToJson(op));
+    }
+    root["operators"] = std::move(operators);
+
+    llvm::json::Array rules;
+    for (const auto &rule : graph.getRules()) {
+        llvm::json::Object obj;
+        obj["rule_id"] = rule.name;
+        obj["output"] = rule.output.id;
+        obj["inputs"] = ruleTermsToJson(rule.inputs);
+        if (auto frontendName = lookupFrontendName(module, ruleLibrary, rule.name)) {
+            obj["frontend_name"] = *frontendName;
+        }
+        rules.push_back(std::move(obj));
+    }
+    root["rules"] = std::move(rules);
+
+    llvm::json::Object solutionObj;
+    for (const auto &[op, chosen] : solution) {
+        llvm::json::Object entry;
+        if (chosen.isBasis) {
+            entry["chosen_rule_id"] = nullptr;
+        } else {
+            entry["chosen_rule_id"] = chosen.ruleName;
+        }
+        entry["total_cost"] = chosen.totalCost;
+        llvm::json::Object basisCounts;
+        for (const auto &[basisOp, count] : chosen.basisCounts) {
+            basisCounts[basisOp.id] = static_cast<int64_t>(count);
+        }
+        entry["basis_counts"] = std::move(basisCounts);
+        solutionObj[op.id] = std::move(entry);
+    }
+    root["solution"] = std::move(solutionObj);
+    root["unsolved"] = llvm::json::Array();
+
+    std::string jsonStr = llvm::formatv("{0:2}", llvm::json::Value(std::move(root))).str() + "\n";
+    std::ofstream ofile(path.str());
+    if (!ofile.is_open()) {
+        llvm::errs() << "Error: could not open decomposition graph output file: " << path << "\n";
+        return;
+    }
+    ofile << jsonStr;
+}
 
 } // namespace
 
@@ -143,6 +280,14 @@ struct GraphDecompositionPass : public impl::GraphDecompositionPassBase<GraphDec
                 showSolution(solution, dump);
                 llvm::dbgs() << dump.str();
             });
+        }
+
+        if (outputJson) {
+            if (outputFname.empty()) {
+                llvm::errs() << "Error: output-json requires output-fname\n";
+                return signalPassFailure();
+            }
+            writeDecompositionGraphJson(*graph, solution, module, ruleLibrary.get(), outputFname);
         }
 
         ///////////////////////////

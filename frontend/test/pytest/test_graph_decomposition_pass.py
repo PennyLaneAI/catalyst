@@ -164,6 +164,22 @@ class TestVerboseOption:
         assert options["gate_set"] == {"RX": 1.0}
 
 
+class TestOutputJsonOption:
+    """Cover the ``output_json`` / ``output_fname`` options."""
+
+    def test_absent_when_not_requested(self):
+        """JSON dump options are omitted unless requested."""
+        options = _setup()
+        assert "output_json" not in options
+        assert "output_fname" not in options
+
+    def test_present_when_requested(self):
+        """Test ``output_json=True`` carries the dump path into the pass options."""
+        options = _setup(output_json=True, output_fname="/tmp/decomp.json")
+        assert options["output_json"] is True
+        assert options["output_fname"] == "/tmp/decomp.json"
+
+
 class TestGateSetOption:
     """Cover how gate-set names are carried into the pass options."""
 

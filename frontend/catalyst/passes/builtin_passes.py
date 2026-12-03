@@ -1779,6 +1779,8 @@ def graph_decomposition_setup_inputs(
     libQPD_path: Path | None = None,
     libpython_path: Path | None = None,
     verbose: bool = False,
+    output_json: bool = False,
+    output_fname: str = "",
 ):  # pylint: disable=unused-argument, too-many-arguments, too-many-positional-arguments
     R"""
     Specify that the ``-graph-decomposition`` MLIR compiler pass for applying the graph-based
@@ -1819,6 +1821,9 @@ def graph_decomposition_setup_inputs(
             Defaults to the built-in decomposition rules.
         verbose (bool): if ``True``, the pass prints the decomposition rule the solver chose for
             each operator, along with its cost and the resulting gate counts, to stderr. ``False`` by default.
+        output_json (bool): if ``True``, write the decomposition graph and solution as JSON to
+            ``output_fname``. ``False`` by default.
+        output_fname (str): path for the JSON dump when ``output_json`` is ``True``.
 
     Returns:
         ~.QNode:
@@ -1928,6 +1933,9 @@ def graph_decomposition_setup_inputs(
 
     if verbose:
         options |= {"verbose": True}
+
+    if output_json:
+        options |= {"output_json": True, "output_fname": output_fname}
 
     return (), options
 
