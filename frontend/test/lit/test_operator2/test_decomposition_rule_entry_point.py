@@ -20,7 +20,7 @@ Test the compiler's on-demand decomposition callback and shared rule capture.
 
 # pylint: disable = missing-class-docstring,line-too-long,unused-argument
 
-import pennylane as qp
+import pennylane2 as qp
 from jax import numpy as jnp
 from operator2_dummy_gates import (
     CompilableData,
@@ -36,7 +36,7 @@ from operator2_dummy_gates import (
     StaticData,
     StaticDataMultiReg,
 )
-from pennylane.typing import Complex, Float, Int, Wire
+from pennylane2.typing import Complex, Float, Int, Wire
 
 from catalyst.decomposition.on_demand_rules import (
     compile_on_demand_decomposition_rules,

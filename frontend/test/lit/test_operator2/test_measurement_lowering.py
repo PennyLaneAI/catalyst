@@ -15,7 +15,7 @@
 
 # RUN: %PYTHON %s | FileCheck %s
 
-import pennylane as qp
+import pennylane2 as qp
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 

@@ -20,7 +20,7 @@ Preparation supplies each batch; capture or standalone compilation consumes it.
 
 from collections import deque
 
-import pennylane as qp
+import pennylane2 as qp
 
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.modifier_state import ModifierState
