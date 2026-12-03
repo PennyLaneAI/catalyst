@@ -29,7 +29,7 @@ extend-exclude = '''
 '''
 
 [tool.coverage.run]
-branch = true
+branch = "${CATALYST_COVERAGE_BRANCH-true}"
 source = [
   "./frontend/catalyst/",
 ]
