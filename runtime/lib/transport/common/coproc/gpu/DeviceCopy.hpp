@@ -31,7 +31,12 @@ namespace catalyst::transport::coproc {
 __device__ inline void device_copy(std::uint8_t *dst, const std::uint8_t *src, std::uint32_t n,
                                    std::uint32_t lane, std::uint32_t lanes) {
     if (lanes == 1 && n <= 16) {
-        __builtin_memcpy(dst, src, n); // a short copy between locals stays in registers
+#pragma unroll
+        for (std::uint32_t i = 0; i < 16; ++i) {
+            if (i < n) {
+                dst[i] = src[i];
+            }
+        }
         return;
     }
     std::uint32_t done = 0;

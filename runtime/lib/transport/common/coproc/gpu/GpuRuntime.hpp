@@ -44,16 +44,26 @@ class GpuRuntime {
     Handoff alloc_handoff(std::size_t bytes);
 
     void sync(); // hipStreamSynchronize
+    bool idle(); // whether the stream has finished its work
+
+    /// Whether the device can copy a WQE to a NIC's BlueFlame register: NVIDIA, Hopper or later.
+    bool blueflame() const;
+    /// A device pointer to `bytes` of a device's registers mapped at `reg`, such as a NIC's.
+    void *map_io(void *reg, std::size_t bytes);
+    /// Zero `bytes` at the device pointer `dev`, in stream order.
+    void zero(void *dev, std::size_t bytes);
 
     // Session owns the stream; expose it (as void*) so a launcher can enqueue the
     // persistent kernel on it via a CoprocLaunchDesc descriptor.
     void *stream() const { return stream_; }
 
   private:
+    int device_;
     void *stream_ = nullptr;               // hipStream_t
     void *hbm_ptr_ = nullptr;              // owned; hipFree in dtor
     std::uint8_t *handoff_host_ = nullptr; // owned; hipHostFree in dtor
     std::uint32_t *stop_host_ = nullptr;   // owned; hipHostFree in dtor
+    void *io_ = nullptr;                   // map_io's pages; hipHostUnregister in dtor
 };
 
 } // namespace catalyst::transport::coproc

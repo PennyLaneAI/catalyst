@@ -45,6 +45,8 @@ catalyst::transport::CoprocessorSession *make_gpu_coprocessor(const std::string 
         gpu_device, common::make_coprocessor_link("hsb_imm=1;" + config, "gpu_verbs",
                                                   gpu_verbs::GpuCoprocessorSession::FWD_QP_SHAPE));
     session->set_thread_affinity(cpu, rt);
+    session->set_device_send(common::configparser::parse_optional_index(config, "gpu_send", 1) !=
+                             0);
     return session;
 }
 } // namespace
