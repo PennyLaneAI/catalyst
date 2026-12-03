@@ -158,22 +158,6 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
     return success();
 }
 
-/**
- * @brief Parse a graphOpId string into an OperatorNode.
- *
- * The graphOpId format is "<name>{params}{wires}{static}[uid]", where <name> already
- * carries any name-wrapped op-level modifiers produced by `defaultGetGraphOpId`, e.g.
- * "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
- */
-OperatorNode parseOperator(llvm::StringRef id) {
-    OperatorNode node;
-
-    node.id = id.str();
-    node.name = GraphPrep::getGraphOpName(id).drop_until([](char c) { return !llvm::isDigit(c); });
-
-    return node;
-}
-
 LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     llvm::StringRef ruleName = rule.getName();
 
@@ -216,11 +200,11 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     // 3. Populate RuleNode
     RuleNode ruleNode;
     ruleNode.name = ruleName.str();
-    ruleNode.output = parseOperator(targetGateAttr.getValue());
+    ruleNode.output = GraphPrep::parseOperator(targetGateAttr.getValue());
 
     for (const auto &namedAttr : operations) {
         if (auto intAttr = dyn_cast<IntegerAttr>(namedAttr.getValue())) {
-            ruleNode.inputs.push_back({parseOperator(namedAttr.getName().strref()),
+            ruleNode.inputs.push_back({GraphPrep::parseOperator(namedAttr.getName().strref()),
                                        static_cast<uint32_t>(intAttr.getInt())});
         }
     }
@@ -417,7 +401,8 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
 
     llvm::SmallVector<std::string> requestedIds;
     for (const auto &opId : opIDs) {
-        if (!handledOpIds.contains(opId) && !targetGateSet.contains(parseOperator(opId))) {
+        if (!handledOpIds.contains(opId) &&
+            !targetGateSet.contains(GraphPrep::parseOperator(opId))) {
             requestedIds.push_back(opId);
         }
     }
@@ -520,6 +505,15 @@ namespace GraphPrep {
 
 llvm::StringRef getGraphOpName(llvm::StringRef id) {
     return id.take_until([](char c) { return c == '[' || c == '{'; });
+}
+
+OperatorNode parseOperator(llvm::StringRef id) {
+    OperatorNode node;
+
+    node.id = id.str();
+    node.name = getGraphOpName(id).drop_until([](char c) { return !llvm::isDigit(c); });
+
+    return node;
 }
 
 LogicalResult materializeSelectedLibraryRules(ModuleOp module, ModuleOp ruleLibrary,

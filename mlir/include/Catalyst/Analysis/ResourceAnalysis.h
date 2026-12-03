@@ -44,6 +44,9 @@ class ResourceAnalysis {
 
     const llvm::StringMap<ResourceResult> &getResults() const { return funcResults; }
 
+    // Move out the per-function resource counts, leaving the analysis without results.
+    llvm::StringMap<ResourceResult> takeResults() { return std::move(funcResults); }
+
     const ResourceResult *getResult(llvm::StringRef funcName) const {
         auto it = funcResults.find(funcName);
         if (it == funcResults.end()) {
@@ -125,10 +128,12 @@ class ResourceAnalysis {
                          unsigned numControlQubits, unsigned numWorkWires = 0,
                          bool isBorrowed = false);
 
-    // categorize and count a single operation
-    void collectOperation(Operation *op, ResourceResult &result, bool isAdjoint,
-                          unsigned numControlQubits, unsigned numWorkWires = 0);
-    void collectDetailedOperation(Operation *op, ResourceResult &result, bool isAdjoint,
+    // categorize and count a single operation, and return the key it is counted under, if any
+    std::optional<OpKey> collectOperation(Operation *op, ResourceResult &result, bool isAdjoint,
+                                          unsigned numControlQubits, unsigned numWorkWires = 0);
+    // collect the graph op id of a single operation, counted under `key` in `operations`
+    void collectDetailedOperation(Operation *op, ResourceResult &result,
+                                  const std::optional<OpKey> &key, bool isAdjoint,
                                   unsigned numControlQubits, unsigned numWorkWires = 0,
                                   bool isBorrowed = false) const;
 };

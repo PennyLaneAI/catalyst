@@ -59,20 +59,38 @@ template <typename Map> static void mergeStringMap(Map &dst, const Map &src, Mer
     }
 }
 
-void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) {
-    for (const auto &opEntry : other.operations) {
-        auto &innerDst = operations[opEntry.getKey()];
+static void mergeOperationCounts(ResourceResult::OperationCounts &dst,
+                                 const ResourceResult::OperationCounts &src, MergeMethod method) {
+    for (const auto &opEntry : src) {
+        auto &innerDst = dst[opEntry.getKey()];
         for (const auto &sizeEntry : opEntry.getValue()) {
             auto &slot = innerDst[sizeEntry.first];
             slot = applyMerge(slot, sizeEntry.second, method);
         }
     }
+}
+
+static void scaleOperationCounts(ResourceResult::OperationCounts &counts, double scalar) {
+    for (auto &opEntry : counts) {
+        for (auto &sizeEntry : opEntry.getValue()) {
+            sizeEntry.second *= scalar;
+        }
+    }
+}
+
+void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) {
+    mergeOperationCounts(operations, other.operations, method);
+    mergeOperationCounts(nonDecomposableOperations, other.nonDecomposableOperations, method);
+    mergeOperationCounts(unidentifiedOperations, other.unidentifiedOperations, method);
 
     mergeStringMap(measurements, other.measurements, method);
     mergeStringMap(detailedOperations, other.detailedOperations, method);
 
     for (const auto &opId : other.observedGraphOpIds) {
         observedGraphOpIds.insert(opId.getKey());
+    }
+    for (const auto &entry : other.graphOpKeys) {
+        graphOpKeys.try_emplace(entry.getKey(), entry.getValue());
     }
     for (const auto &[ctx, name] : other.modifierContexts) {
         modifierContexts.emplace(ctx, name);
@@ -108,11 +126,9 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
 }
 
 void ResourceResult::multiplyBy(double scalar) {
-    for (auto &opEntry : operations) {
-        for (auto &sizeEntry : opEntry.getValue()) {
-            sizeEntry.second *= scalar;
-        }
-    }
+    scaleOperationCounts(operations, scalar);
+    scaleOperationCounts(nonDecomposableOperations, scalar);
+    scaleOperationCounts(unidentifiedOperations, scalar);
 
     for (auto &entry : measurements) {
         entry.getValue() *= scalar;

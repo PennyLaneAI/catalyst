@@ -34,23 +34,45 @@ namespace catalyst {
 
 enum class MergeMethod { Sum, Max, Min };
 
+/// An operation as `ResourceResult::operations` counts it.
+struct OpKey {
+    std::string name;
+    int numWires;
+    int numParams;
+
+    bool operator==(const OpKey &) const = default;
+};
+
 // ResourceResult holds the resource counts for a single function.
 // It mirrors the Python-side ResourcesResult from specs_collector.py.
 struct ResourceResult {
     // method for merging two ResourceResult values
     using MergeMethod = catalyst::MergeMethod;
 
-    // quantum, qref, pbc, mbqc operations are stored
-    // as a map from operation name to a map of
     // name -> ((numWires, numParams) -> count)
-    llvm::StringMap<llvm::DenseMap<std::pair<int, int>, double>> operations;
+    using OperationCounts = llvm::StringMap<llvm::DenseMap<std::pair<int, int>, double>>;
+
+    // quantum, qref, pbc, mbqc operations
+    OperationCounts operations;
 
     // Per-GOID resource counts
     llvm::StringMap<double> detailedOperations;
 
+    // The operations that are not decomposable ops, collected with `detailedOperations`. They
+    // have no GOID, so decompositions keep them as they are.
+    OperationCounts nonDecomposableOperations;
+
     // Set of GOIDs observed under this result when `collectDetailedOperations` is
     // enabled. Accounts for dynamic-trip loops.
     llvm::StringSet<> observedGraphOpIds;
+
+    // The operation that `operations` counts for each GOID of `observedGraphOpIds`, so that the
+    // GOIDs can follow the operations through resource effects.
+    llvm::StringMap<OpKey> graphOpKeys;
+
+    // The operations that resource effects add, which have no GOID. A later decomposition keeps
+    // those in its gate set, and cannot decompose the others.
+    OperationCounts unidentifiedOperations;
 
     // Modifier region contexts under which this (real) function should be
     // analyzed when `collectDetailedOperations` is enabled, mapped to the
