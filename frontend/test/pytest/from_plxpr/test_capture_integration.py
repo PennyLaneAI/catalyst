@@ -22,7 +22,7 @@ import jax.numpy as jnp
 import pennylane2 as qp
 import pytest
 from jax._src import core
-from pennylane.testing import find_eqns
+from pennylane2.testing import find_eqns
 
 import catalyst
 from catalyst import qjit
