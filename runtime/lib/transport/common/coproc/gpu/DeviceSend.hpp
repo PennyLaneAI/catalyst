@@ -52,7 +52,8 @@ __device__ inline void write_send_wqe(int4 *wqe, std::uint32_t index, std::uint3
 
 /// Copy the WQE to the BlueFlame register at `reg` in one write, with Hopper's bulk copy engine.
 /// The NIC takes the WQE from this write alone: the send queue buffer and the doorbell record,
-/// which libmlx5 writes too, are left alone. Tested with one request in flight at a time.
+/// which libmlx5 writes too, are left alone. That needs one reply in flight at a time, which the
+/// HSB controller keeps by starting a round only after the last one's reply.
 __device__ inline void copy_to_blueflame(void *reg, const int4 *wqe) {
 #if __CUDA_ARCH__ >= 900
     const auto src = static_cast<std::uint32_t>(__cvta_generic_to_shared(wqe));
