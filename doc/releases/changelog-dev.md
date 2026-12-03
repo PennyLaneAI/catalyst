@@ -200,6 +200,10 @@
 
 <h3>Improvements 🛠</h3>
 
+* When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
+  propagated to the `QNode` as `static_argnums`.
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
   issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
   [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
@@ -1027,6 +1031,10 @@
 <h3>Deprecations 👋</h3>
 
 <h3>Bug fixes 🐛</h3>
+
+* Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
+  reused the program compiled for an earlier value instead of recompiling.
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
 
 * Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
   `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
