@@ -74,8 +74,8 @@ PeerRef GpuCoprocessorSession::exchange_keys(const MemRegion &local) {
 void GpuCoprocessorSession::establish_channel(const ChannelDesc &desc, const MemRegion &local,
                                               const PeerRef &peer) {
     TP_CHECK(desc.transport == "rdma", "gpu_verbs: only transport \"rdma\" supported");
-    // CUQR's rx_flags and tx_flags follow the reply ring.
-    const std::size_t flags = cuqr() ? 2 * std::size_t{ring_.slots} * sizeof(std::uint32_t) : 0;
+    // A signaled layout's rx_flags and tx_flags follow the reply ring.
+    const std::size_t flags = signaled() ? 2 * std::size_t{ring_.slots} * sizeof(std::uint32_t) : 0;
     handoff_ = gpu_.alloc_handoff(ring_.region_bytes() + flags);
     link_->establish(local, peer);
 }
@@ -87,122 +87,104 @@ void GpuCoprocessorSession::set_coprocessor_launcher(CoprocessorLauncherFn fn, v
     coproc_ctx_ = ctx;
 }
 
-// The loop is compiled once per link and frame mode. The links are final, so the loop calls the
-// link directly, with no virtual call and no peer or mode check on the hot path.
+// The loop is compiled once per link and frame mode, and calls the final link directly.
 void GpuCoprocessorSession::run(std::stop_token st) {
     pin_thread(pin_cpu_, pin_realtime_);
-    const frame::Mode mode = ring_.mode;
     switch (link_->peer()) {
-    case Peer::CATALYST:
-        if (mode == frame::Mode::BL16) {
-            serve<frame::Mode::BL16>(static_cast<RcLink &>(*link_), st);
-        } else if (mode == frame::Mode::BLV) {
-            serve<frame::Mode::BLV>(static_cast<RcLink &>(*link_), st);
-        } else {
-            serve_cuqr(static_cast<RcLink &>(*link_), st);
-        }
-        break;
-    // HSB and BALBOA carry only BL16 frames.
-    case Peer::HSB:
-        serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
-        break;
-    case Peer::BALBOA:
-        serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
-        break;
+    case Peer::CATALYST: // BL16, BLV and CUQR
+        CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
+    case Peer::HSB: // BL16
+        return serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
+    case Peer::BALBOA: // BL16
+        return serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
     }
 }
 
-// Coprocessor: wait for the fused kernel to publish its n-th reply frame in handoff slot n, then
-// send it, inline when it fits, under the seq of the request it answers. After a lost request that
-// seq is later than expected.
+// The kernel's next reply, if it is ready, decoded into `reply`; reply.seq is the seq to send it
+// with. Polled: the kernel publishes reply n in handoff slot n. Signaled: a kernel cannot read a
+// completion queue, so this thread relays each arrival through rx_flags and waits on tx_flags
+// (CoprocLaunchDesc); `relayed` says request `served` is with the kernel. A request in another slot
+// than expected, after a lost one, stops the session; a slot without a request is dropped.
 template <frame::Mode M, class Link>
-void GpuCoprocessorSession::serve(Link &link, std::stop_token st) {
-    std::uint64_t served = 0;
-    std::uint32_t expect = 1; // the lowest seq to take
-    for (std::uint64_t spin = 0;; ++spin) {
-        std::uint8_t *rep = handoff_.host + ring_.slot_offset(served);
+bool GpuCoprocessorSession::next_reply(Link &link, std::uint64_t &served, std::uint32_t &expect,
+                                       bool &relayed, frame::FrameView &reply) {
+    std::uint8_t *rep = handoff_.host + ring_.slot_offset(served);
+    if constexpr (frame::signaled(M)) {
+        const auto slot = static_cast<std::uint32_t>(served & (ring_.slots - 1));
+        const auto seq = static_cast<std::uint32_t>(served + 1);
+        if (!relayed) {
+            std::uint32_t landed = 0;
+            if (!link.arrived(landed)) {
+                return false;
+            }
+            TP_CHECK(landed == slot, "gpu_verbs: a request arrived in slot %u, expected slot %u",
+                     landed, slot);
+            std::atomic_ref<std::uint32_t>(rx_flags_host()[slot])
+                .store(seq, std::memory_order_release);
+            relayed = true;
+        }
+        if (std::atomic_ref<std::uint32_t>(tx_flags_host()[slot]).load(std::memory_order_acquire) !=
+            seq) {
+            return false;
+        }
+        relayed = false;
+        ++served;
+        if (!frame::poll<M>(ring_, rep, seq, reply)) {
+            return false;
+        }
+        reply.seq = slot + 1; // reply into the slot it arrived in; request_id is only echoed
+        return true;
+    } else {
         const std::uint32_t seq = std::atomic_ref<std::uint32_t>(
                                       *reinterpret_cast<std::uint32_t *>(rep + ring_.poll_offset()))
                                       .load(std::memory_order_acquire);
+        if (!frame::seq_reached(seq, expect) || !frame::poll<M>(ring_, rep, seq, reply)) {
+            return false;
+        }
+        ++served;
+        expect = seq + 1;
+        return true;
+    }
+}
+
+// Send the kernel's replies, inline when they fit. A CUQR reply longer than the link carries is
+// answered with status 1 and no result.
+template <frame::Mode M, class Link>
+void GpuCoprocessorSession::serve(Link &link, std::stop_token st) {
+    const std::size_t cap = link.template reply_capacity<M>();
+    // A completion queue is slower to poll than the ring, so check `st` every fewer spins.
+    constexpr std::uint64_t stop_mask = frame::signaled(M) ? CQ_STOP_CHECK_MASK : STOP_CHECK_MASK;
+    std::uint64_t served = 0; // replies taken from the kernel
+    std::uint32_t expect = 1; // polled: the lowest seq to take
+    bool relayed = false;     // signaled: request `served` is with the kernel
+    for (std::uint64_t spin = 0;; ++spin) {
         frame::FrameView reply; // the kernel's reply, published with one store
-        if (frame::seq_reached(seq, expect) && frame::poll<M>(ring_, rep, seq, reply)) {
+        if (next_reply<M>(link, served, expect, relayed, reply)) {
+            if constexpr (frame::has_status(M)) {
+                if (reply.len > cap) {
+                    reply.status = 1;
+                    reply.len = 0;
+                }
+            }
             std::int64_t first = 0;
             std::memcpy(&first, reply.data, std::min<std::size_t>(reply.len, sizeof(first)));
             last_word_.store(first, std::memory_order_relaxed);
             void *send = link.send_frame();
-            frame::stage<M>(ring_, send, reply.fn_id, reply.data, reply.len);
+            // A CUQR reply echoes the request's id and timestamp, and carries its status.
+            frame::stage<M>(ring_, send, reply.fn_id, reply.data, reply.len, &reply);
             // The kernel writes only the reply's bytes; zero the rest of the payload area, as
             // every other coprocessor's reply is.
-            std::memset(frame::data<M>(ring_, send) + reply.len, 0,
-                        frame::data_capacity<M>(ring_) - reply.len);
-            link.send(seq); // the controller matches the reply by it
+            std::memset(frame::data<M>(ring_, send) + reply.len, 0, cap - reply.len);
+            link.template post<M>(reply.seq); // the controller matches the reply by it
             completed_.fetch_add(1, std::memory_order_release);
-            ++served;
-            expect = seq + 1;
             continue;
         }
 
         cpu_relax();
         link.idle();
-        if ((spin & STOP_CHECK_MASK) == 0 && st.stop_requested()) {
+        if ((spin & stop_mask) == 0 && st.stop_requested()) {
             break;
         }
-    }
-    link.drain();
-}
-
-// CUQR: a GPU kernel cannot read a completion queue, so this thread relays each arrival to it
-// through rx_flags and waits for its reply on tx_flags (CoprocLaunchDesc). The kernel takes the
-// slots in order, so a request that lands in another slot, after a lost one, stops the session. A
-// reply longer than the link carries is answered with status 1 and no result.
-template <class Link> void GpuCoprocessorSession::serve_cuqr(Link &link, std::stop_token st) {
-    constexpr frame::Mode M = frame::Mode::CUQR;
-    const std::size_t cap = link.reply_capacity();
-    std::uint64_t spin = 0;
-    // Spin until `ready`, checking now and then for a stop. Returns false once stopped.
-    auto wait = [&](auto ready) {
-        while (!ready()) {
-            cpu_relax();
-            link.idle();
-            if ((++spin & CQ_STOP_CHECK_MASK) == 0 && st.stop_requested()) {
-                return false;
-            }
-        }
-        return true;
-    };
-    for (std::uint64_t n = 0;; ++n) {
-        const auto slot = static_cast<std::uint32_t>(n & (ring_.slots - 1));
-        const auto seq = static_cast<std::uint32_t>(n + 1);
-        std::uint32_t got = 0;
-        if (!wait([&] { return link.arrived(got); })) {
-            break;
-        }
-        TP_CHECK(got == slot, "gpu_verbs: a CUQR request arrived in slot %u, expected slot %u", got,
-                 slot);
-        std::atomic_ref<std::uint32_t>(rx_flags_host()[slot]).store(seq, std::memory_order_release);
-        if (!wait([&] {
-                return std::atomic_ref<std::uint32_t>(tx_flags_host()[slot])
-                           .load(std::memory_order_acquire) == seq;
-            })) {
-            break;
-        }
-        frame::FrameView reply;
-        if (!frame::poll<M>(ring_, handoff_.host + ring_.slot_offset(n), seq, reply)) {
-            continue; // the kernel found no CUQR request: dropped unanswered
-        }
-        if (reply.len > cap) {
-            reply.status = 1;
-            reply.len = 0;
-        }
-        std::int64_t first = 0;
-        std::memcpy(&first, reply.data, std::min<std::size_t>(reply.len, sizeof(first)));
-        last_word_.store(first, std::memory_order_relaxed);
-        void *send = link.send_frame();
-        frame::stage<M>(ring_, send, 0, reply.data, reply.len, &reply); // a CUQS echoing `reply`
-        std::memset(frame::data<M>(ring_, send) + reply.len, 0, cap - reply.len);
-        // Back to the slot the request arrived in; request_id is only echoed in the header.
-        link.send(slot + 1);
-        completed_.fetch_add(1, std::memory_order_release);
     }
     link.drain();
 }
@@ -216,7 +198,7 @@ void GpuCoprocessorSession::start() {
     if (handoff_.stop_host) {
         *handoff_.stop_host = 0;
     }
-    if (cuqr()) { // a restarted session counts from message 0 again
+    if (signaled()) { // a restarted session counts from message 0 again
         std::memset(rx_flags_host(), 0, 2 * std::size_t{ring_.slots} * sizeof(std::uint32_t));
     }
     // Launch the persistent kernel once via the bound launcher (nullptr selects
@@ -232,10 +214,10 @@ void GpuCoprocessorSession::start() {
         .stream = gpu_.stream(),
         .frame_mode = static_cast<std::uint32_t>(ring_.mode),
         .slot_stride = ring_.stride,
-        .rx_flags = cuqr() ? handoff_.dev + ring_.region_bytes() : nullptr,
-        .tx_flags = cuqr() ? handoff_.dev + ring_.region_bytes() +
-                                 std::size_t{ring_.slots} * sizeof(std::uint32_t)
-                           : nullptr,
+        .rx_flags = signaled() ? handoff_.dev + ring_.region_bytes() : nullptr,
+        .tx_flags = signaled() ? handoff_.dev + ring_.region_bytes() +
+                                     std::size_t{ring_.slots} * sizeof(std::uint32_t)
+                               : nullptr,
     };
     CoprocessorLauncherFn launch = coproc_launcher_ ? coproc_launcher_ : &default_echo_launcher;
     const int lrc = launch(&L, coproc_ctx_);

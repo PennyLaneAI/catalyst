@@ -58,6 +58,10 @@ class CpuControllerSession final : public ControllerSession {
     void *reply_slot() override;
 
   private:
+    // collect() for frame mode M, so the wait for a reply carries no mode check.
+    template <common::frame::Mode M>
+    int collect_frame(void *const *replies, const std::uint64_t *replies_bytes, std::size_t n);
+
     common::RcLink link_;
     common::frame::RingGeometry ring_;
     std::vector<common::MemoryRegion> regions_; // handed out by alloc_memory()

@@ -31,8 +31,8 @@ class CpuControllerSession : public ControllerSession {
   public:
     explicit CpuControllerSession(const std::string &config = {})
         : pair_key_(parse_pair_key(config)), ring_(common::frame::geometry_from_config(config)) {
-        TP_CHECK(ring_.mode != common::frame::Mode::CUQR,
-                 "memcpy: CUQR frames travel only over RDMA");
+        TP_CHECK(!common::frame::signaled(ring_.mode),
+                 "memcpy: CUQR frames need a transport that signals their arrival, such as RDMA");
     }
     ~CpuControllerSession() override;
 
