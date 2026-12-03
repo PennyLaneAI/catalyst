@@ -36,12 +36,18 @@ namespace wire = catalyst::transport::common::hsb;
 namespace {
 
 constexpr int kOk = CATALYST_TRANSPORT_OK;
+constexpr int kErr = CATALYST_TRANSPORT_ERR;
 constexpr int kErrTimeout = CATALYST_TRANSPORT_ERR_TIMEOUT;
 constexpr int kErrStuck = CATALYST_TRANSPORT_ERR_STUCK;
 
 // Rounds before the engine's RING_IDX wraps to slot 0; slot and reply RAM hold HWHS_SLOTS.
 constexpr std::uint32_t kRingLen = 256;
 static_assert(kRingLen <= HWHS_SLOTS, "the engine ring must fit in slot RAM");
+
+// A CUQR frame in one slot of slot RAM or reply RAM: one 64 B beat.
+constexpr common::frame::RingGeometry kCuqrBeat{
+    .mode = common::frame::Mode::CUQR, .slots = 1, .stride = HWHS_SLOT_BYTES};
+static_assert(HWHS_SLOT_BYTES == wire::FRAME_BYTES, "a slot holds the 64 B frame HSB writes");
 
 constexpr std::uint64_t kCollectTimeoutNs = 5'000'000'000ULL;
 constexpr std::size_t kRttSamplesReserve = 3'000'000; // 24 MB
@@ -56,9 +62,15 @@ std::uint64_t now_ns() {
 
 } // namespace
 
-HsbControllerSession::HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer)
-    : reply_to_us_(reply_to_us), pacer_(std::move(pacer)),
+HsbControllerSession::HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer,
+                                           common::frame::Mode mode, std::size_t max_payload)
+    : reply_to_us_(reply_to_us), pacer_(std::move(pacer)), mode_(mode), max_payload_(max_payload),
       replies_(std::size_t{kRingLen} * HWHS_SLOT_BYTES, 0) {
+    TP_CHECK(mode == common::frame::Mode::BL16 || mode == common::frame::Mode::CUQR,
+             "hsb: HSB carries BL16 and CUQR frames, not BLV");
+    const std::size_t cap = cuqr() ? wire::CUQR_MAX_PAYLOAD : common::PAYLOAD_DATA_BYTES;
+    TP_CHECK(max_payload <= cap, "hsb: a %s frame carries at most %zu B, not %zu B",
+             cuqr() ? "CUQR" : "BL16", cap, max_payload);
     if (pacer_.enable) {
         TP_CHECK(pacer_.depth != 0 && pacer_.depth % HWHS_SLOT_BYTES == 0 &&
                      2ull * pacer_.depth <= HWHS_SIZE_DEMO,
@@ -99,8 +111,15 @@ PeerRef HsbControllerSession::exchange_keys(const MemRegion & /*local*/) {
              "hsb: the coprocessor does not speak the HSB wire (magic 0x%08x version %u): give "
              "it peer=hsb",
              host_.magic, host_.version);
-    TP_CHECK(host_.imm == 0,
-             "hsb: the coprocessor asked for WRITE_WITH_IMM; HSB sends only plain WRITEs");
+    // Each request goes by write with immediate or by plain WRITE, as the coprocessor asks.
+    const auto mode = cuqr() ? common::frame::Mode::CUQR : common::frame::Mode::BL16;
+    TP_CHECK(host_.frame == static_cast<std::uint32_t>(mode),
+             "hsb: the coprocessor's frame differs from this controller's frame=%s",
+             cuqr() ? "cuqr" : "bl16");
+    const std::uint32_t seq_off = dev_->rd(HWHS_SEQ_OFF);
+    TP_CHECK(seq_off == offsetof(common::Payload, seq_num),
+             "hsb: the engine stamps its seq at byte %u, but the frames carry it at %zu", seq_off,
+             offsetof(common::Payload, seq_num));
 
     wire::FpgaInfo fo{};
     fo.magic = wire::HS_MAGIC;
@@ -109,8 +128,9 @@ PeerRef HsbControllerSession::exchange_keys(const MemRegion & /*local*/) {
     std::memcpy(fo.mac, HsbDevice::HSB_MAC0, sizeof(fo.mac));
     fo.qpn = wire::FPGA_RX_QPN;
     fo.frame_bytes = wire::FRAME_BYTES;
-    fo.reply_bytes = wire::REPLY_BYTES;
-    fo.seq_off = static_cast<std::uint32_t>(offsetof(common::Payload, seq_num));
+    fo.reply_bytes =
+        cuqr() ? static_cast<std::uint32_t>(header_bytes() + max_payload_) : wire::REPLY_BYTES;
+    fo.seq_off = seq_off; // BL16's seq_num, CUQR's request_id
     common::send_exact(oob_.get(), &fo, sizeof(fo));
 
     return PeerRef{.rkey = host_.rkey,
@@ -136,6 +156,7 @@ void HsbControllerSession::establish_channel(const ChannelDesc &desc, const MemR
     dp.host_ip = host_.ip;
     std::memcpy(dp.host_mac, host_.mac, sizeof(dp.host_mac));
     dp.frame_bytes = wire::FRAME_BYTES;
+    dp.imm = host_.imm != 0;
     dev_->hsb_configure(dp);
 
     // The engine: fresh counters, seq from 1, stamped into every request.
@@ -153,11 +174,13 @@ void HsbControllerSession::commit_work_item(std::uint32_t work_item_idx, std::ui
                                             std::uint64_t out_bytes) {
     TP_CHECK(dev_.has_value(), "hsb: commit_work_item before connect()");
     TP_CHECK(work_item_idx == 0, "hsb: only a single work item (idx 0) is supported");
-    TP_CHECK(in_bytes != 0 && in_bytes <= common::PAYLOAD_DATA_BYTES,
-             "hsb: in_bytes %llu, want 1..%zu", static_cast<unsigned long long>(in_bytes),
-             common::PAYLOAD_DATA_BYTES);
-    TP_CHECK(out_bytes <= common::PAYLOAD_DATA_BYTES, "hsb: out_bytes %llu, want at most %zu",
-             static_cast<unsigned long long>(out_bytes), common::PAYLOAD_DATA_BYTES);
+    const std::size_t cap = cuqr() ? max_payload_ : common::PAYLOAD_DATA_BYTES;
+    TP_CHECK(in_bytes != 0 && in_bytes <= cap, "hsb: in_bytes %llu, want 1..%zu",
+             static_cast<unsigned long long>(in_bytes), cap);
+    TP_CHECK(out_bytes <= cap, "hsb: out_bytes %llu, want at most %zu",
+             static_cast<unsigned long long>(out_bytes), cap);
+    in_bytes_ = in_bytes;
+    staged_ = false;
 
     std::memset(request_, 0, sizeof(request_));
     std::fill(replies_.begin(), replies_.end(), 0);
@@ -169,10 +192,20 @@ void HsbControllerSession::commit_work_item(std::uint32_t work_item_idx, std::ui
 
 void HsbControllerSession::write_data_slot(const void *src, std::uint64_t bytes,
                                            std::uint32_t decoder_id) {
-    TP_CHECK(bytes <= common::PAYLOAD_DATA_BYTES, "hsb: write_data_slot: %llu bytes exceed %zu",
-             static_cast<unsigned long long>(bytes), common::PAYLOAD_DATA_BYTES);
+    const std::size_t cap = cuqr() ? max_payload_ : common::PAYLOAD_DATA_BYTES;
+    TP_CHECK(bytes <= cap, "hsb: write_data_slot: %llu bytes exceed %zu",
+             static_cast<unsigned long long>(bytes), cap);
     if (pacer_.enable) {
         return; // the pacer sends from its own table
+    }
+    if (cuqr()) {
+        // The header and payload, zero-padded to the beat; the engine stamps the request_id.
+        std::memset(request_, 0, sizeof(request_));
+        common::frame::stage<common::frame::Mode::CUQR>(kCuqrBeat, request_, decoder_id, src,
+                                                        static_cast<std::size_t>(bytes));
+        staged_ = true;
+        fn_id_ = decoder_id;
+        return;
     }
     std::memset(request_, 0, common::PAYLOAD_DATA_BYTES);
     std::memcpy(request_, src, bytes);
@@ -181,7 +214,7 @@ void HsbControllerSession::write_data_slot(const void *src, std::uint64_t bytes,
 }
 
 void *HsbControllerSession::reply_slot() {
-    return replies_.data() + (collected_ % kRingLen) * HWHS_SLOT_BYTES;
+    return replies_.data() + (collected_ % kRingLen) * HWHS_SLOT_BYTES + header_bytes();
 }
 
 int HsbControllerSession::kick(std::uint32_t work_item_idx) {
@@ -190,6 +223,12 @@ int HsbControllerSession::kick(std::uint32_t work_item_idx) {
     TP_CHECK(armed_, "hsb: kick before commit_work_item()");
     TP_CHECK(submitted_ == collected_,
              "hsb: kick: previous round still in flight, collect() first");
+    if (cuqr() && !staged_) { // the payload was written in place through data_slot()
+        std::uint8_t *payload = request_ + header_bytes();
+        common::frame::stage<common::frame::Mode::CUQR>(kCuqrBeat, request_, fn_id_, payload,
+                                                        static_cast<std::size_t>(in_bytes_));
+    }
+    staged_ = false;
 
     // As hwhs_round: the engine sends slot RAM[RING_IDX] and replies into reply RAM[RING_IDX].
     round_idx_ = dev_->rd(HWHS_RING_IDX);
@@ -251,7 +290,8 @@ int HsbControllerSession::collect(void *const *replies, const std::uint64_t *rep
             return kErrStuck;
         }
     }
-    std::uint8_t *shadow = static_cast<std::uint8_t *>(reply_slot());
+    std::uint8_t *payload = static_cast<std::uint8_t *>(reply_slot());
+    std::uint8_t *shadow = payload - header_bytes();
     ++collected_;
     if (dev_->rd(HWHS_TIMEOUT_CNT) != timeouts_before_) {
         return kErrTimeout;
@@ -262,10 +302,29 @@ int HsbControllerSession::collect(void *const *replies, const std::uint64_t *rep
     last_rtt_ns_ = cycles_to_ns(rtt);
     rtt_samples_.push_back(last_rtt_ns_);
 
-    HsbDevice::copy_from_dev64(shadow, dev_->reply(round_idx_), sizeof(common::Payload));
-    if (n > 0 && replies != nullptr && replies[0] != nullptr && replies[0] != shadow) {
-        const std::uint64_t cap = replies_bytes ? replies_bytes[0] : common::PAYLOAD_DATA_BYTES;
-        std::memcpy(replies[0], shadow, std::min<std::uint64_t>(cap, common::PAYLOAD_DATA_BYTES));
+    std::size_t cap = common::PAYLOAD_DATA_BYTES;
+    if (cuqr()) {
+        // The engine matched the reply by its request_id; the rest of the header is read here. A
+        // reply carries only its own bytes, so the rest of the beat is zeroed.
+        HsbDevice::copy_from_dev64(shadow, dev_->reply(round_idx_), HWHS_SLOT_BYTES);
+        common::frame::FrameView r;
+        if (!common::frame::poll<common::frame::Mode::CUQR>(kCuqrBeat, shadow, 0, r) || !r.reply) {
+            std::fprintf(stderr, "[hsb] the reply is not a CUQR reply (magic 0x%08x)\n",
+                         reinterpret_cast<const common::frame::CuqrHeader *>(shadow)->magic);
+            return kErr;
+        }
+        if (r.status != 0) {
+            std::fprintf(stderr, "[hsb] the coprocessor answered with status %d\n", r.status);
+            return kErr;
+        }
+        cap = wire::CUQR_MAX_PAYLOAD;
+        std::memset(payload + r.len, 0, cap - r.len);
+    } else {
+        HsbDevice::copy_from_dev64(shadow, dev_->reply(round_idx_), sizeof(common::Payload));
+    }
+    if (n > 0 && replies != nullptr && replies[0] != nullptr && replies[0] != payload) {
+        const std::uint64_t want = replies_bytes ? replies_bytes[0] : cap;
+        std::memcpy(replies[0], payload, std::min<std::uint64_t>(want, cap));
     }
     return kOk;
 }
@@ -288,15 +347,32 @@ void HsbControllerSession::pacer_program() {
                  "hsb: pacer_table %s is %zu bytes%s; pacer_depth=%u needs exactly %zu",
                  pacer_.table_path.c_str(), got, too_long ? "+" : "", pacer_.depth, img.size());
     } else {
-        // Entry i: Payload{value = i + 1, decoder_id = 0, seq = i + 1}, which an echo returns.
-        for (std::uint32_t half = 0; half < 2; ++half) {
-            for (std::uint32_t i = 0; i < entries; ++i) {
+        // Entry i carries i + 1, and expects the reply an echo returns; the pacer compares the
+        // first 16 B with the seq masked. BL16: Payload{value = i + 1, decoder_id = 0, seq = i + 1}
+        // both ways. CUQR: a request of up to 8 B, and a CUQS header with status 0.
+        const std::size_t len = std::min<std::size_t>(sizeof(std::uint64_t), max_payload_);
+        for (std::uint32_t i = 0; i < entries; ++i) {
+            std::uint8_t *req = img.data() + std::size_t{i} * HWHS_SLOT_BYTES;
+            std::uint8_t *exp = req + pacer_.depth;
+            const std::uint64_t value = std::uint64_t{i} + 1;
+            if (cuqr()) {
+                const common::frame::CuqrHeader q{.magic = common::frame::CUQR_MAGIC,
+                                                  .word = 0,
+                                                  .len = static_cast<std::uint32_t>(len),
+                                                  .request_id = i + 1,
+                                                  .t_ptp_ns = 0};
+                common::frame::CuqrHeader e = q;
+                e.magic = common::frame::CUQS_MAGIC;
+                std::memcpy(req, &q, sizeof(q));
+                std::memcpy(req + sizeof(q), &value, len);
+                std::memcpy(exp, &e, sizeof(e));
+                std::memcpy(exp + sizeof(e), &value, len);
+            } else {
                 common::Payload p{};
-                p.value = std::uint64_t{i} + 1;
+                p.value = value;
                 p.seq_num = i + 1;
-                std::memcpy(img.data() + half * std::size_t{pacer_.depth} +
-                                std::size_t{i} * HWHS_SLOT_BYTES,
-                            &p, sizeof(p));
+                std::memcpy(req, &p, sizeof(p));
+                std::memcpy(exp, &p, sizeof(p));
             }
         }
     }
