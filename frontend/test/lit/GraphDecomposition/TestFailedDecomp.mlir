@@ -13,6 +13,7 @@
 // limitations under the License.
 
 // RUN: not --crash catalyst --tool=opt --pass-pipeline='builtin.module(graph-decomposition{gate-set=testPauliX=1.0})' %s 2>&1 | FileCheck %s
+// RUN: not --crash quantum-opt --pass-pipeline='builtin.module(graph-decomposition{gate-set=testPauliX=1.0})' %s 2>&1 | FileCheck %s
 
 func.func @circuit(%q0: !quantum.bit) {
     %pi = arith.constant 3.14 : f64
@@ -20,6 +21,9 @@ func.func @circuit(%q0: !quantum.bit) {
 
     // CHECK: GraphSolverFailedError
     // CHECK: Decomposition rule not found for operator 'failure{}{wires:1}{}'
+    // CHECK: PLEASE submit a bug report to https://github.com/PennyLaneAI/catalyst/issues/
+    // CHECK-SAME: and include the crash backtrace and instructions to reproduce the bug.
+    // CHECK-NEXT: Stack dump:
     return
 }
 

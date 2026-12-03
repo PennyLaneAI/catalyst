@@ -17,6 +17,7 @@
 #include <regex>      //regex
 
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/PrettyStackTrace.h"
 #include "llvm/Support/raw_ostream.h"
 #include "mlir/Dialect/Func/Extensions/AllExtensions.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -61,6 +62,10 @@ void registerTestDialect(mlir::DialectRegistry &);
 } // namespace test
 
 int main(int argc, char **argv) {
+    llvm::setBugReportMsg(
+        "PLEASE submit a bug report to https://github.com/PennyLaneAI/catalyst/issues/ "
+        "and include the crash backtrace and instructions to reproduce the bug.\n");
+
     llvm::cl::AddExtraVersionPrinter(catalyst::printVersion);
     mlir::registerAllPasses();
     catalyst::registerAllPasses();
