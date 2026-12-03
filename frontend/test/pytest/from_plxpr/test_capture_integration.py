@@ -154,7 +154,7 @@ class TestCapture:
 
         # Capture enabled
 
-        @qjit(capture=True)
+        @qjit(collect_decomp_rules=False)
         @qp.qnode(device=dev)
         def captured_circuit(x):
             qp.Hadamard(wires=0)
@@ -168,7 +168,7 @@ class TestCapture:
 
         # Capture disabled
 
-        @qjit
+        @qjit(collect_decomp_rules=False)
         @qp.qnode(device=dev)
         def circuit(x):
             qp.Hadamard(wires=0)
