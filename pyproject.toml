@@ -29,7 +29,8 @@ extend-exclude = '''
 '''
 
 [tool.coverage.run]
-branch = true
+# Coverage.py requires lowercase "true" or "false" after substitution.
+branch = "${CATALYST_COVERAGE_BRANCH-true}"
 source = [
   "./frontend/catalyst/",
 ]

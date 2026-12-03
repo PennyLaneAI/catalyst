@@ -67,6 +67,7 @@ if (
 if os.environ.get("ENABLE_LIT_COVERAGE", "0") == "1":
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../"))
     catalyst_source = os.path.join(project_root, "frontend", "catalyst")
+    config.environment["COVERAGE_RCFILE"] = os.path.join(project_root, "pyproject.toml")
     config.environment["COVERAGE_FILE"] = os.environ.get(
         "COVERAGE_FILE", os.path.join(project_root, ".coverage.lit")
     )
@@ -74,7 +75,7 @@ if os.environ.get("ENABLE_LIT_COVERAGE", "0") == "1":
     # tolerate concurrent writers. `--parallel-mode` gives each process its own
     # `.coverage.lit.<host>.<pid>.<random>` file, which `coverage combine` merges afterwards.
     python_executable = (
-        f"{python_executable} -m coverage run --source={catalyst_source} --parallel-mode --branch"
+        f"{python_executable} -m coverage run --source={catalyst_source} --parallel-mode"
     )
 
 config.substitutions.append(("%PYTHON", python_executable))
@@ -143,3 +144,4 @@ except AttributeError:
 
 # The Makefile resolves libpython using the shared runtime-environment helper.
 llvm_config.with_system_environment("CATALYST_LIBPYTHON")
+llvm_config.with_system_environment(["COVERAGE_CORE", "CATALYST_COVERAGE_BRANCH"])
