@@ -20,9 +20,8 @@
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/LogicalResult.h" // llvm::LogicalResult
 #include "llvm/Support/MemoryBuffer.h"  // llvm::MemoryBuffer
-#include "llvm/Support/PrettyStackTrace.h"
-#include "llvm/Support/SMLoc.h"     // llvm::SMLoc
-#include "llvm/Support/SourceMgr.h" // llvm::SourceMgr
+#include "llvm/Support/SMLoc.h"         // llvm::SMLoc
+#include "llvm/Support/SourceMgr.h"     // llvm::SourceMgr
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/ToolOutputFile.h"
 #include "llvm/Target/TargetMachine.h"
@@ -41,6 +40,7 @@
 #include "stablehlo/transforms/optimization/Passes.h"
 
 #include "Catalyst/Transforms/BufferizableOpInterfaceImpl.h"
+#include "Catalyst/Utils/BugReport.h"
 #include "Driver/CatalystLLVMTarget.h"
 #include "Driver/CompilerDriver.h"
 #include "Driver/HighResolutionOutputStrategy.h"
@@ -295,9 +295,7 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
 }
 
 int QuantumDriverMainFromCL(int argc, char **argv) {
-    llvm::setBugReportMsg(
-        "PLEASE submit a bug report to https://github.com/PennyLaneAI/catalyst/issues/ "
-        "and include the crash backtrace and instructions to reproduce the bug.\n");
+    catalyst::configureBugReportMsg();
 
     namespace cl = llvm::cl;
     // Command-line options

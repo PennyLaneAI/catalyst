@@ -21,8 +21,7 @@ func.func @circuit(%q0: !quantum.bit) {
 
     // CHECK: GraphSolverFailedError
     // CHECK: Decomposition rule not found for operator 'failure{}{wires:1}{}'
-    // CHECK: PLEASE submit a bug report to https://github.com/PennyLaneAI/catalyst/issues/
-    // CHECK-SAME: and include the crash backtrace and instructions to reproduce the bug.
+    // CHECK: {{^}}PLEASE submit a bug report to https://github.com/PennyLaneAI/catalyst/issues/ and include the crash backtrace and instructions to reproduce the bug.{{$}}
     // CHECK-NEXT: Stack dump:
     return
 }

@@ -201,7 +201,7 @@
 <h3>Improvements 🛠</h3>
 
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
-  issue page.
+  issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
   [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
 
 * Operators whose operator-valued arguments share wires are now supported
