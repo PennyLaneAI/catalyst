@@ -120,6 +120,9 @@ jobs:
         # are set here because `make frontend` runs precompile_decomposition_rules, which needs
         # the libraries and the catalyst executable.
         run: |
+          # Ubuntu's packages only: the image's toolchain PPA would upgrade the gcc runtime from
+          # Launchpad, which is often down. Every later apt-get in this job sees the same sources.
+          sudo rm -f /etc/apt/sources.list.d/*ubuntu-toolchain-r*
           sudo apt-get update
           # libibverbs-dev: without it the RDMA backends are silently skipped at configure
           # time. With it, this host has ibverbs and HIP together -- the only combination that
