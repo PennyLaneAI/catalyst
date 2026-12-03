@@ -200,6 +200,10 @@
 
 <h3>Improvements 🛠</h3>
 
+* The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
+  issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
+  [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+
 * Operators whose operator-valued arguments share wires are now supported
   with `qjit`.
   [(#3470)](https://github.com/PennyLaneAI/catalyst/pull/3470)
@@ -1583,14 +1587,14 @@
   to project those resource counts in the target gate-set for `qp.estimate(..., target=gate_set)`.
   [(#3351)](https://github.com/PennyLaneAI/catalyst/pull/3351)
 
-* A generic mid-circuit measurement operator with classical results: `MeasurementOp` has been added to 
+* A generic mid-circuit measurement operator with classical results: `MeasurementOp` has been added to
   the `quantum` and `qref` dialects that support qubit and register modes, as well as static and dynamic data. Terminal circuit
   result extraction operators implement the `TerminalMeasurement` instead.
   [(#3439)](https://github.com/PennyLaneAI/catalyst/pull/3439)
   - `qp.pauli_measure` and `qp.ops.PauliMeasure` bind to `MeasurementOp`, and `MeasurementOp` lowers
     into the PBC dialect via `to_ppr` or directly into the `PauliMeasure` QIR instruction.
     [(#3474)](https://github.com/PennyLaneAI/catalyst/pull/3474)
-  - `DecomposableGate` interface has been renamed to `DecomposableOp` interface, and does not inherit `QuantumGate`. It is a 
+  - `DecomposableGate` interface has been renamed to `DecomposableOp` interface, and does not inherit `QuantumGate`. It is a
     generic interface to register operations to the graph solver. `MeasurementOp` implements the `DecomposableOp` interface.
     [(3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 
