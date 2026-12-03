@@ -1271,6 +1271,10 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
+  now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
+  [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)
+
 * Uses `AnnotatedQueue` and `QuantumScript` instead of the to-be-removed `QuantumTape`.
   [(#3509)](https://github.com/PennyLaneAI/catalyst/pull/3509)
 
