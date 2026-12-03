@@ -69,6 +69,7 @@ jobs:
           git checkout origin/main -- doc/dev/release_notes.rst
           git checkout origin/main -- doc/requirements.txt
           git checkout origin/main -- setup.py
+          git checkout origin/main -- .dep-versions
           git config user.name "GitHub Actions Bot"
           git config user.email "<>"
           git commit -m "exclude files from pr"

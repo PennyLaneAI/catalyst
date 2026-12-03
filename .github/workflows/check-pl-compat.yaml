@@ -54,7 +54,7 @@ jobs:
         # was built and uploaded to TestPyPI, so that the tests are the compatible ones
         # to be run with the latest rc/rc/rc packges on TestPyPI.
         # This would be the last autobump-and-upload commit made on the rc branch.
-        git checkout v0.15.0-rc
+        git checkout v0.16.0-rc
         git checkout "$(git log -1 --author="ringo-but-quantum" --pretty=format:%H)"
 
     - name: Set up Python
@@ -72,8 +72,8 @@ jobs:
       run: |
         python3 --version | grep ${{ needs.constants.outputs.primary_python_version }}
         python3 -m pip install -r requirements.txt
-        # Temporary: only Classic Catalyst can use the Braket plugin.
-        if [ '${{ inputs.catalyst }}' != 'latest' ]; then
+        # Temporary: only Classic Catalyst (stable) can use the Braket plugin.
+        if [ '${{ inputs.catalyst }}' == 'stable' ]; then
           python3 -m pip install pennylane pennylane-lightning amazon-braket-pennylane-plugin
         fi
         echo "AWS_DEFAULT_REGION=us-east-1" >> $GITHUB_ENV
@@ -179,7 +179,7 @@ jobs:
         # The matrix installs PennyLane and Lightning separately.
         sudo apt-get update
         sudo apt-get install -y graphviz
-        pip install --extra-index-url https://test.pypi.org/simple/ pennylane-catalyst'>=0.15.0rc0,<=0.15.0'
+        pip install --extra-index-url https://test.pypi.org/simple/ pennylane-catalyst'>=0.16.0rc0,<=0.16.0'
 
     - name: Install PennyLane-Lightning (stable)
       if: ${{ inputs.lightning == 'stable' }}
@@ -200,8 +200,8 @@ jobs:
       if: ${{ inputs.lightning == 'release-candidate' }}
       run: |
         # Do not overwrite any dependencies, just fetch rc package from TestPyPI
-        pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane-lightning'>=0.45.0rc0,<=0.45.0'
-        pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane-lightning-kokkos'>=0.45.0rc0,<=0.45.0'
+        pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane-lightning'>=0.46.0rc0,<=0.46.0'
+        pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane-lightning-kokkos'>=0.46.0rc0,<=0.46.0'
 
     # PennyLane doesn't update its dev version number on every commit like Lightning, so we need to
     # force the package to be re-installed. First, handle potential dependency changes, then force
@@ -219,8 +219,12 @@ jobs:
     - name: Install PennyLane (release-candidate)
       if: ${{ inputs.pennylane == 'release-candidate' }}
       run: |
-        # Do not overwrite any dependencies, just fetch rc package from TestPyPI
-        pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane'>=0.45.0rc0,<=0.45.0'
+        # Catalyst no longer depends on PennyLane, so nothing else installs PennyLane2's
+        # dependencies. Resolve them from PyPI while keeping Catalyst and Lightning on their rcs.
+        pip install --extra-index-url https://test.pypi.org/simple/ \
+          pennylane2'>=2.0.0rc0,<=2.0.0' \
+          pennylane-catalyst'>=0.16.0rc0,<=0.16.0' \
+          pennylane-lightning'>=0.46.0rc0,<=0.46.0'
 
     - name: Run Frontend Tests
       run: |
