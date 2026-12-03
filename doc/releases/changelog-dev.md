@@ -200,6 +200,11 @@
 
 <h3>Improvements 🛠</h3>
 
+* Adds resource tracking functionality to arbitrary devices. `DeviceInitOp` now has an optional tracking
+  file attribute. When this attribute is present, the target device is wrapped in a new `TrackingQuantumDevice`
+  wrapper.
+  [(#3302)](https://github.com/PennyLaneAI/catalyst/pull/3302)
+
 * Operators whose operator-valued arguments share wires are now supported
   with `qjit`.
   [(#3470)](https://github.com/PennyLaneAI/catalyst/pull/3470)

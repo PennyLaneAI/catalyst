@@ -300,6 +300,7 @@ def handle_qnode(
             shots,
             auto_qubit_management=(device.wires is None),
             **_get_device_kwargs(device),
+            tracking_file=getattr(device, "tracking_file", None),
         )
 
         # https://github.com/PennyLaneAI/pennylane/pull/9248

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <chrono>
+#include <cmath>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -21,6 +22,30 @@
 #include "Utils.hpp"
 
 namespace Catalyst::Runtime {
+
+// Classify a PauliRot angle into its rotation kind.
+inline std::string classifyPauliRotAngle(double angle, const double tolerance = 1e-12) {
+    constexpr double PI = M_PI;
+
+    double modAngle = std::fmod(angle, 2 * PI);
+    double absAngle = std::abs(modAngle);
+    if (absAngle < tolerance || 2 * PI - absAngle < tolerance) {
+        return "PauliRot-identity";
+    }
+
+    constexpr double SPECIFIC_ANGLES[] = {PI, PI / 2, PI / 4};
+    constexpr int SPECIFIC_DENOMINATORS[] = {1, 2, 4};
+    for (int i = 0; i < 3; i++) {
+        if (std::abs(absAngle - SPECIFIC_ANGLES[i]) < tolerance) {
+            int denominator = SPECIFIC_DENOMINATORS[i];
+            if (denominator == 1) {
+                return "PauliRot-pi";
+            }
+            return "PauliRot-pi/" + std::to_string(SPECIFIC_DENOMINATORS[i]);
+        }
+    }
+    return "PauliRot-Phi";
+}
 
 /**
  * @brief A utility class for tracking quantum circuit resource usage including gate counts, wire
