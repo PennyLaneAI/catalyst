@@ -120,6 +120,14 @@ bool GpuRuntime::blueflame() const {
 #endif
 }
 
+bool GpuRuntime::shares_host_memory() const {
+    int ats = 0;
+    HIP_CHECK(hipDeviceGetAttribute(&ats, hipDeviceAttributePageableMemoryAccessUsesHostPageTables,
+                                    device_),
+              "hipDeviceGetAttribute(pageableMemoryAccessUsesHostPageTables)");
+    return ats != 0;
+}
+
 void *GpuRuntime::map_io(void *reg, std::size_t bytes) {
     TP_CHECK(!io_, "GpuRuntime: map_io maps one register range");
     const auto page = static_cast<std::uintptr_t>(::sysconf(_SC_PAGESIZE));

@@ -48,6 +48,8 @@ class GpuRuntime {
 
     /// Whether the device can copy a WQE to a NIC's BlueFlame register: NVIDIA, Hopper or later.
     bool blueflame() const;
+    /// Whether the device shares host memory coherently, as a GH200 does over NVLink-C2C.
+    bool shares_host_memory() const;
     /// A device pointer to `bytes` of a device's registers mapped at `reg`, such as a NIC's.
     void *map_io(void *reg, std::size_t bytes);
     /// Zero `bytes` at the device pointer `dev`, in stream order.

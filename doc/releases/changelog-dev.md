@@ -26,8 +26,11 @@
 
 * Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA GPU sends each reply
   itself through the NIC's BlueFlame register. `gpu_send=0` in the coprocessor's
-  config leaves the replies to the host.
+  config leaves the replies to the host. On a GPU that shares host memory, such as a GH200, the
+  NIC writes HSB's requests into the kernel's ring with relaxed ordering. With relaxed ordering
+  enabled on the NIC, they reach GPU memory sooner.
   [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
+  [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
 
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.

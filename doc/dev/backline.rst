@@ -425,7 +425,10 @@ and ``hsb_hwhs`` BL16 and CUQR frames.
     itself through the NIC's BlueFlame register when the payloads are 8 B. It writes only that
     register, not the send queue buffer and doorbell record that libmlx5 also writes, so it needs
     one request in flight at a time, as ``hsb_hwhs`` sends them. ``gpu_send=0`` in the
-    coprocessor's config leaves the replies to the host.
+    coprocessor's config leaves the replies to the host. On a GPU that shares host memory, such as
+    a GH200, the ``gpu_verbs`` ring asks the NIC for relaxed-ordered writes of HSB's requests.
+    Enable relaxed ordering on the NIC (``setpci -s <bdf> CAP_EXP+8.w=0010:0010``) for them to
+    reach GPU memory sooner.
 ``balboa_hwhs``
     The BALBOA image, with ETH Zurich's `BALBOA`_ as the network IP core.
     In the coprocessor's config, set ``peer=balboa`` and set ``gid=`` to the RoCE v2 GID of its

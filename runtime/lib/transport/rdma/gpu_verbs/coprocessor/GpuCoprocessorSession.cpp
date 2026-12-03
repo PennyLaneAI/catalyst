@@ -63,8 +63,13 @@ MemRegion GpuCoprocessorSession::alloc_memory(std::size_t size, MemKind kind) {
     // The peer writes a ring of frames into the region, which may be larger than asked for. It
     // comes zeroed, so no stale seq looks like a request.
     hbm_ = gpu_.alloc_hbm_ring(std::max(size, ring_.region_bytes()));
+    // HSB sends each request in one 64 B write, so relaxed ordering cannot expose half a frame. It
+    // pays off where the NIC reaches GPU memory through the CPU, over a GH200's NVLink-C2C.
+    const MemAccess access = link_->peer() == Peer::HSB && gpu_.shares_host_memory()
+                                 ? MemAccess::REMOTE_WRITE | MemAccess::RELAXED_ORDERING
+                                 : MemAccess::REMOTE_WRITE;
     hbm_ring_.emplace(link_->pd(), /*offset=*/std::uint64_t{0}, hbm_.size,
-                      link_->ring_iova(hbm_.ptr), hbm_.dmabuf_fd, MemAccess::REMOTE_WRITE);
+                      link_->ring_iova(hbm_.ptr), hbm_.dmabuf_fd, access);
     ::close(hbm_.dmabuf_fd); // MR holds its own reference
     hbm_.dmabuf_fd = -1;
     return MemRegion{
