@@ -415,7 +415,9 @@ and ``hsb_hwhs`` BL16 and CUQR frames.
 ``hsb_hwhs``
     The HSB image, with NVIDIA's `Holoscan Sensor Bridge`_ as the network IP core.
     In the coprocessor's config, set ``peer=hsb`` and set ``gid=`` to the RoCE v2 GID of its IPv4
-    address.
+    address. A coprocessor that polls the ring takes a request once its seq (BL16's ``seq_num``,
+    CUQR's ``request_id``, at byte 12) changes, though a CUQR payload lies after it. That relies on
+    HSB writing each frame in one 64 B write into a 128 B slot, which lands whole as one cache line.
 ``balboa_hwhs``
     The BALBOA image, with ETH Zurich's `BALBOA`_ as the network IP core.
     In the coprocessor's config, set ``peer=balboa`` and set ``gid=`` to the RoCE v2 GID of its

@@ -61,7 +61,9 @@
 #define CATALYST_TRANSPORT_FRAME_BLV (1u << 1)  // variable length: 32 B header, payload, completion
 #define CATALYST_TRANSPORT_FRAME_CUQR (1u << 2) // cudaq-realtime's RPCHeader/RPCResponse
 // CatalystTransportCaps::ordering
-#define CATALYST_TRANSPORT_ORDER_IN_ORDER 0u // a payload lands before the word written after it
+// IN_ORDER: a payload lands before the word written after it, and a frame written in one 64 B
+// write, as HSB writes it, lands whole.
+#define CATALYST_TRANSPORT_ORDER_IN_ORDER 0u
 // CatalystTransportCaps::mem_kinds and ::conventions, e.g. CATALYST_TRANSPORT_MEM_BIT(CpuRam).
 #define CATALYST_TRANSPORT_MEM_BIT(KIND)                                                           \
     (1u << static_cast<unsigned>(catalyst::transport::MemKind::KIND))
