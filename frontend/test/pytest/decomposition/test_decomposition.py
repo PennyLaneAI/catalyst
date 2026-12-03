@@ -17,9 +17,10 @@
 import hashlib
 import json
 
+import jax
 import jax.numpy as jnp
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from jax.core import ShapedArray
 from operator2_dummy_gates import (
@@ -40,18 +41,18 @@ from operator2_dummy_gates import (
     TestQubitUnitary,
     hybrid_op_args_decomp,
 )
-from pennylane import qnode
-from pennylane.core.operator import abstractify
-from pennylane.decomposition import (
+from pennylane2 import qnode
+from pennylane2.core.operator import abstractify
+from pennylane2.decomposition import (
     add_decomps,
     local_decomps,
     register_condition,
     register_resources,
 )
-from pennylane.ops.op_math.adjoint2 import Adjoint2
-from pennylane.ops.op_math.controlled2 import ControlledOp2
-from pennylane.typing import Bool, Complex, Float, Int, Wire
-from pennylane.wires import Wires
+from pennylane2.ops.op_math.adjoint2 import Adjoint2
+from pennylane2.ops.op_math.controlled2 import ControlledOp2
+from pennylane2.typing import Bool, Complex, Float, Int, Wire
+from pennylane2.wires import Wires
 
 from catalyst import qjit
 from catalyst.compiler import _quantum_opt
@@ -99,6 +100,8 @@ from catalyst.passes import graph_decomposition
 from catalyst.utils.exceptions import CompileError
 from catalyst.utils.runtime_environment import get_precompiled_manifest_path
 
+Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
+
 
 class TestGenericUtilities:
     """Tests for common decomposition rule lowering utilities."""
@@ -132,8 +135,8 @@ class TestGenericUtilities:
             "reg2": jnp.array([3, 4]),
             "empty_reg": jnp.array([], dtype=int),
             "reg1": jnp.array([0, 1, 2]),
-            "z": jnp.array(12.0),
-            "a": jnp.array(11.0),
+            "z": jnp.array([12.0, 13.0], dtype=jnp.float32),
+            "a": jnp.array(11.0j, dtype=jnp.complex64),
         }
         dynamic_shape = {"z": None, "a": None}
         wire_lens = {"reg2": 2, "empty_reg": 0, "reg1": 3}
@@ -151,13 +154,14 @@ class TestGenericUtilities:
         )
         operands = rule_call_operands(trace_inputs)
 
-        assert len(operands) == 6
-        np.testing.assert_array_equal(operands[0], 10.0)
-        np.testing.assert_array_equal(operands[1], 12.0)
-        np.testing.assert_array_equal(operands[2], 11.0)
-        np.testing.assert_array_equal(operands[3], [3, 4, 0, 1, 2])
-        np.testing.assert_array_equal(operands[4], [5, 6])
-        np.testing.assert_array_equal(operands[5], [True, False])
+        assert operands == [
+            jax.ShapeDtypeStruct((), jnp.float64),
+            jax.ShapeDtypeStruct((2,), jnp.float32),
+            jax.ShapeDtypeStruct((), jnp.complex64),
+            jax.ShapeDtypeStruct((5,), jnp.int64),
+            jax.ShapeDtypeStruct((2,), jnp.int64),
+            jax.ShapeDtypeStruct((2,), jnp.bool_),
+        ]
 
     def test_rule_call_operands_preserves_hybrid_leaf_order(self):
         """Hybrid leaves follow parameters and precede the base wires and control operands."""
@@ -173,15 +177,35 @@ class TestGenericUtilities:
 
         operands = rule_call_operands(trace_inputs)
 
-        assert len(operands) == 6
-        np.testing.assert_array_equal(operands[0], 0.25)
-        np.testing.assert_array_equal(operands[1], [3.0, 4.0])
-        np.testing.assert_array_equal(operands[2], [[5.0, 6.0], [7.0, 8.0]])
-        np.testing.assert_array_equal(operands[3], [0, 1])
-        np.testing.assert_array_equal(operands[4], [2])
-        np.testing.assert_array_equal(operands[5], [False])
+        assert operands == [
+            jax.ShapeDtypeStruct((), jnp.float64),
+            jax.ShapeDtypeStruct((2,), jnp.float64),
+            jax.ShapeDtypeStruct((2, 2), jnp.float64),
+            jax.ShapeDtypeStruct((2,), jnp.int64),
+            jax.ShapeDtypeStruct((1,), jnp.int64),
+            jax.ShapeDtypeStruct((1,), jnp.bool_),
+        ]
 
-    def test_rule_operands_without_wires_or_controls(self):
+    @pytest.mark.parametrize("x64", [False, True])
+    def test_rule_call_operands_promotes_wire_dtype(self, x64):
+        """Grouped wire descriptors preserve concatenation's integer promotion."""
+        with jax.experimental.enable_x64(x64):
+            trace_inputs = RuleTraceInputs(
+                call_args=(),
+                call_kwargs={
+                    "wires": jnp.array([0, 1], dtype=jnp.int16),
+                    "work_wires": jnp.array([2], dtype=int),
+                },
+                kwarg_names=["wires", "work_wires"],
+                wire_lens={"wires": 2, "work_wires": 1},
+            )
+
+            assert rule_call_operands(trace_inputs) == [
+                jax.ShapeDtypeStruct((3,), jnp.int64 if x64 else jnp.int32)
+            ]
+
+    @pytest.mark.parametrize("x64", [False, True])
+    def test_rule_operands_without_wires_or_controls(self, x64):
         """A parameter-only rule retains an empty wire operand and reconstructs without controls."""
         trace_inputs = RuleTraceInputs(
             call_args=(np.float64(0.5),),
@@ -190,15 +214,20 @@ class TestGenericUtilities:
             wire_lens={},
         )
 
-        operands = rule_call_operands(trace_inputs)
+        with jax.experimental.enable_x64(x64):
+            operands = rule_call_operands(trace_inputs)
+            assert operands == [
+                jax.ShapeDtypeStruct((), np.float64),
+                jax.ShapeDtypeStruct((0,), jnp.int64 if x64 else jnp.int32),
+            ]
 
-        assert len(operands) == 2
-        np.testing.assert_array_equal(operands[0], 0.5)
-        assert operands[1].shape == (0,)
-
-        args, kwargs, ctrl_wires, ctrl_values, work_wires = unpack_rule_operands(
-            operands, n_params=1, kwarg_names=[], wire_lens={}, has_ctrl_wires=False
-        )
+            args, kwargs, ctrl_wires, ctrl_values, work_wires = unpack_rule_operands(
+                (np.float64(0.5), jnp.array([], dtype=int)),
+                n_params=1,
+                kwarg_names=[],
+                wire_lens={},
+                has_ctrl_wires=False,
+            )
 
         assert len(args) == 1
         np.testing.assert_array_equal(args[0], 0.5)
@@ -250,11 +279,19 @@ class TestGenericUtilities:
                 ctrl_values=jnp.array([True, False]),
             )
         )
-        assert len(operands) == 3
-        np.testing.assert_array_equal(operands[0], [0, 3])
+        assert operands == [
+            jax.ShapeDtypeStruct((2,), jnp.int64),
+            jax.ShapeDtypeStruct((2,), jnp.int64),
+            jax.ShapeDtypeStruct((2,), jnp.bool_),
+        ]
 
-        _, kwargs, ctrl_wires, ctrl_values, work_wires = unpack_rule_operands(
-            operands, 0, kwarg_names, wire_lens, has_ctrl_wires=True
+        @jax.jit
+        def unpack(*args):
+            return unpack_rule_operands(args, 0, kwarg_names, wire_lens, has_ctrl_wires=True)
+
+        compiled = unpack.lower(*operands).compile()
+        _, kwargs, ctrl_wires, ctrl_values, work_wires = compiled(
+            jnp.array([0, 3]), jnp.array([1, 2]), jnp.array([True, False])
         )
 
         np.testing.assert_array_equal(kwargs["wires"], [0])
@@ -797,7 +834,7 @@ class TestGenericUtilities:
         mock_decomp.get_work_wire_spec.return_value.total = 0
         mock_decomp.compute_resources.side_effect = ValueError("Fake Resource Related Error")
 
-        mocker.patch("pennylane.decomposition.list_decomps", return_value=[mock_decomp])
+        mocker.patch("pennylane2.decomposition.list_decomps", return_value=[mock_decomp])
 
         with pytest.warns(RuleLoweringWarning, match="Failed to get resources"):
             res = compile_on_demand_decomposition_rules(
@@ -823,7 +860,7 @@ class TestGenericUtilities:
             lambda *, wires, a, b, thing: a and b == 3.14 and thing == "string"
         )
 
-        mocker.patch("pennylane.decomposition.list_decomps", return_value=[mock_decomp])
+        mocker.patch("pennylane2.decomposition.list_decomps", return_value=[mock_decomp])
 
         res = compile_on_demand_decomposition_rules(
             [
@@ -1006,7 +1043,7 @@ class TestPrecompiled:
     def test_precompile_writes_hash_to_manifest(self, mocker, tmp_path):
         """The manifest contains the hash of the associated bytecode."""
         # this test doesn't need any actual rules
-        mocker.patch("pennylane.decomposition.signature_registry", return_value={})
+        mocker.patch("pennylane2.decomposition.signature_registry", return_value={})
         compiler = mocker.patch(
             "catalyst.decomposition.precompile_decomposition_rules._quantum_opt",
             return_value=b"bytecode",
@@ -1032,7 +1069,7 @@ class TestPrecompiled:
             raise RuntimeError("intentional capture failure")
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "rules.mlirbc"
@@ -1060,7 +1097,7 @@ class TestPrecompiled:
             raise RuntimeError("intentional capture failure")
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "rules.mlirbc"
@@ -1095,7 +1132,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
 
@@ -1141,7 +1178,7 @@ class TestPrecompiled:
             ((SerializedGraphOpID("SingleParam{x:[tensor<f64>]}{reg:1}{}"), 1),),
         )
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         load_cache = mocker.patch(
@@ -1172,7 +1209,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "bytecode.mlirbc"
@@ -1207,7 +1244,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "bytecode.mlirbc"
@@ -1268,7 +1305,7 @@ class TestStandaloneCompilation:
             )
 
         mocker.patch(
-            "pennylane.decomposition.list_decomps",
+            "pennylane2.decomposition.list_decomps",
             side_effect=AssertionError("Compilation must consume the prepared rules"),
         )
         rule_string = str(capture_target(target_spec))
@@ -2531,7 +2568,7 @@ class TestSymbolicRules:
     def test_controlled_rule_is_wired_up_correctly(self):
         """Test a rule registered on ``C(op)`` acts on the wires it was given by executing it."""
 
-        class CtrlWired(qp.core.Operator2):
+        class CtrlWired(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2770,7 +2807,7 @@ class TestSymbolicRules:
         """Test a rule registered on ``C(op)`` and lowered for several controls is given all of
         them by executing it and the op must fire only when every control is on."""
 
-        class MultiCtrlWired(qp.core.Operator2):
+        class MultiCtrlWired(Operator):
             """An operator whose controlled form is a Toffoli onto its wire."""
 
             def __init__(self, wires):
@@ -2810,7 +2847,7 @@ class TestSymbolicRules:
         """Test an operator with a zero control value decomposes to the right state, when
         the rule is natively registered on C(gate)"""
 
-        class ZeroCtrl(qp.core.Operator2):
+        class ZeroCtrl(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2848,7 +2885,7 @@ class TestSymbolicRules:
         """Test an operator with a zero control value decomposes to the right state, when
         the rule is registered on the base op and the control variant rule is synthesized."""
 
-        class ZeroCtrl(qp.core.Operator2):
+        class ZeroCtrl(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2908,7 +2945,7 @@ class TestSymbolicRules:
         wires.
         """
 
-        class DisjointRegisters(qp.core.Operator2):
+        class DisjointRegisters(Operator):
             """An operator that rejects overlapping registers, as QROM does."""
 
             wire_argnames = ("control", "target")
@@ -3309,7 +3346,7 @@ class TestVerboseSolution:
     def _compile(verbose):
         """Compile, all the way to a binary, a circuit whose operator decomposes into Hadamard."""
 
-        class DecomposesToH(qp.core.Operator2):
+        class DecomposesToH(Operator):
             """An operator whose only rule produces a Hadamard."""
 
             def __init__(self, wires):
@@ -3404,15 +3441,15 @@ def test_cyclic_decompositions_find_cheapest_solution(reverse):
     Both root orders should use the cheaper exit through A.
     """
 
-    class A(qp.core.Operator2):
+    class A(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 
-    class B(qp.core.Operator2):
+    class B(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 
-    class Target(qp.core.Operator2):
+    class Target(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 

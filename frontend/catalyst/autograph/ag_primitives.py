@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterator, SupportsIndex, Tuple, Union
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from malt.core import config as ag_config
 from malt.impl import api as ag_api
 from malt.impl.api import converted_call as ag_converted_call
@@ -41,6 +41,8 @@ from catalyst.tracing.contexts import EvaluationContext
 from catalyst.utils.callables import CatalystCallable
 from catalyst.utils.exceptions import AutoGraphError
 from catalyst.utils.patching import Patcher
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 __all__ = [
     "if_stmt",
@@ -501,7 +503,7 @@ def get_source_code_info(tb_frame):
 # issues such as always tracing through code that should only be executed conditionally. We might
 # have to be even more restrictive in the future to prevent issues if necessary.
 module_allowlist = (
-    ag_config.DoNotConvert("pennylane"),
+    ag_config.DoNotConvert("pennylane2"),
     ag_config.DoNotConvert("catalyst"),
     ag_config.DoNotConvert("autoray"),
     ag_config.DoNotConvert("numpy"),
@@ -551,7 +553,7 @@ def converted_call(fn, args, kwargs, caller_fn_scope=None, options=None):
                 raise ValueError(f"{fn.__name__} requires at least one argument")
 
             # If first argument is already an operator, pass it through directly
-            if isinstance(args[0], qp.operation.Operator):
+            if isinstance(args[0], LegacyOperator):
                 return ag_converted_call(fn, args, kwargs, caller_fn_scope, options)
 
             # Otherwise, handle the callable case
