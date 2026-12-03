@@ -200,6 +200,10 @@
 
 <h3>Improvements 🛠</h3>
 
+* The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
+  issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
+  [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+
 * Operators whose operator-valued arguments share wires are now supported
   with `qjit`.
   [(#3470)](https://github.com/PennyLaneAI/catalyst/pull/3470)
@@ -894,10 +898,20 @@
 
 <h3>Breaking changes 💔</h3>
 
+* Catalyst no longer installs PennyLane or Lightning automatically. Use a compatible PennyLane
+  release that includes Catalyst and an execution backend. For development, `make frontend`
+  installs the versions pinned in `.dep-versions` alongside the Catalyst checkout. The current
+  Python frontend still requires PennyLane.
+  [(#3514)](https://github.com/PennyLaneAI/catalyst/pull/3514)
+
+* Development builds now require PennyLane2. Use `import pennylane2 as qp`;
+  the `catalyst` import and package version scheme remain unchanged.
+  These builds no longer support Classic PennyLane.
+  [(#3505)](https://github.com/PennyLaneAI/catalyst/pull/3505)
+
 * Captured operators now use PennyLane's `Operator` class, formerly named `Operator2`, while
   the legacy operation class is named `LegacyOperator`.
   [(#3524)](https://github.com/PennyLaneAI/catalyst/pull/3524)
-
 * Catalyst now provides its own :func:`~.polynomial_extrapolate` and
   :func:`~.exponential_extrapolate` functions for use with :func:`~.mitigate_with_zne`, replacing
   ``pennylane.noise.poly_extrapolate`` and ``pennylane.noise.exponential_extrapolate``, which has been removed from PennyLane.
@@ -1013,6 +1027,11 @@
 <h3>Deprecations 👋</h3>
 
 <h3>Bug fixes 🐛</h3>
+
+* Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
+  `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
+  rejects such a decode with an error.
+  [(#3456)](https://github.com/PennyLaneAI/catalyst/pull/3456)
 
 * The `catalyst.debug.instrumentation` console output lines up in columns again, and the compiler
   now reports CPU times. Lines printed by the frontend and by the compiler use the same column
@@ -1564,14 +1583,14 @@
   to project those resource counts in the target gate-set for `qp.estimate(..., target=gate_set)`.
   [(#3351)](https://github.com/PennyLaneAI/catalyst/pull/3351)
 
-* A generic mid-circuit measurement operator with classical results: `MeasurementOp` has been added to 
+* A generic mid-circuit measurement operator with classical results: `MeasurementOp` has been added to
   the `quantum` and `qref` dialects that support qubit and register modes, as well as static and dynamic data. Terminal circuit
   result extraction operators implement the `TerminalMeasurement` instead.
   [(#3439)](https://github.com/PennyLaneAI/catalyst/pull/3439)
   - `qp.pauli_measure` and `qp.ops.PauliMeasure` bind to `MeasurementOp`, and `MeasurementOp` lowers
     into the PBC dialect via `to_ppr` or directly into the `PauliMeasure` QIR instruction.
     [(#3474)](https://github.com/PennyLaneAI/catalyst/pull/3474)
-  - `DecomposableGate` interface has been renamed to `DecomposableOp` interface, and does not inherit `QuantumGate`. It is a 
+  - `DecomposableGate` interface has been renamed to `DecomposableOp` interface, and does not inherit `QuantumGate`. It is a
     generic interface to register operations to the graph solver. `MeasurementOp` implements the `DecomposableOp` interface.
     [(3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 

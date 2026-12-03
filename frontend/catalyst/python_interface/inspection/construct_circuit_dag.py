@@ -20,14 +20,14 @@ from enum import Enum, auto
 from functools import singledispatch, singledispatchmethod
 from typing import Sequence
 
-import pennylane as qp
-from pennylane.measurements import (
+import pennylane2 as qp
+from pennylane2.measurements import (
     ExpectationMP,
     MeasurementProcess,
     ProbabilityMP,
     VarianceMP,
 )
-from pennylane.ops import GlobalPhase
+from pennylane2.ops import GlobalPhase
 from xdsl.dialects import builtin, func, scf
 from xdsl.ir import Block, Operation, Region
 

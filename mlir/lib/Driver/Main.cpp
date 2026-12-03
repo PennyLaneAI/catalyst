@@ -40,6 +40,7 @@
 #include "stablehlo/transforms/optimization/Passes.h"
 
 #include "Catalyst/Transforms/BufferizableOpInterfaceImpl.h"
+#include "Catalyst/Utils/BugReport.h"
 #include "Driver/CatalystLLVMTarget.h"
 #include "Driver/CompilerDriver.h"
 #include "Driver/HighResolutionOutputStrategy.h"
@@ -294,6 +295,8 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
 }
 
 int QuantumDriverMainFromCL(int argc, char **argv) {
+    catalyst::configureBugReportMsg();
+
     namespace cl = llvm::cl;
     // Command-line options
 

@@ -19,9 +19,9 @@ import hashlib
 from functools import singledispatch
 from typing import Any
 
-import pennylane as qp
-from pennylane.pytrees import PyTreeStructure
-from pennylane.wires import AbstractQubit
+import pennylane2 as qp
+from pennylane2.pytrees import PyTreeStructure
+from pennylane2.wires import AbstractQubit
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 

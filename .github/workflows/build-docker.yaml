@@ -144,7 +144,7 @@ jobs:
       - name: Test
         run: |
           docker run --rm -i pennylaneai/pennylane:${{ needs.resolve.outputs.tag }} python - <<'EOF'
-          import pennylane as qp
+          import pennylane2 as qp
           qp.about()
           for dev in ["lightning.qubit", "lightning.kokkos"]:
               @qp.qjit

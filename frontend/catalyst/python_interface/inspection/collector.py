@@ -16,9 +16,9 @@ which collects and maps PennyLane operations and measurements from xDSL."""
 
 from functools import singledispatchmethod
 
-import pennylane as qp
+import pennylane2 as qp
 import xdsl
-from pennylane.measurements import MeasurementProcess
+from pennylane2.measurements import MeasurementProcess
 from xdsl.dialects import builtin, func
 from xdsl.ir import SSAValue
 
