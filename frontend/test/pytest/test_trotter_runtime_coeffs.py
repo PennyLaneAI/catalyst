@@ -109,8 +109,8 @@ class TestRuntimeCoefficientTrotter:
         dev = qp.device(backend, wires=N_QUBITS + N_EST)
         coeffs = jnp.array(COEFFS)
 
-        dyn = qjit(make_qpe(dev, runtime=True), capture=True)(coeffs)
-        fixed = qjit(make_qpe(dev, runtime=False), capture=True)(coeffs)
+        dyn = qjit(make_qpe(dev, runtime=True))(coeffs)
+        fixed = qjit(make_qpe(dev, runtime=False))(coeffs)
 
         assert np.allclose(np.asarray(dyn), np.asarray(fixed), atol=1e-9)
 
