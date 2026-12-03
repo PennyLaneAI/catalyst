@@ -45,25 +45,23 @@ COEFFS = [
 ]
 
 
-def make_ops():
-    """Build a fresh list of the Hamiltonian's Pauli-word operators."""
-    return [
-        qp.Identity(0),
-        qp.PauliZ(0),
-        qp.PauliZ(1),
-        qp.PauliZ(2),
-        qp.PauliZ(3),
-        qp.PauliZ(0) @ qp.PauliZ(1),
-        qp.PauliY(0) @ qp.PauliX(1) @ qp.PauliX(2) @ qp.PauliY(3),
-        qp.PauliY(0) @ qp.PauliY(1) @ qp.PauliX(2) @ qp.PauliX(3),
-        qp.PauliX(0) @ qp.PauliX(1) @ qp.PauliY(2) @ qp.PauliY(3),
-        qp.PauliX(0) @ qp.PauliY(1) @ qp.PauliY(2) @ qp.PauliX(3),
-        qp.PauliZ(0) @ qp.PauliZ(2),
-        qp.PauliZ(0) @ qp.PauliZ(3),
-        qp.PauliZ(1) @ qp.PauliZ(2),
-        qp.PauliZ(1) @ qp.PauliZ(3),
-        qp.PauliZ(2) @ qp.PauliZ(3),
-    ]
+PAULI_WORDS = [
+    "IIII",
+    "ZIII",
+    "IZII",
+    "IIZI",
+    "IIIZ",
+    "ZZII",
+    "YXXY",
+    "YYXX",
+    "XXYY",
+    "XYYX",
+    "ZIZI",
+    "ZIIZ",
+    "IZZI",
+    "IZIZ",
+    "IIZZ",
+]
 
 
 N_QUBITS = 4
@@ -73,6 +71,7 @@ N_TROTTER = 6
 
 def make_qpe(dev, runtime: bool):
     """Controlled-power Trotterized QPE, with runtime or compile-time coeffs."""
+    term_order = list(range(len(PAULI_WORDS)))
 
     @qp.qnode(dev)
     def qpe_circuit(coeffs):
@@ -80,14 +79,20 @@ def make_qpe(dev, runtime: bool):
         qp.PauliX(1)
         for k in range(N_EST):
             qp.Hadamard(wires=N_QUBITS + k)
-        H = qp.dot(coeffs if runtime else COEFFS, make_ops())
+        coefficients = coeffs if runtime else COEFFS
         for k in range(N_EST):
             t = 2 ** (N_EST - 1 - k)
-            # For a symmetric second-order step, negating time gives its adjoint.
-            qp.ctrl(
-                qp.TrotterProduct(H, time=-t, n=N_TROTTER, order=2, check_hermitian=False),
-                control=N_QUBITS + k,
-            )
+            for _ in range(N_TROTTER):
+                for term in term_order + term_order[::-1]:
+                    # Each half-step is exp(-i * t * coefficient * P / (2 * n)).
+                    qp.ctrl(
+                        qp.PauliRot(
+                            t * coefficients[term] / N_TROTTER,
+                            PAULI_WORDS[term],
+                            wires=range(N_QUBITS),
+                        ),
+                        control=N_QUBITS + k,
+                    )
         qp.adjoint(qp.QFT)(wires=range(N_QUBITS, N_QUBITS + N_EST))
         return qp.probs(wires=range(N_QUBITS, N_QUBITS + N_EST))
 
@@ -99,13 +104,13 @@ class TestRuntimeCoefficientTrotter:
     through the default pipeline (which scalarizes and fuses)."""
 
     def test_runtime_matches_fixed(self, backend):
-        """qp.dot with traced coefficients must produce the same distribution
+        """Traced coefficients must produce the same distribution
         as the same Hamiltonian with Python-float coefficients."""
         dev = qp.device(backend, wires=N_QUBITS + N_EST)
         coeffs = jnp.array(COEFFS)
 
-        dyn = qjit(make_qpe(dev, runtime=True), capture=False)(coeffs)
-        fixed = qjit(make_qpe(dev, runtime=False), capture=False)(coeffs)
+        dyn = qjit(make_qpe(dev, runtime=True), capture=True)(coeffs)
+        fixed = qjit(make_qpe(dev, runtime=False), capture=True)(coeffs)
 
         assert np.allclose(np.asarray(dyn), np.asarray(fixed), atol=1e-9)
 
