@@ -206,7 +206,7 @@ bool RcLink::arrived(std::uint32_t &slot) {
     TP_CHECK(wc.status == IBV_WC_SUCCESS && wc.opcode == IBV_WC_RECV_RDMA_WITH_IMM,
              "%s: receive completion %s, opcode %d", backend_, ibv_wc_status_str(wc.status),
              wc.opcode);
-    slot = frame::cuqr_slot(ntohl(wc.imm_data)) & (ring_.slots - 1);
+    slot = frame::imm_slot(ntohl(wc.imm_data)) & (ring_.slots - 1);
     post_recv();
     return true;
 }

@@ -261,6 +261,7 @@ TEST_CASE("CUQR frames are byte-identical to cudaq-realtime's RPCHeader and RPCR
     CHECK(std::memcmp(slot.data(), &err, sizeof(err)) == 0);
     frame::FrameView v;
     REQUIRE(frame::poll(ring, slot.data(), 1, v));
+    CHECK(v.reply);
     CHECK(v.status == 1);
     CHECK(v.len == 0);
 }
@@ -276,6 +277,8 @@ TEST_CASE("a CUQR request_id is opaque: poll decodes whatever the peer sent") {
     CHECK(v.fn_id == 9);
     CHECK(v.len == 8);
     CHECK(v.request_id == 0xDEADBEEFu);
+    CHECK(v.seq == 0xDEADBEEFu); // what the sender stamped
+    CHECK_FALSE(v.reply);
     CHECK(v.t_ptp_ns == 77);
     CHECK(v.data == slot.data() + 24);
 }
@@ -292,6 +295,27 @@ TEST_CASE("a CUQR slot without a valid frame is not decoded, so it can be droppe
     CHECK_FALSE(frame::poll(ring, slot.data(), 1, v));
 }
 
+TEST_CASE("each layout tells a transport how it arrives, where its seq is and what it carries") {
+    namespace frame = catalyst::transport::common::frame;
+    using frame::Mode;
+    STATIC_REQUIRE(!frame::signaled(Mode::BL16));
+    STATIC_REQUIRE(!frame::signaled(Mode::BLV));
+    STATIC_REQUIRE(frame::signaled(Mode::CUQR));
+    // HSB's engine stamps one offset for every layout it carries.
+    STATIC_REQUIRE(frame::seq_offset(Mode::BL16) == 12);
+    STATIC_REQUIRE(frame::seq_offset(Mode::BLV) == 12);
+    STATIC_REQUIRE(frame::seq_offset(Mode::CUQR) == 12);
+    STATIC_REQUIRE(frame::min_bytes(Mode::BL16) == 16);
+    STATIC_REQUIRE(frame::min_bytes(Mode::BLV) == 36);
+    STATIC_REQUIRE(frame::min_bytes(Mode::CUQR) == 24);
+    // What one 64 B beat carries, as HSB sends it.
+    STATIC_REQUIRE(frame::capacity(Mode::BL16, 64) == 8);
+    STATIC_REQUIRE(frame::capacity(Mode::BLV, 64) == 28);
+    STATIC_REQUIRE(frame::capacity(Mode::CUQR, 64) == 40);
+    STATIC_REQUIRE(frame::has_status(Mode::CUQR));
+    STATIC_REQUIRE(!frame::has_status(Mode::BLV));
+}
+
 TEST_CASE("a CUQR ring has at most 4096 slots, which the immediate's low 12 bits name") {
     namespace frame = catalyst::transport::common::frame;
     CHECK(frame::geometry_from_config("frame=cuqr;frame_payload=100").stride == 128); // 24 + 100
@@ -299,5 +323,5 @@ TEST_CASE("a CUQR ring has at most 4096 slots, which the immediate's low 12 bits
     CHECK_THROWS_WITH(frame::geometry_from_config("frame=cuqr;frame_slots=8192"),
                       Catch::Matchers::ContainsSubstring("at most 4096 slots"));
     // HSB puts its PSN above the slot: imm = {psn[19:0], slot[11:0]}.
-    CHECK(frame::cuqr_slot((0xABCDEu << 12) | 0x123u) == 0x123u);
+    CHECK(frame::imm_slot((0xABCDEu << 12) | 0x123u) == 0x123u);
 }
