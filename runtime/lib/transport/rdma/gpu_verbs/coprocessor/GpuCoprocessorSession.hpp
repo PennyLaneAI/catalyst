@@ -45,7 +45,8 @@ class GpuCoprocessorSession final : public CoprocessorSession {
     /// Facing a catalyst controller over RC, with `ring` the frames both ends agree on.
     GpuCoprocessorSession(std::string dev, int gid_idx, int gpu_device,
                           common::frame::RingGeometry ring = common::frame::BL16_RING);
-    /// Facing the peer `link` connects to (common::make_coprocessor_link, with FWD_QP_SHAPE).
+    /// Facing the peer `link` connects to (common::make_coprocessor_link, with FWD_QP_SHAPE, and
+    /// hsb_imm=1 for CUQR from HSB).
     GpuCoprocessorSession(int gpu_device, std::unique_ptr<common::PeerLink> link);
     ~GpuCoprocessorSession() override { stop(); }
 

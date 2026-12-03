@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "BalboaLink.hpp"
@@ -38,7 +39,10 @@ CpuCoprocessorSession::CpuCoprocessorSession(std::string dev, int gid_idx, frame
                                                      RcLink::Side::Coprocessor, ring)) {}
 
 CpuCoprocessorSession::CpuCoprocessorSession(std::unique_ptr<PeerLink> link)
-    : link_(std::move(link)), ring_(link_->ring()) {}
+    : link_(std::move(link)), ring_(link_->ring()) {
+    TP_CHECK(link_->peer() != Peer::HSB || !static_cast<const HsbLink &>(*link_).signaled(),
+             "cpu_verbs: the session polls HSB's requests, so its config cannot set hsb_imm=1");
+}
 
 int CpuCoprocessorSession::connect(const ConnectInfo &info) {
     link_->connect(info);
@@ -145,11 +149,19 @@ void CpuCoprocessorSession::run(std::stop_token st) {
     switch (link_->peer()) {
     case Peer::CATALYST: // BL16, BLV and CUQR
         CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
-    case Peer::HSB: // BL16
+    case Peer::HSB: // BL16 and CUQR, both polled
+        if (ring_.mode == frame::Mode::CUQR) {
+            return serve<frame::Mode::CUQR>(static_cast<HsbLink &>(*link_), st);
+        }
         return serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
     case Peer::BALBOA: // BL16
         return serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
     }
+}
+
+// Whether the link reports each request's arrival.
+template <frame::Mode M, class Link> constexpr bool signaled() {
+    return frame::signaled(M) && !std::is_same_v<Link, HsbLink>;
 }
 
 // The next request, if one has arrived, decoded into `r`; r.seq is the seq to reply with. Polled
@@ -159,7 +171,7 @@ void CpuCoprocessorSession::run(std::stop_token st) {
 template <frame::Mode M, class Link>
 bool CpuCoprocessorSession::next_request(Link &link, std::uint64_t &slot, std::uint32_t &expect,
                                          frame::FrameView &r) {
-    if constexpr (frame::signaled(M)) {
+    if constexpr (signaled<M, Link>()) {
         std::uint32_t landed = 0;
         if (!link.arrived(landed) ||
             !frame::poll<M>(ring_, ring_buf_ + std::size_t{landed} * ring_.stride, 0, r) ||
@@ -189,7 +201,7 @@ template <frame::Mode M, class Link>
 void CpuCoprocessorSession::serve(Link &link, std::stop_token st) {
     const std::size_t cap = link.template reply_capacity<M>();
     // A completion queue is slower to poll than the ring, so check `st` every fewer spins.
-    constexpr std::uint64_t stop_mask = frame::signaled(M) ? CQ_STOP_CHECK_MASK : STOP_CHECK_MASK;
+    constexpr std::uint64_t stop_mask = signaled<M, Link>() ? CQ_STOP_CHECK_MASK : STOP_CHECK_MASK;
     std::uint64_t slot = 0;   // polled: the slot polled next
     std::uint32_t expect = 1; // polled: the lowest seq to take
     for (std::uint64_t spin = 0;; ++spin) {

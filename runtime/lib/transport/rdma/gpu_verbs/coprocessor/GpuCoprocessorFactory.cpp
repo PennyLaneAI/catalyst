@@ -39,8 +39,10 @@ catalyst::transport::CoprocessorSession *make_gpu_coprocessor(const std::string 
     const int gpu_device = common::configparser::parse_optional_index(config, "gpu", 0);
     const int cpu = common::configparser::parse_optional_index(config, "cpu_pin", -1);
     const bool rt = common::configparser::parse_optional_index(config, "rt", 0) != 0;
+    // The host thread relays each CUQR arrival from HSB to the kernel, from the immediate's
+    // completion. The config's own hsb_imm comes later, so it wins.
     auto *session = new gpu_verbs::GpuCoprocessorSession(
-        gpu_device, common::make_coprocessor_link(config, "gpu_verbs",
+        gpu_device, common::make_coprocessor_link("hsb_imm=1;" + config, "gpu_verbs",
                                                   gpu_verbs::GpuCoprocessorSession::FWD_QP_SHAPE));
     session->set_thread_affinity(cpu, rt);
     return session;

@@ -2208,6 +2208,36 @@ class TestBackendRegistry:
         with pytest.raises(CompileError, match="64 B messages do not fit 'bl16' frames"):
             serialize_backline(self._with_frame("memcpy", "bl16", in_bytes=64))
 
+    def test_an_hsb_controller_carries_cuqr_frames_of_up_to_40_bytes(self, flat_lib_dir):
+        """hsb_hwhs sends each CUQR request as one 64 B beat, so 40 B of payload each way."""
+        flat_lib_dir(
+            "libcatalyst_transport_hsb_hwhs_controller.so",
+            "libcatalyst_transport_cpu_verbs_coprocessor.so",
+        )
+
+        def placement(in_bytes, config="frame=cuqr"):
+            return qp.Backline(
+                controller=_controller(
+                    hardware="fpga",
+                    backend="hsb_hwhs",
+                    init_args={"config": config},
+                    in_bytes=in_bytes,
+                ),
+                coprocessors=[_coproc("cop0", init_args={"config": "dev=mlx5_0;gid=3;peer=hsb"})],
+                transport="rdma",
+            ).placement
+
+        d = serialize_backline(placement(40))
+        assert d["controller"]["config"].endswith("frame=cuqr;frame_payload=40")
+        assert "peer=hsb;frame=cuqr;frame_payload=40" in d["coprocessors"][0]["config"]
+        with pytest.raises(ValueError, match="no transport backend"):
+            serialize_backline(placement(41))
+        with pytest.raises(
+            CompileError,
+            match="'hsb_hwhs' carries \\['bl16', 'cuqr'\\] frames.*set frame=cuqr .* 16 B messages",
+        ):
+            serialize_backline(placement(16, config=""))
+
     def test_the_launcher_abi_version_matches_the_runtime(self):
         """PennyLane reads the Python constant; the runtime enforces the C one."""
         header = Path(__file__).parents[3] / "runtime" / "include" / "TransportABI.h"

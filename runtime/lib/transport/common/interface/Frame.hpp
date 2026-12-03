@@ -97,7 +97,8 @@ inline constexpr std::size_t MIN_STRIDE = 64;
 
 // What a transport asks of a layout.
 
-/// Whether a frame comes by write with immediate rather than being polled: CUQR.
+/// Whether a frame has no word written last, so it comes by write with immediate unless its
+/// sender writes it whole: CUQR.
 constexpr bool signaled(Mode mode) { return mode == Mode::CUQR; }
 
 /// Whether a reply carries a status: CUQR.

@@ -42,7 +42,12 @@ GpuCoprocessorSession::GpuCoprocessorSession(std::string dev, int gid_idx, int g
                                                RcLink::Side::Coprocessor, ring, FWD_QP_SHAPE)) {}
 
 GpuCoprocessorSession::GpuCoprocessorSession(int gpu_device, std::unique_ptr<PeerLink> link)
-    : link_(std::move(link)), ring_(link_->ring()), gpu_(gpu_device) {}
+    : link_(std::move(link)), ring_(link_->ring()), gpu_(gpu_device) {
+    TP_CHECK(link_->peer() != Peer::HSB || ring_.mode != frame::Mode::CUQR ||
+                 static_cast<const HsbLink &>(*link_).signaled(),
+             "gpu_verbs: the host relays each CUQR request from HSB to the kernel, so its config "
+             "needs hsb_imm=1");
+}
 
 int GpuCoprocessorSession::connect(const ConnectInfo &info) {
     link_->connect(info);
@@ -93,7 +98,10 @@ void GpuCoprocessorSession::run(std::stop_token st) {
     switch (link_->peer()) {
     case Peer::CATALYST: // BL16, BLV and CUQR
         CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
-    case Peer::HSB: // BL16
+    case Peer::HSB: // BL16 polled, CUQR signaled
+        if (ring_.mode == frame::Mode::CUQR) {
+            return serve<frame::Mode::CUQR>(static_cast<HsbLink &>(*link_), st);
+        }
         return serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
     case Peer::BALBOA: // BL16
         return serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);

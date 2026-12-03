@@ -21,9 +21,13 @@
 #include <thread>
 #include <vector>
 
+#include "Context.hpp"
 #include "CpuControllerSession.hpp"
 #include "CpuCoprocessorSession.hpp"
 #include "Frame.hpp"
+#include "HsbWire.hpp"
+#include "OobSocket.hpp"
+#include "PeerLink.hpp"
 #include "WireProtocol.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -488,6 +492,140 @@ TEST_CASE("collect refuses a reply capacity larger than the frame, also in place
                                   Catch::Matchers::ContainsSubstring("exceeds"));
             }
         });
+    }
+}
+
+// Plays the HSB board against a CUQR coprocessor over rxe0: the handshake, then each request as a
+// plain UC write of one 64 B beat into the one slot, as HSB's are, and each reply taken as a SEND.
+TEST_CASE("a CUQR coprocessor facing HSB polls one slot and replies by SEND", "[cpu_libibverbs]") {
+    if (!have_rxe()) {
+        SKIP("no rxe0 RDMA device");
+    }
+    namespace hsb = catalyst::transport::common::hsb;
+    constexpr std::uint16_t port = 18790;
+    constexpr std::uint32_t rounds = 20, fn_id = 3, arg_len = 8;
+    std::atomic<bool> quit{false};
+    std::thread t([&] {
+        CpuCoprocessorSession coproc(make_coprocessor_link(
+            "dev=rxe0;gid=1;peer=hsb;frame=cuqr;frame_payload=8", "cpu_verbs"));
+        coproc.connect(ConnectInfo{.peer = "127.0.0.1", .oob_port = port});
+        MemRegion m = coproc.alloc_memory(0, MemKind::CpuRam);
+        PeerRef p = coproc.exchange_keys(m);
+        coproc.establish_channel(ChannelDesc{.transport = "rdma"}, m, p);
+        coproc.set_coprocessor_fn(add_fn_id, nullptr);
+        coproc.start();
+        while (coproc.completed() < rounds && !quit) {
+            std::this_thread::yield();
+        }
+        coproc.stop();
+    });
+    // Stops the coprocessor however the test ends, a failed REQUIRE included.
+    struct Joiner {
+        std::thread &t;
+        std::atomic<bool> &quit;
+        ~Joiner() {
+            quit = true;
+            t.join();
+        }
+    } joiner{t, quit};
+
+    // The handshake: HostInfo in, FpgaInfo out (this QP stands in for HSB's sensor-TX), Ready in.
+    FdGuard fd = tcp_connect("127.0.0.1", port);
+    hsb::HostInfo hi{};
+    recv_exact(fd.get(), &hi, sizeof(hi));
+    REQUIRE(hi.magic == hsb::HS_MAGIC);
+    REQUIRE(hi.imm == 0);
+    REQUIRE(hi.frame == static_cast<std::uint32_t>(frame::Mode::CUQR));
+    REQUIRE(hi.ring_iova == 0);
+    REQUIRE(hi.ring_slots == 1);
+    REQUIRE(hi.ring_pitch == hsb::SLOT_BYTES);
+    auto ctx = std::make_shared<Context>("rxe0");
+    auto pd = std::make_shared<ProtectionDomain>(ctx);
+    auto cq = std::make_shared<CompletionQueue>(ctx, 64);
+    QueuePair qp(pd, cq, cq, 16, hsb::FRAME_BYTES, QpType::UC, 16);
+    qp.to_init(1);
+    const Ipv4Gid me = ctx->ipv4_gid(1, 1);
+    hsb::FpgaInfo fo{};
+    fo.magic = hsb::HS_MAGIC;
+    fo.version = hsb::HS_VERSION;
+    fo.ip = me.ip;
+    std::memcpy(fo.mac, me.mac, sizeof(fo.mac));
+    fo.qpn = qp.qpn();
+    fo.frame_bytes = hsb::FRAME_BYTES;
+    fo.reply_bytes = sizeof(frame::CuqrHeader) + arg_len;
+    fo.seq_off = offsetof(frame::CuqrHeader, request_id);
+    send_exact(fd.get(), &fo, sizeof(fo));
+    hsb::Ready rd{};
+    recv_exact(fd.get(), &rd, sizeof(rd));
+    REQUIRE(rd.magic == hsb::HS_MAGIC);
+    const ibv_gid dgid = ipv4_mapped_gid(hi.ip);
+    qp.to_rtr(hi.qpn, 0, dgid.raw, 1, 1, IBV_MTU_1024);
+    qp.to_rts(0);
+
+    // One 64 B request beat, then the reply.
+    std::vector<std::uint8_t> buf(2 * hsb::FRAME_BYTES, 0);
+    std::uint8_t *req = buf.data(), *rep = buf.data() + hsb::FRAME_BYTES;
+    MemoryRegion mr(pd, buf.data(), buf.size(), MemAccess::LOCAL_WRITE);
+    for (std::uint32_t n = 0; n < rounds; ++n) {
+        ibv_sge rsge{.addr = reinterpret_cast<std::uint64_t>(rep),
+                     .length = hsb::FRAME_BYTES,
+                     .lkey = mr.lkey()};
+        ibv_recv_wr rwr{.sg_list = &rsge, .num_sge = 1};
+        ibv_recv_wr *rbad = nullptr;
+        REQUIRE(ibv_post_recv(qp.get(), &rwr, &rbad) == 0);
+
+        const frame::CuqrHeader h{.magic = frame::CUQR_MAGIC,
+                                  .word = fn_id,
+                                  .len = arg_len,
+                                  .request_id = n + 1,
+                                  .t_ptp_ns = 0};
+        std::memset(req, 0, hsb::FRAME_BYTES);
+        std::memcpy(req, &h, sizeof(h));
+        for (std::uint32_t i = 0; i < arg_len; ++i) {
+            req[sizeof(h) + i] = static_cast<std::uint8_t>(n * 5 + i);
+        }
+        ibv_sge sge{.addr = reinterpret_cast<std::uint64_t>(req),
+                    .length = hsb::FRAME_BYTES,
+                    .lkey = mr.lkey()};
+        ibv_send_wr wr{};
+        wr.sg_list = &sge;
+        wr.num_sge = 1;
+        wr.opcode = IBV_WR_RDMA_WRITE;
+        wr.send_flags = IBV_SEND_SIGNALED;
+        wr.wr.rdma.remote_addr = hi.ring_iova;
+        wr.wr.rdma.rkey = hi.rkey;
+        ibv_send_wr *bad = nullptr;
+        REQUIRE(ibv_post_send(qp.get(), &wr, &bad) == 0);
+
+        // The write's completion and the reply's. A lost reply fails the test instead of hanging
+        // it.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        bool replied = false;
+        for (int done = 0; done < 2;) {
+            ibv_wc wc{};
+            const int got = ibv_poll_cq(cq->get(), 1, &wc);
+            REQUIRE(got >= 0);
+            if (got == 0) {
+                REQUIRE(std::chrono::steady_clock::now() < deadline);
+                continue;
+            }
+            REQUIRE(wc.status == IBV_WC_SUCCESS);
+            if (wc.opcode == IBV_WC_RECV) {
+                CHECK(wc.byte_len == fo.reply_bytes);
+                replied = true;
+            }
+            ++done;
+        }
+        REQUIRE(replied);
+        frame::CuqrHeader r{};
+        std::memcpy(&r, rep, sizeof(r));
+        REQUIRE(r.magic == frame::CUQS_MAGIC);
+        REQUIRE(r.word == 0); // status
+        REQUIRE(r.len == arg_len);
+        REQUIRE(r.request_id == n + 1);
+        for (std::uint32_t i = 0; i < arg_len; ++i) {
+            REQUIRE(rep[sizeof(r) + i] == static_cast<std::uint8_t>(req[sizeof(h) + i] + fn_id));
+        }
     }
 }
 

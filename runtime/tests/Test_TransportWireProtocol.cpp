@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "Frame.hpp"
@@ -153,12 +154,33 @@ TEST_CASE("a session's config may set the ring's slot count") {
                       Catch::Matchers::ContainsSubstring("power of two"));
 }
 
-TEST_CASE("an HSB ring has one slot") {
+TEST_CASE("an HSB ring has one slot for polled frames, and one per request for signaled CUQR") {
+    namespace frame = catalyst::transport::common::frame;
     namespace hsb = catalyst::transport::common::hsb;
-    CHECK(hsb::ring_from_config("dev=mlx5_0;gid=3;peer=hsb").slots == 1);
-    CHECK(hsb::ring_from_config("frame_slots=1").region_bytes() == hsb::SLOT_BYTES);
-    CHECK_THROWS_WITH(hsb::ring_from_config("frame_slots=256"),
+    // BL16 is polled whether or not the config asks for immediates.
+    for (const std::string imm : {"", ";hsb_imm=1"}) {
+        CHECK(hsb::ring_from_config("dev=mlx5_0;gid=3;peer=hsb" + imm).slots == 1);
+        CHECK(hsb::ring_from_config("frame_slots=1" + imm).region_bytes() == hsb::SLOT_BYTES);
+        CHECK_THROWS_WITH(hsb::ring_from_config("frame_slots=256" + imm),
+                          Catch::Matchers::ContainsSubstring("one-slot ring"));
+    }
+
+    const std::string cuqr = "dev=mlx5_0;gid=3;peer=hsb;frame=cuqr;frame_payload=8";
+    CHECK_FALSE(hsb::signal_cuqr_from_config(cuqr));
+    CHECK(hsb::ring_from_config(cuqr).slots == 1);
+    CHECK(hsb::ring_from_config(cuqr + ";hsb_imm=0").slots == 1);
+    CHECK_THROWS_WITH(hsb::ring_from_config(cuqr + ";frame_slots=8"),
                       Catch::Matchers::ContainsSubstring("one-slot ring"));
+    CHECK(hsb::signal_cuqr_from_config("hsb_imm=1;" + cuqr));
+    const auto signaled = hsb::ring_from_config("hsb_imm=1;" + cuqr);
+    CHECK(signaled.mode == frame::Mode::CUQR);
+    CHECK(signaled.slots == 256);
+    CHECK(signaled.stride == hsb::SLOT_BYTES);
+    CHECK(hsb::ring_from_config("hsb_imm=1;frame=cuqr;frame_payload=40;frame_slots=8").slots == 8);
+    CHECK_THROWS_WITH(hsb::ring_from_config("hsb_imm=1;frame=cuqr;frame_payload=41"),
+                      Catch::Matchers::ContainsSubstring("at most 40 B"));
+    CHECK_THROWS_WITH(hsb::ring_from_config("hsb_imm=1;frame=blv;frame_payload=64"),
+                      Catch::Matchers::ContainsSubstring("not BLV"));
 }
 
 TEST_CASE("a BLV frame carries its payload, length and fn_id, and completes last") {
