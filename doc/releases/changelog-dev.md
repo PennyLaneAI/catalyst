@@ -7,7 +7,7 @@
   Quantum-controlled SWAPs remain gates. Executing a compiled module containing relabellings
   requires explicit-wire measurements and does not support `qp.state()`; resource analysis is
   unaffected by these execution restrictions.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3549)](https://github.com/PennyLaneAI/catalyst/pull/3549)
 
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
   resource estimation using their registered resource counts, without tracing or compiling
