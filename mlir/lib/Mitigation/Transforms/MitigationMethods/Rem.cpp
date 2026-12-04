@@ -64,14 +64,15 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
     Operation *shotsLocal = shots->clone();
     rewriter.insert(shotsLocal);
     auto devInit =
-        rewriter.create<quantum::DeviceInitOp>(loc, shotsLocal->getResult(0), lib, name, kwargs);
+        quantum::DeviceInitOp::create(rewriter, loc, shotsLocal->getResult(0), lib, name, kwargs);
     LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.device initialization " << tag
                             << " OK, op=" << devInit << "\n");
 
     IntegerAttr qubitCountAttr = rewriter.getI64IntegerAttr(qubitCount);
-    Value numberQubitsValue = rewriter.create<arith::ConstantOp>(loc, qubitCountAttr);
+    Value numberQubitsValue = arith::ConstantOp::create(rewriter, loc, qubitCountAttr);
     Type qregType = quantum::QuregType::get(rewriter.getContext());
-    auto qreg = rewriter.create<quantum::AllocOp>(loc, qregType, numberQubitsValue, qubitCountAttr);
+    auto qreg =
+        quantum::AllocOp::create(rewriter, loc, qregType, numberQubitsValue, qubitCountAttr);
     LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.alloc " << tag
                             << " addition OK, op=" << qreg << "\n");
 
@@ -81,42 +82,43 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
         // fresh register SSA Value so the chain threads correctly.
         for (int64_t i = 0; i < qubitCount; ++i) {
             auto idxAttr = rewriter.getI64IntegerAttr(i);
-            auto extracted = rewriter.create<quantum::ExtractOp>(
-                loc, rewriter.getType<quantum::QubitType>(), currentQreg, nullptr, idxAttr);
-            auto xgate = rewriter.create<quantum::CustomOp>(
-                loc, /*gate_name=*/"PauliX", mlir::ValueRange({extracted.getResult()}));
-            auto inserted = rewriter.create<quantum::InsertOp>(
-                loc, qreg.getType(), currentQreg, nullptr, idxAttr, xgate.getResult(0));
+            auto extracted =
+                quantum::ExtractOp::create(rewriter, loc, rewriter.getType<quantum::QubitType>(),
+                                           currentQreg, nullptr, idxAttr);
+            auto xgate = quantum::CustomOp::create(rewriter, loc, /*gate_name=*/"PauliX",
+                                                   mlir::ValueRange({extracted.getResult()}));
+            auto inserted = quantum::InsertOp::create(rewriter, loc, qreg.getType(), currentQreg,
+                                                      nullptr, idxAttr, xgate.getResult(0));
             currentQreg = inserted.getResult();
         }
     }
 
     Type obsType = ::catalyst::quantum::ObservableType::get(rewriter.getContext());
-    auto compbasis = rewriter.create<quantum::ComputationalBasisOp>(loc, TypeRange{obsType},
-                                                                    ValueRange{}, currentQreg);
+    auto compbasis = quantum::ComputationalBasisOp::create(rewriter, loc, TypeRange{obsType},
+                                                           ValueRange{}, currentQreg);
     LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.compbasis " << tag
                             << " addition OK, op=" << compbasis << "\n");
 
     ValueRange calibratedResult;
     if (isa<quantum::ProbsOp>(measurementProcess)) {
-        auto insertedMP = rewriter.create<quantum::ProbsOp>(
-            loc, TypeRange{tensorTyF64}, compbasis.getResult(), Value(), Value());
+        auto insertedMP = quantum::ProbsOp::create(rewriter, loc, TypeRange{tensorTyF64},
+                                                   compbasis.getResult(), Value(), Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.probs " << tag
                                 << " addition OK, op=" << insertedMP << "\n");
         calibratedResult = insertedMP->getResults();
     }
     else if (isa<quantum::CountsOp>(measurementProcess)) {
         auto insertedMP =
-            rewriter.create<quantum::CountsOp>(loc, TypeRange{tensorTyF64, tensorTyI64},
-                                               compbasis.getResult(), Value(), Value(), Value());
+            quantum::CountsOp::create(rewriter, loc, TypeRange{tensorTyF64, tensorTyI64},
+                                      compbasis.getResult(), Value(), Value(), Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.counts " << tag
                                 << " addition OK, op=" << insertedMP << "\n");
         // Drop the eigvals half; only the counts tensor feeds calibration.
         calibratedResult = insertedMP->getResults().drop_front();
     }
     else if (isa<quantum::SampleOp>(measurementProcess)) {
-        auto insertedMP = rewriter.create<quantum::SampleOp>(
-            loc, TypeRange{tensorTyF64}, compbasis.getResult(), ValueRange{}, Value());
+        auto insertedMP = quantum::SampleOp::create(rewriter, loc, TypeRange{tensorTyF64},
+                                                    compbasis.getResult(), ValueRange{}, Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.sample " << tag
                                 << " addition OK, op=" << insertedMP << "\n");
         // Return the f64 samples, the type of the rem op's zeros/ones results. The
@@ -131,10 +133,10 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
         llvm_unreachable("unsupported measurement process in the REM calibration circuit");
     }
 
-    auto dealloc = rewriter.create<quantum::DeallocOp>(loc, currentQreg);
+    auto dealloc = quantum::DeallocOp::create(rewriter, loc, currentQreg);
     LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.dealloc " << tag
                             << " addition OK, op=" << dealloc << "\n");
-    auto deinit = rewriter.create<quantum::DeviceReleaseOp>(loc);
+    auto deinit = quantum::DeviceReleaseOp::create(rewriter, loc);
     LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.deinit " << tag
                             << " addition OK, op=" << deinit << "\n");
     return calibratedResult;
@@ -172,7 +174,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
                          << "\n");
         // The zeros/ones result groups are empty variadics when doCalib is false,
         // so the op is replaced by only the callee's SSA values.
-        auto callOp = rewriter.create<func::CallOp>(loc, calleeOp, op.getArgs());
+        auto callOp = func::CallOp::create(rewriter, loc, calleeOp, op.getArgs());
         rewriter.replaceOp(op, callOp.getResults());
         return success();
     }
@@ -261,7 +263,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
 
     // Call the original callee
     SmallVector<Value> callArgs(op.getArgs().begin(), op.getArgs().end());
-    auto callOp = rewriter.create<func::CallOp>(loc, calleeOp, callArgs);
+    auto callOp = func::CallOp::create(rewriter, loc, calleeOp, callArgs);
 
     auto results = callOp.getResults();
     // Declare vector of SSA Values representing the total result (callee results + two calibration
