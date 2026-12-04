@@ -22,7 +22,7 @@ jobs:
     - name: Check for RC branch
       id: check_rc
       run: |
-        # Revert when merging RC back to main
+        # Revert after beta release
         # VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' frontend/catalyst/_version.py)
         # IFS=. read MAJ MIN PAT <<< "${VERSION%[-.]dev[0-9]*}"
         # RC_BRANCH="v${MAJ}.$((MIN-1)).${PAT}-rc"

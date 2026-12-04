@@ -44,7 +44,7 @@ jobs:
       # Check for the existence of an rc branch for the current Catalyst version
       - name: Check for rc branch
         run: |
-          # Revert when merging rc back to main
+          # Revert after beta release
           # VERSION=$(python setup.py --version)
           # IFS=. read MAJ MIN PAT <<< "${VERSION%.dev[0-9]*}"
           # RC_BRANCH="v${MAJ}.$((MIN-1)).${PAT}-rc"
