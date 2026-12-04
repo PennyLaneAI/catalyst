@@ -28,6 +28,7 @@ from pennylane2.devices.capabilities import (
 )
 from pennylane2.testing import find_eqns
 
+from catalyst.debug import get_compilation_stage
 from catalyst.device.decomposition import measurements_from_counts, measurements_from_samples
 from catalyst.from_plxpr import from_plxpr
 from catalyst.jax_primitives import quantum_kernel_p
@@ -452,15 +453,14 @@ class TestMeasurementPreprocessing:
             _ = interpreter()
 
     @pytest.mark.parametrize(
-        "supported_obs,needs_diagonalize_measurements",
+        "supported_obs,expected_pass",
         [
-            (["PauliZ", "Prod"], True),
-            (["PauliX", "PauliY", "Hadamard"], True),
-            (["PauliX", "PauliY", "PauliZ", "Hadamard"], False),
-            (["PauliX", "PauliY", "PauliZ", "Hadamard", "Sum"], False),
+            (["PauliX", "PauliZ"], "diagonalize-final-measurements"),
+            (["PauliX", "PauliY", "Hadamard"], "empty"),
+            (["PauliX", "PauliY", "PauliZ", "Hadamard"], None),
         ],
     )
-    def test_diagonalize_measurements(self, supported_obs, needs_diagonalize_measurements):
+    def test_diagonalize_measurements(self, supported_obs, expected_pass):
         """Test that diagonalize_measurements is added to the pipeline when needed."""
 
         dev = CapabilitiesDevice(wires=4)
@@ -475,12 +475,60 @@ class TestMeasurementPreprocessing:
 
         pipelines = get_pipelines(f, skip_preprocess=False)
         device_pipeline = pipelines[1][1]
-        self.assert_transform_presence(
-            device_pipeline,
-            transform=qp.transforms.diagonalize_measurements,
-            transform_needed=needs_diagonalize_measurements,
-            is_empty_transform=True,
+        diagonalization = next(
+            (
+                t
+                for t in device_pipeline
+                if t.pass_name == "diagonalize-final-measurements"
+                or t.kwargs.get("key") == "diagonalize_measurements"
+            ),
+            None,
         )
+        assert (diagonalization.pass_name if diagonalization else None) == expected_pass
+        if expected_pass == "diagonalize-final-measurements":
+            assert set(diagonalization.kwargs["device_observables"]) == set(supported_obs)
+
+    @pytest.mark.parametrize(
+        "supports_product,allows_overlap,sample_wire,rotations",
+        [
+            pytest.param(True, True, 2, 2, id="compatible"),
+            pytest.param(True, True, 0, 0, id="conflicting-basis"),
+            pytest.param(True, False, 2, 0, id="overlap-unsupported"),
+            pytest.param(False, True, 2, 0, id="product-unsupported"),
+        ],
+    )
+    def test_diagonalize_terminal_measurements(
+        self, supports_product, allows_overlap, sample_wire, rotations, monkeypatch, tmp_path
+    ):
+        """A compatible group shares its basis rotations before the first readout."""
+        monkeypatch.chdir(tmp_path)
+        dev = CapabilitiesDevice(wires=3)
+        observables = {"PauliZ": OperatorProperties()}
+        if supports_product:
+            observables["Prod"] = OperatorProperties()
+        dev.capabilities = DeviceCapabilities(
+            operations={"Hadamard": OperatorProperties()},
+            observables=observables,
+            overlapping_observables=allows_overlap,
+            measurement_processes={"ExpectationMP": [], "VarianceMP": [], "SampleMP": []},
+        )
+
+        @qp.qjit(keep_intermediate=True)
+        @qp.qnode(dev, shots=10)
+        def circuit():
+            return (
+                qp.sample(wires=[sample_wire]),
+                qp.expval(qp.X(0) @ qp.Z(2)),
+                qp.var(qp.X(0)),
+                qp.expval(qp.X(1)),
+            )
+
+        circuit()
+        ir = get_compilation_stage(circuit, "QuantumCompilationStage")
+        assert ("PauliX]" not in ir) == bool(rotations)
+        assert ir.count('quantum.custom "Hadamard"') == rotations
+        if rotations:
+            assert ir.rindex('quantum.custom "Hadamard"') < ir.index("quantum.sample ")
 
 
 class TestOperationPreprocessing:

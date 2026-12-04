@@ -23,11 +23,7 @@ import warnings
 import pennylane2 as qp
 from pennylane2.devices.capabilities import DeviceCapabilities, ExecutionCondition
 from pennylane2.devices.execution_config import MCM_METHOD, POSTSELECT_MODE, ExecutionConfig
-from pennylane2.transforms import (
-    diagonalize_measurements,
-    split_non_commuting,
-    split_to_single_terms,
-)
+from pennylane2.transforms import split_non_commuting, split_to_single_terms
 from pennylane2.transforms.core import BoundTransform, Transform
 
 from catalyst.device.decomposition import (
@@ -51,16 +47,12 @@ from catalyst.device.verification import (
     verify_operations,
 )
 from catalyst.passes.builtin_passes import (
+    diagonalize_measurements,
     graph_decomposition_setup_inputs,
 )
 from catalyst.utils.exceptions import CompileError
 
-_named_obs_dict = {
-    "PauliX": qp.X,
-    "PauliY": qp.Y,
-    "PauliZ": qp.Z,
-    "Hadamard": qp.Hadamard,
-}
+_named_observables = {"PauliX", "PauliY", "PauliZ", "Hadamard"}
 
 
 def create_device_preprocessing_pipeline(
@@ -176,7 +168,7 @@ def _measurements_preprocessing(
         need_split_non_commuting = True
     elif not capabilities.measurement_processes.keys() - {"CountsMP", "SampleMP"}:
         need_split_non_commuting = True
-    elif not {"PauliX", "PauliY", "PauliZ", "Hadamard"}.issubset(capabilities.observables):
+    elif not _named_observables.issubset(capabilities.observables):
         need_split_non_commuting = True
 
     if need_split_non_commuting:
@@ -205,14 +197,21 @@ def _measurements_preprocessing(
             raise CompileError(f"{device.name} does not support observables or samples/counts.")
 
     else:
-        supported_named_obs = set(_named_obs_dict.keys()).intersection(capabilities.observables)
-        if len(supported_named_obs) != len(_named_obs_dict):
-            supported_base_obs = [_named_obs_dict[obs] for obs in supported_named_obs]
+        supported_base_obs = _named_observables.intersection(capabilities.observables)
+        if supported_base_obs != _named_observables:
+            transform = (
+                diagonalize_measurements
+                if "PauliZ" in supported_base_obs
+                else qp.transforms.diagonalize_measurements
+            )
             pipeline.append(
                 _safe_create_bound_transform(
-                    diagonalize_measurements,
+                    transform,
                     unsupported_transforms,
-                    kwargs={"supported_base_obs": supported_base_obs},
+                    kwargs={
+                        "device_observables": tuple(sorted(capabilities.observables)),
+                        "allow_overlap": capabilities.overlapping_observables,
+                    },
                 )
             )
 

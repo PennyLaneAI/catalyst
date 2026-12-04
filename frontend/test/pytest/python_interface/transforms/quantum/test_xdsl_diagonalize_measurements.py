@@ -814,7 +814,7 @@ class TestDiagonalizeFinalMeasurementsCatalystFrontend:
 
 
 class TestDiagonalizeFinalMeasurementsNonCommuteValidate:
-    """Integrate test for NonCommutingObservableValidator"""
+    """Integration tests for qubit-wise commutativity checks"""
 
     A = np.array([[complex(1.0, 0.0), complex(2.0, 0.0)], [complex(2.0, 0.0), complex(-1.0, 0.0)]])
     # non-commuting Hamiltonians (Single Measurement)

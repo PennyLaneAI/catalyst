@@ -1046,6 +1046,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* With program capture, Catalyst now diagonalizes compatible terminal measurements of named
+  observables and their products on devices that support PauliZ. Basis rotations run before
+  terminal readout, regardless of the order of the returned measurements.
+  [(#3548)](https://github.com/PennyLaneAI/catalyst/pull/3548)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
@@ -1650,6 +1655,7 @@ This release contains contributions from (in alphabetical order):
 
 Runor Agbaire,
 Ali Asadi,
+Lukas Burgholzer,
 Astral Cai,
 Joey Carter,
 Yushao Chen,
