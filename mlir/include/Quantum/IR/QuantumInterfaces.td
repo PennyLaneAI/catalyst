@@ -227,16 +227,6 @@ def DecomposableOp : OpInterface<"DecomposableOp"> {
             "Return the operation's ID for use with the graph, printed from its signature.",
             "std::string", "getGraphOpId", (ins), [{}],
             [{ return $_op.getSignature().getGraphOpId(); }]
-        >,
-        InterfaceMethod<
-            "Return the operation's ID for use with the graph, with the given modifiers in place "
-            "of the operation's own.",
-            "std::string", "getGraphOpIdExplicitModifiers",
-            (ins "bool":$is_adjoint, "unsigned":$num_control_qubits,
-                 "unsigned":$num_work_wires, "bool":$is_borrowed), [{}],
-            [{ return $_op.getSignature()
-                   .withModifiers({is_adjoint, num_control_qubits, num_work_wires, is_borrowed})
-                   .getGraphOpId(); }]
         >
     ];
 }

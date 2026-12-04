@@ -19,13 +19,12 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "mlir/IR/BuiltinAttributes.h"
 
-#include "Quantum/IR/QuantumInterfaces.h"
+#include "Quantum/IR/QuantumAttrDefs.h"
 
 namespace catalyst::quantum {
 
 // Keep Python exceptions inside the plugin: compiler passes are built without exception support.
-using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<DecomposableOp> ops,
-                                      llvm::ArrayRef<std::string> requestedIds,
+using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<OpSignatureAttr> requested,
                                       llvm::ArrayRef<mlir::DictionaryAttr> availableRules,
                                       std::string &mlirText, std::string &errorMessage);
 

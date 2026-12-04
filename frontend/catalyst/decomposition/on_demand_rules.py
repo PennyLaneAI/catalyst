@@ -19,7 +19,6 @@ import warnings
 from pennylane2.core.operator import get_op_class_by_name
 
 from catalyst.decomposition.capture_session import DecompositionScope, OpDecompRequest
-from catalyst.decomposition.graph_op_id import CTRL_WORK_WIRE_TYPE, CTRL_WORK_WIRES
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.precompiled_rule_loading import _RuleEntry, _validate_rule_entry
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
@@ -36,9 +35,11 @@ def compile_on_demand_decomposition_rules(
     same base identity.
 
     Args:
-        requests (list[dict]): Each request supplies ``op_name``, the full ``op_id``,
-            ``dynamic_shape``, ``wire_lens`` and ``static_data`` in operand order.
-            Optional ``extra_data`` defaults to an empty dict, and ``is_custom_op`` to False.
+        requests (list[dict]): Each request describes the base operator with ``op_name``,
+            ``base_id``, ``dynamic_shape``, ``wire_lens`` and ``static_data``, with parameters in
+            operand order. Optional ``is_custom_op`` defaults to False and ``extra_data`` to an
+            empty dict. The optional modifiers ``adjoint``, ``num_ctrls``, ``num_work_wires``
+            and ``work_wire_type`` default to an unmodified operator.
         available_rules (list[dict]): Identities of rules actually loaded by the compiler,
             using the precompiled manifest's entry format. These rules are not retraced;
             discovery still follows their dependencies. Defaults to no available rules.
@@ -60,25 +61,20 @@ def compile_on_demand_decomposition_rules(
             )
             continue
 
-        base_id, modifiers = ModifierState.from_graph_op_id(
-            op_name, SerializedGraphOpID(data["op_id"])
+        modifiers = ModifierState(
+            adjoint=data.get("adjoint", False),
+            control_count=data.get("num_ctrls", 0),
+            num_work_wires=data.get("num_work_wires", 0),
+            work_wire_type=data.get("work_wire_type", "borrowed"),
         )
-        wire_lens = data["wire_lens"]
-        static_data = data["static_data"]
-        if modifiers.is_controlled:
-            wire_lens = {name: size for name, size in wire_lens.items() if name != CTRL_WORK_WIRES}
-            static_data = {
-                name: value for name, value in static_data.items() if name != CTRL_WORK_WIRE_TYPE
-            }
-
         scope.record_root(
             OpDecompRequest(
-                base_id=base_id,
+                base_id=SerializedGraphOpID(data["base_id"]),
                 op_name=op_name,
                 op_cls=op_cls,
                 dynamic_shape=data["dynamic_shape"],
-                wire_lens=wire_lens,
-                static_data=static_data,
+                wire_lens=data["wire_lens"],
+                static_data=data["static_data"],
                 extra_data=data.get("extra_data") or {},
                 is_custom_op=data.get("is_custom_op", False),
                 modifier_state=modifiers,

@@ -195,7 +195,7 @@ TEST(ResourceAnalysis, MutualRecursionKeepsExternalModifiersAndNonrecursiveCalls
         EXPECT_EQ(flat->functionCalls.lookup("second"), 1);
         if (detailed) {
             EXPECT_EQ(flat->detailedOperations.size(), 2u);
-            EXPECT_EQ(flat->observedGraphOpIds.size(), 2u);
+            EXPECT_EQ(flat->observedSignatures.size(), 2u);
         }
     }
     EXPECT_EQ(warnings, 2u);

@@ -92,25 +92,6 @@ static std::pair<unsigned, bool> composeWorkWires(unsigned numWorkWires, bool is
             isBorrowed || workWireType == CTRL_WORK_WIRE_TYPE_BORROWED};
 }
 
-/// Op-level `ctrl_work_wires` count and type from a decomposable gate.
-static std::pair<unsigned, StringRef> getOpCtrlWorkWires(quantum::DecomposableOp gate) {
-    unsigned numWorkWires = 0;
-    for (const auto &[name, len] : gate.getWireLens()) {
-        if (name == CTRL_WORK_WIRES) {
-            numWorkWires = len;
-            break;
-        }
-    }
-    if (numWorkWires == 0) {
-        return {0, CTRL_WORK_WIRE_TYPE_ZEROED};
-    }
-    if (auto typeAttr =
-            dyn_cast_or_null<StringAttr>(gate.getStaticData().get(CTRL_WORK_WIRE_TYPE))) {
-        return {numWorkWires, typeAttr.getValue()};
-    }
-    return {numWorkWires, CTRL_WORK_WIRE_TYPE_BORROWED};
-}
-
 /// Returns the function in a caller-before callee order so that
 /// when callees are analyzed, information on the modifiers on their callsites
 /// is available.
@@ -719,29 +700,19 @@ void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &r
                                                 bool isAdjoint, unsigned numControlQubits,
                                                 unsigned numWorkWires, bool isBorrowed) const {
     if (auto inst = dyn_cast<quantum::DecomposableOp>(op)) {
-        unsigned opCtrl = 0;
-        if (auto gate = dyn_cast<quantum::QuantumGate>(op)) {
-            opCtrl = gate.getCtrlQubitOperands().size();
-        }
+        quantum::OpSignatureAttr signature = inst.getSignature();
+        quantum::OpModifiers own = signature.getModifiers();
 
-        // Combine region modifier context with the operation's own modifiers.
+        // Combine the modifiers of the enclosing regions with the operation's own.
         auto [adj, nCtrl] =
-            composeModifiers({isAdjoint, numControlQubits}, {op->hasAttr("adjoint"), opCtrl});
+            composeModifiers({isAdjoint, numControlQubits}, {own.adjoint, own.numCtrls});
+        auto [finalWorkWires, finalBorrowed] = composeWorkWires(
+            numWorkWires, isBorrowed, own.numWorkWires,
+            own.borrowedWorkWires ? CTRL_WORK_WIRE_TYPE_BORROWED : CTRL_WORK_WIRE_TYPE_ZEROED);
 
-        // Get the operation's own work wires and type (If any).
-        auto [opWorkWires, opWorkType] = getOpCtrlWorkWires(inst);
-
-        // Combine the operation's own work wires and type with the enclosing region's work wires
-        // and type.
-        auto [finalWorkWires, finalBorrowed] =
-            composeWorkWires(numWorkWires, isBorrowed, opWorkWires, opWorkType);
-
-        // getGraphOpIdExplicitModifiers applies Adjoint/Ctrl/WorkWire modifiers to the operation's
-        // base GOID.
-        std::string opID =
-            inst.getGraphOpIdExplicitModifiers(adj, nCtrl, finalWorkWires, finalBorrowed);
-        result.detailedOperations[opID] += 1;
-        result.observedGraphOpIds.insert(opID);
+        signature = signature.withModifiers({adj, nCtrl, finalWorkWires, finalBorrowed});
+        result.detailedOperations[signature.getGraphOpId()] += 1;
+        result.observedSignatures.insert(signature);
         return;
     }
 
@@ -772,9 +743,7 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
     for (const auto &opEntry : source.detailedOperations) {
         dest.detailedOperations[opEntry.getKey()] += opEntry.getValue() * count;
     }
-    for (const auto &opId : source.observedGraphOpIds) {
-        dest.observedGraphOpIds.insert(opId.getKey());
-    }
+    dest.observedSignatures.insert_range(source.observedSignatures);
     for (const auto &m : source.measurements) {
         dest.measurements[m.getKey()] += m.getValue() * count;
     }
@@ -842,15 +811,13 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
         accumulateScaled(flat, *child, fc.getValue());
     }
     // Dynamic-trip loops are only linked via `varFunctionCalls` (id, not count).
-    // They should be counted as observed GraphOpIds.
+    // Their operations still count as observed.
     for (const auto &fc : r.varFunctionCalls) {
         const ResourceResult *child = getFlattenedResource(fc.getKey());
         if (!child || child == &flat) {
             continue;
         }
-        for (const auto &opId : child->observedGraphOpIds) {
-            flat.observedGraphOpIds.insert(opId.getKey());
-        }
+        flat.observedSignatures.insert_range(child->observedSignatures);
     }
     return &flat;
 }

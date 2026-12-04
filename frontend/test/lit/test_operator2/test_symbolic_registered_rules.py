@@ -64,10 +64,11 @@ def test_registered_self_adjoint_rule_targets_the_adjoint_op():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "Adjoint(NoParams){}{reg:2}{}",
+                        "base_id": "NoParams{}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},
+                        "adjoint": True,
                     }
                 ]
             )
@@ -96,10 +97,11 @@ def test_registered_symbolic_rule_accepts_mcm():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "Adjoint(NoParams){}{reg:1}{}",
+                        "base_id": "NoParams{}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
+                        "adjoint": True,
                     }
                 ]
             )
@@ -135,10 +137,11 @@ def test_registered_control_rule_targets_the_controlled_op():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "2C(NoParams){}{reg:2}{}",
+                        "base_id": "NoParams{}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},
+                        "num_ctrls": 2,
                     }
                 ]
             )

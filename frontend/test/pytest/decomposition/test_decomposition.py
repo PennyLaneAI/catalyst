@@ -103,6 +103,16 @@ from catalyst.utils.runtime_environment import get_precompiled_manifest_path
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
+def modifier_fields(modifiers: ModifierState) -> dict:
+    """Return the modifier fields of an on-demand rule request."""
+    return {
+        "adjoint": modifiers.adjoint,
+        "num_ctrls": modifiers.control_count,
+        "num_work_wires": modifiers.num_work_wires,
+        "work_wire_type": modifiers.work_wire_type,
+    }
+
+
 class TestGenericUtilities:
     """Tests for common decomposition rule lowering utilities."""
 
@@ -841,7 +851,7 @@ class TestGenericUtilities:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "NoParams{}{reg:1}{}",
+                        "base_id": "NoParams{}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
@@ -866,7 +876,7 @@ class TestGenericUtilities:
             [
                 {
                     "op_name": "CompilableData",
-                    "op_id": 'CompilableData{}{wires:2}{a = true, b = 3.140000e+00 : f64, thing = "string"}',
+                    "base_id": 'CompilableData{}{wires:2}{a = true, b = 3.140000e+00 : f64, thing = "string"}',
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 2},
                     "static_data": {"a": True, "b": 3.14, "thing": "string"},
@@ -1748,56 +1758,6 @@ class TestOnDemand:
     compile-time decomposition rule lowering.
     """
 
-    @pytest.mark.parametrize(
-        "op_name, op_id, expected",
-        [
-            ("S", "S{}{wires:1}{}", "S{}{wires:1}{}"),
-            ("S", "Adjoint(S){}{wires:1}{}", "S{}{wires:1}{}"),
-            ("RX", "Adjoint(RX){0:[f64]}{wires:1}{}", "RX{0:[f64]}{wires:1}{}"),
-        ],
-    )
-    def test_name_unwrap_adjoint(self, op_name, op_id, expected):
-        """name_unwrap_adjoint recovers the base op's id from an adjoint graphOpId, and is the
-        inverse of ModifierState.wrap_id for an adjoint state."""
-        if op_id.startswith("Adjoint("):
-            assert ModifierState.name_unwrap_adjoint(op_name, op_id) == expected
-            assert ModifierState(adjoint=True).wrap_id(expected) == op_id
-        else:
-            with pytest.raises(ValueError, match="not an adjoint id"):
-                ModifierState.name_unwrap_adjoint(op_name, op_id)
-
-    @pytest.mark.parametrize(
-        "op_name, op_id, expected_base_id, expected_n_ctrl",
-        [
-            ("RX", "1C(RX){0:[f64]}{wires:1}{}", "RX{0:[f64]}{wires:1}{}", 1),
-            ("RX", "2C(RX){0:[f64]}{wires:1}{}", "RX{0:[f64]}{wires:1}{}", 2),
-            ("S", "10C(S){}{wires:1}{}", "S{}{wires:1}{}", 10),
-        ],
-    )
-    def test_name_unwrap_control(self, op_name, op_id, expected_base_id, expected_n_ctrl):
-        """name_unwrap_control recovers the base ID and control count."""
-
-        assert ModifierState.name_unwrap_control(op_name, op_id) == (
-            expected_base_id,
-            expected_n_ctrl,
-        )
-        assert ModifierState(control_count=expected_n_ctrl).wrap_id(expected_base_id) == op_id
-
-    @pytest.mark.parametrize(
-        "op_id",
-        [
-            "Adjoint(RX){0:[f64]}{wires:1}{}",
-            "C(RX){0:[f64]}{wires:1}{}",
-            "0C(RX){0:[f64]}{wires:1}{}",
-            "1C(S){0:[f64]}{wires:1}{}",
-        ],
-    )
-    def test_name_unwrap_control_rejects_non_control_id(self, op_id):
-        """Only controlled ids with a positive, explicit count and matching base are accepted."""
-
-        with pytest.raises(ValueError, match="not a control id"):
-            ModifierState.name_unwrap_control("RX", op_id)
-
     def test_reachable_wrapper_plain_op(self):
         """The on-demand wrapper captures the closure reachable from a plain operator."""
 
@@ -1806,7 +1766,7 @@ class TestOnDemand:
             [
                 {
                     "op_name": "S",
-                    "op_id": op_id,
+                    "base_id": op_id,
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
@@ -1834,10 +1794,11 @@ class TestOnDemand:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": op_id,
+                        "base_id": "NoParams{}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
+                        **modifier_fields(modifiers),
                     }
                 ]
             )
@@ -1872,14 +1833,14 @@ class TestOnDemand:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "NoParams{}{reg:1}{}",
+                        "base_id": "NoParams{}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
                     },
                     {
                         "op_name": "SingleParam",
-                        "op_id": "SingleParam{x:[tensor<f64>]}{reg:1}{}",
+                        "base_id": "SingleParam{x:[tensor<f64>]}{reg:1}{}",
                         "dynamic_shape": {"x": ["tensor<f64>"]},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
@@ -1948,7 +1909,7 @@ class TestOnDemand:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": root_id,
+                        "base_id": root_id,
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
@@ -1976,10 +1937,11 @@ class TestOnDemand:
         requests = [
             {
                 "op_name": "NoParams",
-                "op_id": state.wrap_id(base_id),
+                "base_id": base_id,
                 "dynamic_shape": {},
                 "wire_lens": {"reg": 1},
                 "static_data": {},
+                **modifier_fields(state),
             }
             for state in states
         ]
@@ -1996,8 +1958,8 @@ class TestOnDemand:
         empty_rule_headers = [
             line for line in module_str.splitlines() if 'frontend_name = "empty_rule"' in line
         ]
-        for request in requests:
-            escaped_id = request["op_id"].replace('"', "\\22")
+        for state in states:
+            escaped_id = state.wrap_id(base_id).replace('"', "\\22")
             assert sum(f'target_gate = "{escaped_id}"' in line for line in empty_rule_headers) == 1
         assert requests[0]["wire_lens"] == {"reg": 1}
 
@@ -2006,7 +1968,7 @@ class TestOnDemand:
         requests = [
             {
                 "op_name": name,
-                "op_id": f"{name}{{}}{{wires:1}}{{}}",
+                "base_id": f"{name}{{}}{{wires:1}}{{}}",
                 "dynamic_shape": {},
                 "wire_lens": {"wires": 1},
                 "static_data": {},
@@ -2067,7 +2029,7 @@ class TestOnDemand:
                     [
                         {
                             "op_name": "NoParams",
-                            "op_id": "NoParams{}{reg:1}{}",
+                            "base_id": "NoParams{}{reg:1}{}",
                             "dynamic_shape": {},
                             "wire_lens": {"reg": 1},
                             "static_data": {},
@@ -2078,19 +2040,22 @@ class TestOnDemand:
         assert 'frontend_name = "valid_rule"' in module_str
         assert 'frontend_name = "failing_rule"' not in module_str
 
-    @pytest.mark.parametrize("op_id", ["1C(S){}{wires:1}{}", "2C(S){}{wires:1}{}"])
-    def test_reachable_wrapper_controlled_op(self, op_id):
+    @pytest.mark.parametrize(
+        "num_ctrls, op_id", [(1, "1C(S){}{wires:1}{}"), (2, "2C(S){}{wires:1}{}")]
+    )
+    def test_reachable_wrapper_controlled_op(self, num_ctrls, op_id):
         """The on-demand wrapper preserves the requested control count."""
 
         module_str = compile_on_demand_decomposition_rules(
             [
                 {
                     "op_name": "S",
-                    "op_id": op_id,
+                    "base_id": "S{}{wires:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
                     "is_custom_op": True,
+                    "num_ctrls": num_ctrls,
                 }
             ]
         )
@@ -2104,29 +2069,25 @@ class TestOnDemand:
     @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
     @pytest.mark.parametrize("adjoint", [False, True])
     def test_reachable_wrapper_control_work_wires(self, work_wire_type, adjoint):
-        """The on-demand loader separates control metadata from PauliRot's arguments."""
+        """Control work wires reach the target of PauliRot's rules, apart from its arguments."""
         modifiers = ModifierState(adjoint, 2, 1, work_wire_type)
         base_id = 'PauliRot{theta:[tensor<f64>]}{wires:2}{pauli_word = "XY"}'
-        op_id = modifiers.wrap_id(base_id)
-        wire_lens = {"ctrl_work_wires": 1, "wires": 2}
-        static_data = {"ctrl_work_wire_type": work_wire_type, "pauli_word": "XY"}
 
         module_str = compile_on_demand_decomposition_rules(
             [
                 {
                     "op_name": "PauliRot",
-                    "op_id": op_id,
+                    "base_id": base_id,
                     "dynamic_shape": {"theta": ["tensor<f64>"]},
-                    "wire_lens": wire_lens,
-                    "static_data": static_data,
+                    "wire_lens": {"wires": 2},
+                    "static_data": {"pauli_word": "XY"},
+                    **modifier_fields(modifiers),
                 }
             ]
         )
 
-        escaped_id = op_id.replace('"', "\\22")
+        escaped_id = modifiers.wrap_id(base_id).replace('"', "\\22")
         assert f'target_gate = "{escaped_id}"' in module_str
-        assert wire_lens == {"ctrl_work_wires": 1, "wires": 2}
-        assert static_data == {"ctrl_work_wire_type": work_wire_type, "pauli_word": "XY"}
 
     @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
     def test_control_work_wires_decompose_on_demand(self, work_wire_type):
@@ -2222,7 +2183,7 @@ class TestOnDemand:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "NoParams{}{reg:3}{}",
+                        "base_id": "NoParams{}{reg:3}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 3},
                         "static_data": {},
@@ -2251,7 +2212,7 @@ class TestOnDemand:
                 [
                     {
                         "op_name": "S",
-                        "op_id": "S{}{wires:1}{}",
+                        "base_id": "S{}{wires:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"wires": 1},
                         "static_data": {},
@@ -2302,39 +2263,6 @@ class TestModifierState:
         assert modifiers.wrap_name("RX") == expected_name
         assert modifiers.wrap_id("RX{0:[f64]}{wires:1}{}") == (
             expected_name + "{0:[f64]}{wires:1}{}"
-        )
-
-    @pytest.mark.parametrize(
-        "op_name, op_id, base_id, expected",
-        [
-            ("S", "S{}{wires:1}{}", "S{}{wires:1}{}", ModifierState()),
-            ("S", "Adjoint(S){}{wires:1}{}", "S{}{wires:1}{}", ModifierState(adjoint=True)),
-            ("S", "1C(S){}{wires:1}{}", "S{}{wires:1}{}", ModifierState(control_count=1)),
-            ("S", "10C(S){}{wires:1}{}", "S{}{wires:1}{}", ModifierState(control_count=10)),
-            (
-                "Adjoint(S)",
-                "Adjoint(S){}{wires:1}{}",
-                "Adjoint(S){}{wires:1}{}",
-                ModifierState(),
-            ),
-        ],
-    )
-    def test_from_graph_op_id(self, op_name, op_id, base_id, expected):
-        """The loader's base name determines whether an id carries an op-level modifier."""
-        assert ModifierState.from_graph_op_id(op_name, op_id) == (base_id, expected)
-
-    @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
-    @pytest.mark.parametrize("adjoint", [False, True])
-    def test_from_graph_op_id_with_control_work_wires(self, work_wire_type, adjoint):
-        """Recover control work wires while preserving base work wires, static data and UID."""
-        base_id = (
-            "Example{theta:[tensor<f64>]}{wires:2,work_wires:1}"
-            '{label = "value", work_wire_type = "zeroed"}[42]'
-        )
-        modifiers = ModifierState(adjoint, 2, 3, work_wire_type)
-        assert ModifierState.from_graph_op_id("Example", modifiers.wrap_id(base_id)) == (
-            base_id,
-            modifiers,
         )
 
     @pytest.mark.parametrize(
@@ -2928,10 +2856,11 @@ class TestSymbolicRules:
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "3C(NoParams){}{reg:1}{}",
+                        "base_id": "NoParams{}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
+                        "num_ctrls": 3,
                     }
                 ]
             )
@@ -3177,7 +3106,7 @@ class TestApplicabilityFilterOrdering:
                 [
                     {
                         "op_name": "SingleParam",
-                        "op_id": self.OP_ID,
+                        "base_id": self.OP_ID,
                         "dynamic_shape": {"x": ["tensor<f64>"]},
                         "wire_lens": {"reg": 1},
                         "static_data": {},

@@ -180,37 +180,6 @@ def add_ctrl_work_wires_to_id(
     )
 
 
-def remove_ctrl_work_wires_from_id(
-    op_id: SerializedGraphOpID,
-) -> tuple[SerializedGraphOpID, int, str]:
-    """Remove control work-wire metadata, returning the base id, count and type.
-
-    Preserve the operator's own wire groups, static attributes and UID. The compiler's on-demand
-    loader passes a finished id, so parse its static attributes with the same MLIR printer used
-    when adding control work wires.
-    """
-    match = _ID_GROUPS.fullmatch(op_id)
-    if match is None:
-        raise ValueError(f"Malformed op id for graph decomposition, got {op_id}")
-
-    wire_lens = dict(entry.split(":") for entry in match["wires"].split(",") if entry)
-    if CTRL_WORK_WIRES not in wire_lens:
-        return op_id, 0, "borrowed"
-    num_work_wires = int(wire_lens.pop(CTRL_WORK_WIRES))
-    wire_id = "{" + ",".join(f"{key}:{value}" for key, value in sorted(wire_lens.items())) + "}"
-
-    with mlir_build_context():
-        static = ir.DictAttr(ir.Attribute.parse(match["static"]))
-        entries = {static[i].name: static[i].attr for i in range(len(static))}
-        work_wire_type = ir.StringAttr(entries.pop(CTRL_WORK_WIRE_TYPE)).value
-        static_id = str(ir.DictAttr.get(entries))
-
-    base_id = SerializedGraphOpID(
-        match["name"] + match["dynamic"] + wire_id + static_id + (match["uid"] or "")
-    )
-    return base_id, num_work_wires, work_wire_type
-
-
 class GraphOpID:
     """
     A parser object to compute the graph operator id for an abstract operator2 instance `op`.

@@ -162,8 +162,7 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
  * @brief Parse a graphOpId string into an OperatorNode.
  *
  * The graphOpId format is "<name>{params}{wires}{static}[uid]", where <name> already
- * carries any name-wrapped op-level modifiers produced by `defaultGetGraphOpId`, e.g.
- * "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
+ * carries any name-wrapped op-level modifiers, e.g. "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
  */
 OperatorNode parseOperator(llvm::StringRef id) {
     OperatorNode node;
@@ -172,6 +171,11 @@ OperatorNode parseOperator(llvm::StringRef id) {
     node.name = GraphPrep::getGraphOpName(id).drop_until([](char c) { return !llvm::isDigit(c); });
 
     return node;
+}
+
+/// The graph node of an operator signature.
+OperatorNode getOperatorNode(OpSignatureAttr signature) {
+    return parseOperator(signature.getGraphOpId());
 }
 
 LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
@@ -377,7 +381,8 @@ LogicalResult loadDecompositionRules(ModuleOp module,
 }
 
 // Capture the combined closure of missing roots through Python and add it to the rule library.
-LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<std::string> opIDs,
+LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
+                                ArrayRef<OpSignatureAttr> signatures,
                                 const WeightedGateset &targetGateSet, llvm::StringRef libQPDPath,
                                 llvm::StringRef libpythonPath) {
     MLIRContext *context = module.getContext();
@@ -415,24 +420,16 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
         });
     }
 
-    llvm::SmallVector<std::string> requestedIds;
-    for (const auto &opId : opIDs) {
-        if (!handledOpIds.contains(opId) && !targetGateSet.contains(parseOperator(opId))) {
-            requestedIds.push_back(opId);
+    llvm::SmallVector<OpSignatureAttr> requested;
+    for (OpSignatureAttr signature : signatures) {
+        OperatorNode node = getOperatorNode(signature);
+        if (!handledOpIds.contains(node.id) && !targetGateSet.contains(node)) {
+            requested.push_back(signature);
         }
     }
-    if (requestedIds.empty()) {
+    if (requested.empty()) {
         return success();
     }
-
-    // These operations supply argument metadata. Resource analysis supplies the identities,
-    // including modifiers inherited from regions and calls.
-    llvm::SmallVector<catalyst::quantum::DecomposableOp> decomposableOps;
-    module.walk([&](catalyst::quantum::DecomposableOp op) {
-        if (!DecompUtils::isInDecompRule(op)) {
-            decomposableOps.push_back(op);
-        }
-    });
 
     // Resolve Python only when gates need rules. Capture all missing roots together so shared
     // dependencies are discovered and traced once.
@@ -442,8 +439,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
 
     std::string mlirText;
     std::string errorMessage;
-    if (!pythonRuleLowering(decomposableOps, requestedIds, availableRules, mlirText,
-                            errorMessage)) {
+    if (!pythonRuleLowering(requested, availableRules, mlirText, errorMessage)) {
         return module.emitError() << "Failed to load on-demand decomposition rules: "
                                   << errorMessage;
     }
@@ -478,7 +474,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
 /**
  * @brief Create RuleNodes for each rule available to be used in graph decomposition.
  */
-LogicalResult getRuleNodes(ModuleOp module, ArrayRef<std::string> opIDs,
+LogicalResult getRuleNodes(ModuleOp module, ArrayRef<OpSignatureAttr> signatures,
                            const WeightedGateset &targetGateSet, llvm::StringRef filename,
                            llvm::StringMap<std::string> &opToFixedDecompName,
                            llvm::StringMap<llvm::StringSet<>> &opToExcludedDecompNames,
@@ -494,7 +490,7 @@ LogicalResult getRuleNodes(ModuleOp module, ArrayRef<std::string> opIDs,
     if (!ruleLibrary) {
         ruleLibrary = ModuleOp::create(module.getLoc());
     }
-    if (failed(loadPythonDecomps(module, *ruleLibrary, opIDs, targetGateSet, libQPDPath,
+    if (failed(loadPythonDecomps(module, *ruleLibrary, signatures, targetGateSet, libQPDPath,
                                  libpythonPath))) {
         return failure();
     }
@@ -564,7 +560,8 @@ LogicalResult materializeSelectedLibraryRules(ModuleOp module, ModuleOp ruleLibr
     return success();
 }
 
-std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::string> opIDs,
+std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module,
+                                                 ArrayRef<OpSignatureAttr> signatures,
                                                  const PrepOptions &opts,
                                                  OwningOpRef<ModuleOp> &ruleLibrary) {
     LLVM_DEBUG(llvm::dbgs() << "Running GraphPrep with options:\n");
@@ -589,8 +586,8 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::
     });
 
     std::vector<OperatorNode> setOfOps;
-    for (const std::string &opID : opIDs) {
-        setOfOps.push_back(parseOperator(opID));
+    for (OpSignatureAttr signature : signatures) {
+        setOfOps.push_back(getOperatorNode(signature));
     }
 
     std::vector<RuleNode> setOfRules;
@@ -605,7 +602,7 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::
         return nullptr;
     }
 
-    if (failed(getRuleNodes(module, opIDs, targetGateSet, opts.bytecodeRulesFile,
+    if (failed(getRuleNodes(module, signatures, targetGateSet, opts.bytecodeRulesFile,
                             opToFixedDecompName, opToExcludedDecompNames, opts.libQPDPath,
                             opts.libpythonPath, setOfRules, ruleLibrary))) {
         return nullptr;

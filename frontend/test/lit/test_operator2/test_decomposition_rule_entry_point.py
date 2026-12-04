@@ -68,7 +68,7 @@ def test_to_dynamic_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:2}{}",
+                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -104,7 +104,7 @@ def test_from_dynamic_argnames():
             [
                 {
                     "op_name": "SingleParam",
-                    "op_id": "SingleParam{x:[tensor<2xf64>]}{reg:2}{}",
+                    "base_id": "SingleParam{x:[tensor<2xf64>]}{reg:2}{}",
                     "dynamic_shape": {"x": ["f64", "f64"]},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -140,7 +140,7 @@ def test_to_multiple_dynamic_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:1}{}",
+                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -175,7 +175,7 @@ def test_from_multiple_dynamic_argnames():
             [
                 {
                     "op_name": "MultiParams",
-                    "op_id": "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}",
+                    "base_id": "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}",
                     "dynamic_shape": {"b": ["i32", "i32"], "c": ["f64", "f64"], "a": ["f64"]},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -211,7 +211,7 @@ def test_to_multiple_wire_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:1}{}",
+                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -247,7 +247,7 @@ def test_from_multiple_wire_argnames():
             [
                 {
                     "op_name": "MultipleRegisters",
-                    "op_id": "MultipleRegisters{}{reg1:2,reg2:3}{}",
+                    "base_id": "MultipleRegisters{}{reg1:2,reg2:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg1": 2, "reg2": 3},
                     "static_data": {},
@@ -291,7 +291,7 @@ def test_to_compilable_data():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:2}{}",
+                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -330,7 +330,7 @@ def test_from_compilable_data():
             [
                 {
                     "op_name": "CompilableData",
-                    "op_id": "CompilableData{}{wires:1}{a = 1 : i64, b = 2 : i64, thing = 3 : i64}",
+                    "base_id": "CompilableData{}{wires:1}{a = 1 : i64, b = 2 : i64, thing = 3 : i64}",
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {"a": 1, "b": 2, "thing": 3},
@@ -343,7 +343,7 @@ def test_from_compilable_data():
             [
                 {
                     "op_name": "CompilableData",
-                    "op_id": "CompilableData{}{wires:1}{a = 10 : i64, b = 2 : i64, thing = 3 : i64}",
+                    "base_id": "CompilableData{}{wires:1}{a = 10 : i64, b = 2 : i64, thing = 3 : i64}",
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {"a": 10, "b": 2, "thing": 3},
@@ -390,7 +390,7 @@ def test_to_static_data():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:2}{}",
+                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -438,7 +438,7 @@ def test_from_static_data():
             [
                 {
                     "op_name": "StaticData",
-                    "op_id": "StaticData{}{reg:1}{}[1234]",
+                    "base_id": "StaticData{}{reg:1}{}[1234]",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -452,7 +452,7 @@ def test_from_static_data():
             [
                 {
                     "op_name": "StaticData",
-                    "op_id": "StaticData{}{reg:1}{}[4321]",
+                    "base_id": "StaticData{}{reg:1}{}[4321]",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -501,7 +501,7 @@ def test_to_hybrid_wires():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:3}{}",
+                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -547,7 +547,7 @@ def test_from_hybrid_wires():
             [
                 {
                     "op_name": "HybridWires",
-                    "op_id": "HybridWires{}{cwires:3}{}[3742]",
+                    "base_id": "HybridWires{}{cwires:3}{}[3742]",
                     "dynamic_shape": {},
                     "wire_lens": {"cwires": 3},
                     "static_data": {},
@@ -615,7 +615,7 @@ def test_to_hybrid_op():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:3}{}",
+                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -660,7 +660,7 @@ def test_from_hybrid_op():
             [
                 {
                     "op_name": "HybridOpArg",
-                    "op_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[5678]",
+                    "base_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[5678]",
                     "dynamic_shape": {"angle": ["f64"]},
                     "wire_lens": {"cwires": 1, "op": 3},
                     "static_data": {},
@@ -724,7 +724,7 @@ def test_to_hybrid_op_nested():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:3}{}",
+                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -763,7 +763,7 @@ def test_from_hybrid_op_nested():
             [
                 {
                     "op_name": "HybridOpArg",
-                    "op_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:4}{}[7654]",
+                    "base_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:4}{}[7654]",
                     "dynamic_shape": {"angle": ["f64"]},
                     "wire_lens": {"cwires": 1, "op": 4},
                     "static_data": {},
@@ -850,7 +850,7 @@ def test_to_multiple_full_args_op():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:3}{}",
+                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -894,7 +894,7 @@ def test_from_multiple_full_args_op():
             [
                 {
                     "op_name": "MultipleFullArgs",
-                    "op_id": "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[4444]",
+                    "base_id": "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[4444]",
                     "dynamic_shape": {"angles1": ["f64"], "angles2": ["f64", "f64"]},
                     "wire_lens": {
                         "reg1": 1,
@@ -964,7 +964,7 @@ def test_multiple_rules():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:1}{}",
+                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -1015,7 +1015,7 @@ def test_for_loop():
             [
                 {
                     "op_name": "LayerRX",
-                    "op_id": "TestID",
+                    "base_id": "TestID",
                     "dynamic_shape": {"angles": ["f64", "f64", "f64"]},
                     "wire_lens": {"wires": 3},
                     "static_data": {},
@@ -1056,7 +1056,7 @@ def test_if():
             [
                 {
                     "op_name": "TestOp",
-                    "op_id": "IfID",
+                    "base_id": "IfID",
                     "dynamic_shape": {"flag": ["i1"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
@@ -1098,7 +1098,7 @@ def test_while_loop():
             [
                 {
                     "op_name": "WhileOp",
-                    "op_id": "whileID",
+                    "base_id": "whileID",
                     "dynamic_shape": {"angle": ["f64"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
@@ -1126,7 +1126,7 @@ def test_custom_op_numbered_args():
             [
                 {
                     "op_name": "RZ",
-                    "op_id": "RZ{0:[f64]}{wires:2}{}",
+                    "base_id": "RZ{0:[f64]}{wires:2}{}",
                     "dynamic_shape": {"0": ["f64"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
@@ -1159,7 +1159,7 @@ def test_rule_with_helper_functions():
             [
                 {
                     "op_name": "NoParams",
-                    "op_id": "NoParams{}{reg:1}{}",
+                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -1194,7 +1194,7 @@ def test_frontend_name_attr():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "NoParams{}{reg:2}{}",
+                        "base_id": "NoParams{}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},

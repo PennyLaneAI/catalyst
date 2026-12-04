@@ -71,9 +71,7 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
     mergeStringMap(measurements, other.measurements, method);
     mergeStringMap(detailedOperations, other.detailedOperations, method);
 
-    for (const auto &opId : other.observedGraphOpIds) {
-        observedGraphOpIds.insert(opId.getKey());
-    }
+    observedSignatures.insert_range(other.observedSignatures);
     for (const auto &[ctx, name] : other.modifierContexts) {
         modifierContexts.emplace(ctx, name);
     }

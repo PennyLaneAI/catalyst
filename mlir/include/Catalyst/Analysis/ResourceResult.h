@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/JSON.h"
@@ -27,6 +28,7 @@
 #include "mlir/IR/MLIRContext.h"
 
 #include "Catalyst/Analysis/ResourceResultExtension.h"
+#include "Quantum/IR/QuantumAttrDefs.h"
 
 #include <llvm/ADT/StringRef.h>
 
@@ -48,9 +50,10 @@ struct ResourceResult {
     // Per-GOID resource counts
     llvm::StringMap<double> detailedOperations;
 
-    // Set of GOIDs observed under this result when `collectDetailedOperations` is
-    // enabled. Accounts for dynamic-trip loops.
-    llvm::StringSet<> observedGraphOpIds;
+    // Signatures of the decomposable operations observed under this result, with the modifiers
+    // of their context, when `collectDetailedOperations` is enabled. Accounts for dynamic-trip
+    // loops.
+    llvm::SetVector<quantum::OpSignatureAttr> observedSignatures;
 
     // Modifier region contexts under which this (real) function should be
     // analyzed when `collectDetailedOperations` is enabled, mapped to the
