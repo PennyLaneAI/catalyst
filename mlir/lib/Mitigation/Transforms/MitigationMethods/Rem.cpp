@@ -237,7 +237,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
         if (!shotsConstOp) {
             return op.emitOpError("dynamic number of shots not supported currently");
         }
-        auto shotsAttr = llvm::dyn_cast<IntegerAttr>(
+        auto shotsAttr = llvm::dyn_cast_if_present<IntegerAttr>(
             shotsConstOp.getValue()); // same as shots->getAttrOfType<IntegerAttr>("value");
         if (!shotsAttr || shotsAttr.getInt() <= 0) {
             return op.emitOpError("shots constant missing non-zero integer value, sample MP not "
