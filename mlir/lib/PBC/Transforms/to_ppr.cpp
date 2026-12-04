@@ -24,6 +24,7 @@
 #include "PBC/IR/PBCOps.h"
 #include "PBC/Transforms/Patterns.h"
 #include "Quantum/IR/QuantumOps.h"
+#include "Quantum/Transforms/Passes.h"
 
 using namespace mlir;
 using namespace catalyst::quantum;
@@ -45,6 +46,7 @@ struct ToPPRPass : impl::ToPPRPassBase<ToPPRPass> {
         // Remove all decomposition rules, they might involve gates we don't care about
         OpPassManager pm("builtin.module");
         pm.addPass(mlir::createSymbolDCEPass());
+        pm.addPass(quantum::createLowerSWAPsPass());
         if (failed(runPipeline(pm, getOperation()))) {
             return signalPassFailure();
         }
@@ -60,6 +62,8 @@ struct ToPPRPass : impl::ToPPRPassBase<ToPPRPass> {
         target.addLegalDialect<pbc::PBCDialect>();
         target.addLegalDialect<mlir::arith::ArithDialect>();
         target.addLegalOp<GlobalPhaseOp>();
+        target.addDynamicallyLegalOp<quantum::CustomOp>(
+            [](quantum::CustomOp op) { return op.isWirePermutation(); });
 
         RewritePatternSet patterns(ctx);
         populateToPPRPatterns(patterns);

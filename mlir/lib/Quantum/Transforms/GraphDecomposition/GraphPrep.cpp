@@ -564,6 +564,18 @@ LogicalResult materializeSelectedLibraryRules(ModuleOp module, ModuleOp ruleLibr
     return success();
 }
 
+bool shouldPreserveSWAPs(const PrepOptions &opts) {
+    if (opts.preserveSwaps) {
+        return true;
+    }
+    return llvm::any_of(opts.targetGateSetOption, [](const std::string &opCostPair) {
+        llvm::StringRef opName = llvm::StringRef(opCostPair).split("=").first.trim();
+        opName.consume_front("\"");
+        opName.consume_back("\"");
+        return opName == "PPR_2" || opName == "PPR_4" || opName == "PPR_8";
+    });
+}
+
 std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::string> opIDs,
                                                  const PrepOptions &opts,
                                                  OwningOpRef<ModuleOp> &ruleLibrary) {
@@ -603,6 +615,12 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::
     parseExcludedDecomps(opts.excludeDecompsOption, opToExcludedDecompNames);
     if (failed(parseGateset(opts.targetGateSetOption, targetGateSet, module))) {
         return nullptr;
+    }
+
+    if (shouldPreserveSWAPs(opts)) {
+        // Only unconditional SWAPs are free. Modified controlled names remain ordinary gates.
+        targetGateSet.ops["SWAP"] = 0.0;
+        targetGateSet.ops["Adjoint(SWAP)"] = 0.0;
     }
 
     if (failed(getRuleNodes(module, opIDs, targetGateSet, opts.bytecodeRulesFile,

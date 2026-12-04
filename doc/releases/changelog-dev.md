@@ -2,6 +2,13 @@
 
 <h3>New features since last release</h3>
 
+* Captured PBC workflows preserve unconditional `SWAP` gates through decomposition and lower
+  them to zero-cost qubit relabelling, including dynamically allocated wires and deallocation.
+  Quantum-controlled SWAPs remain gates. Executing a compiled module containing relabellings
+  requires explicit-wire measurements and does not support `qp.state()`; resource analysis is
+  unaffected by these execution restrictions.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
   resource estimation using their registered resource counts, without tracing or compiling
   their implementations. `qp.estimate` can use these rules even when their implementations
