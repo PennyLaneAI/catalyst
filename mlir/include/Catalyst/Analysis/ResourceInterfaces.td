@@ -22,6 +22,7 @@ include "mlir/IR/OpBase.td"
 // Each interface maps to one ResourceResult field:
 //   ResourceQuantumOpInterface      -> operations[name][{numQubits, numParams}]
 //   ResourceAllocQubitOpInterface   -> num_alloc_qubits
+//   ResourceDeallocQubitOpInterface -> num_alloc_qubits (decrementing)
 //   ResourceMeasurementOpInterface  -> measurements[name]
 
 // ResourceSkipOpInterface is used to mark ops that should be skipped in the resource counts.
@@ -78,7 +79,7 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
 def ResourceAllocQubitOpInterface : OpInterface<"ResourceAllocQubitOpInterface"> {
   let description = [{
     This interface marks operations that allocate qubits. ResourceAnalysis
-    uses `getResourceNumAllocQubits` to accumulate into `ResourceResult::numAllocQubits`.
+    uses `getResourceNumAllocQubits` to accumulate into `ResourceResult::qubits`.
   }];
 
   let cppNamespace = "::catalyst";
@@ -86,6 +87,21 @@ def ResourceAllocQubitOpInterface : OpInterface<"ResourceAllocQubitOpInterface">
     InterfaceMethod<
         "Return how many qubits this op allocates.",
         "uint64_t", "getResourceNumAllocQubits", (ins), /*methodBody*/[{}]
+    >,
+  ];
+}
+
+def ResourceDeallocQubitOpInterface : OpInterface<"ResourceDeallocQubitOpInterface"> {
+  let description = [{
+    This interface marks operations that deallocate qubits. ResourceAnalysis
+    uses `getResourceNumDeallocQubits` to decrease the number of currently live qubits
+  }];
+
+  let cppNamespace = "::catalyst";
+  let methods = [
+    InterfaceMethod<
+        "Return how many qubits this op deallocates.",
+        "uint64_t", "getResourceNumDeallocQubits", (ins), /*methodBody*/[{}]
     >,
   ];
 }

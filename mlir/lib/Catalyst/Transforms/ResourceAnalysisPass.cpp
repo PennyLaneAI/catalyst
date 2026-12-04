@@ -119,9 +119,9 @@ struct ResourceAnalysisPass : public impl::ResourceAnalysisPassBase<ResourceAnal
         }
         totalFunctionCalls += static_cast<int64_t>(std::llround(functionCalls));
 
-        totalAllocQubits += static_cast<int64_t>(std::llround(r.numAllocQubits));
-        totalArgQubits += r.numArgQubits;
-        totalQubits += static_cast<int64_t>(std::llround(r.numQubits()));
+        totalAllocQubits += static_cast<int64_t>(std::llround(r.qubits.numAlloc));
+        totalArgQubits += r.qubits.numArg;
+        totalQubits += static_cast<int64_t>(std::llround(r.qubits.total()));
     }
 
     /// Serialize all per-function ResourceResults into a JSON string.

@@ -259,11 +259,11 @@ ResourceAnalysis::ResourceAnalysis(ModuleOp moduleOp,
         if (funcOp.getName() == entryFunc) {
             for (auto argType : funcOp.getArgumentTypes()) {
                 if (isa<quantum::QubitType, qref::QubitType>(argType)) {
-                    result.numArgQubits += 1;
+                    result.qubits.numArg += 1;
                 }
                 if (auto qregType = dyn_cast<qref::QuregType>(argType)) {
                     if (qregType.isStatic()) {
-                        result.numArgQubits += qregType.getSize().getInt();
+                        result.qubits.numArg += qregType.getSize().getInt();
                     }
                 }
             }
@@ -348,11 +348,13 @@ void ResourceAnalysis::recordLoopBody(Operation *loopOp, ResourceResult bodyResu
         std::string name = makeUniqueSyntheticName(prefix, counter);
         funcResults[name] = std::move(bodyResult);
         result.functionCalls[name] = *tripCount;
+        result.qubits.recordCall(name);
         return;
     }
     std::string name = makeUniqueSyntheticName(("dyn_" + prefix).str(), dynCounter);
     funcResults[name] = std::move(bodyResult);
     result.varFunctionCalls[name] = static_cast<uint64_t>(llvm::hash_value(loopOp));
+    result.qubits.recordCall(name);
     result.hasDynLoop = true;
 }
 
@@ -408,7 +410,8 @@ void ResourceAnalysis::analyzeIfOp(scf::IfOp ifOp, ResourceResult &result, bool 
 
         thenResult.multiplyBy(pThen);
         elseResult.multiplyBy(pElse);
-        thenResult.mergeWith(elseResult, ResourceResult::MergeMethod::Sum);
+        thenResult.mergeWith(elseResult, ResourceResult::MergeMethod::Sum,
+                             Composition::Alternative);
 
         result.mergeWith(thenResult);
         return;
@@ -421,7 +424,8 @@ void ResourceAnalysis::analyzeIfOp(scf::IfOp ifOp, ResourceResult &result, bool 
         ResourceResult elseResult = makeEmptyResult();
         analyzeRegion(ifOp.getElseRegion(), elseResult, isAdjoint, numControlQubits, numWorkWires,
                       isBorrowed);
-        thenResult.mergeWith(elseResult, ResourceResult::MergeMethod::Max);
+        thenResult.mergeWith(elseResult, ResourceResult::MergeMethod::Max,
+                             Composition::Alternative);
     }
     result.mergeWith(thenResult);
 }
@@ -447,7 +451,8 @@ void ResourceAnalysis::analyzeIndexSwitchOp(scf::IndexSwitchOp switchOp, Resourc
             sumProb += p;
 
             caseResult.multiplyBy(p);
-            expected.mergeWith(caseResult, ResourceResult::MergeMethod::Sum);
+            expected.mergeWith(caseResult, ResourceResult::MergeMethod::Sum,
+                               Composition::Alternative);
         }
 
         // The verifier guarantees the entries sum to at most 1, but a clamp is safer in case
@@ -458,7 +463,8 @@ void ResourceAnalysis::analyzeIndexSwitchOp(scf::IndexSwitchOp switchOp, Resourc
         analyzeRegion(switchOp.getDefaultRegion(), defaultResult, isAdjoint, numControlQubits,
                       numWorkWires, isBorrowed);
         defaultResult.multiplyBy(pDefault);
-        expected.mergeWith(defaultResult, ResourceResult::MergeMethod::Sum);
+        expected.mergeWith(defaultResult, ResourceResult::MergeMethod::Sum,
+                           Composition::Alternative);
 
         result.mergeWith(expected);
         return;
@@ -478,7 +484,8 @@ void ResourceAnalysis::analyzeIndexSwitchOp(scf::IndexSwitchOp switchOp, Resourc
             maxResult = std::move(caseResult);
             first = false;
         } else {
-            maxResult.mergeWith(caseResult, ResourceResult::MergeMethod::Max);
+            maxResult.mergeWith(caseResult, ResourceResult::MergeMethod::Max,
+                                Composition::Alternative);
         }
     }
 
@@ -486,7 +493,7 @@ void ResourceAnalysis::analyzeIndexSwitchOp(scf::IndexSwitchOp switchOp, Resourc
     ResourceResult defaultResult = makeEmptyResult();
     analyzeRegion(switchOp.getDefaultRegion(), defaultResult, isAdjoint, numControlQubits,
                   numWorkWires, isBorrowed);
-    maxResult.mergeWith(defaultResult, ResourceResult::MergeMethod::Max);
+    maxResult.mergeWith(defaultResult, ResourceResult::MergeMethod::Max, Composition::Alternative);
 
     result.mergeWith(maxResult);
 }
@@ -605,6 +612,12 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
         extensionAnalyses[i]->collect(op, *result.extensions[i], isAdjoint);
     }
 
+    // Qubit deallocations. Dealloc ops are skipped for the counts below, but they still free
+    // wires.
+    if (auto inst = dyn_cast<ResourceDeallocQubitOpInterface>(op)) {
+        result.qubits.release(inst.getResourceNumDeallocQubits());
+    }
+
     // Skipped ops
     if (isSkippedOp(op)) {
         return;
@@ -635,7 +648,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 
         // Ops may also allocate (e.g. mbqc.graph_state_prep, pbc.prepare, pbc.fabricate).
         if (auto alloc = dyn_cast<ResourceAllocQubitOpInterface>(op)) {
-            result.numAllocQubits += alloc.getResourceNumAllocQubits();
+            result.qubits.allocate(alloc.getResourceNumAllocQubits());
         }
         return;
     }
@@ -648,7 +661,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 
     // Qubit allocations
     if (auto inst = dyn_cast<ResourceAllocQubitOpInterface>(op)) {
-        result.numAllocQubits += inst.getResourceNumAllocQubits();
+        result.qubits.allocate(inst.getResourceNumAllocQubits());
         return;
     }
 
@@ -666,6 +679,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
                 calleeGroup != recursiveFunctionGroups.end() &&
                 callerGroup->second == calleeGroup->second) {
                 result.functionCalls[modCtxName] += 1;
+                result.qubits.recordCall(modCtxName);
                 result.unexpandedFunctionCalls.insert(modCtxName);
                 return;
             }
@@ -674,6 +688,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
         // No modifiers: just count the function call
         if (!isAdjoint && numControlQubits == 0) {
             result.functionCalls[modCtxName] += 1;
+            result.qubits.recordCall(modCtxName);
             return;
         }
 
@@ -700,6 +715,7 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
             }
 
             result.functionCalls[modCtxName] += 1;
+            result.qubits.recordCall(modCtxName);
         }
 
         return;
@@ -787,7 +803,7 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
     for (const auto &fc : source.varFunctionCalls) {
         dest.varFunctionCalls[fc.getKey()] = fc.getValue();
     }
-    dest.numAllocQubits += source.numAllocQubits * count;
+    dest.qubits.numAlloc += source.qubits.numAlloc * count;
     dest.hasBranches = dest.hasBranches || source.hasBranches;
     dest.hasDynLoop = dest.hasDynLoop || source.hasDynLoop;
     dest.collectDetailedOperations =
@@ -798,12 +814,17 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
  * @brief Recursively flatten `funcName`'s resources through the call graph.
  *
  * Per one invocation of `funcName`, quantum content (operations,
- * measurements, qubit counts) is accumulated from this function and each
+ * measurements) is accumulated from this function and each
  * callee (including `for_loop_<N>` bodies), scaled by its call count.
  * `functionCalls` is also flattened: each entry holds the total number of
  * times that function is invoked during one run of `funcName`, including
  * indirect calls. Summing the values gives the total dynamic invocation
  * count.
+ *
+ * Qubit usage / counts are not scaled by call counts. The assumption is that
+ * all allocs in callees are handled by that callee. As a result, max live qubits
+ * are composed by obtaining the max live qubits at each call site, adding the callee's own max,
+ * and taking the max of this value for all callees and the function's own max.
  *
  * @param funcName Function whose flattened view to compute.
  * @return Pointer to the cached flattened result, or nullptr if `funcName`
@@ -826,9 +847,19 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
 
     // Self-contributions (no scaling).
     accumulateScaled(flat, r);
-    flat.numArgQubits = r.numArgQubits; // own arg qubits only
+    flat.qubits.numArg = r.qubits.numArg; // own arg qubits only
+    flat.qubits.live = r.qubits.live;
+    flat.qubits.maxWires = r.qubits.maxWires; // own max
     flat.deviceName = r.deviceName;
     flat.isQnode = r.isQnode;
+
+    // Max wires through a call: the wires live at the call site plus the callee's own (already
+    // flattened) max. Max is never scaled by how often the callee is called
+    // This is based on the assumption that all allocs in callees are handled by that callee.
+    auto composeMax = [&](StringRef calleeName, const ResourceResult &child) {
+        int64_t liveAtCall = r.qubits.wiresAtCall.lookup(calleeName);
+        flat.qubits.maxWires = std::max(flat.qubits.maxWires, liveAtCall + child.qubits.maxWires);
+    };
 
     // Pull in each direct callee's flattened counts, × how often we call it.
     for (const auto &fc : r.functionCalls) {
@@ -840,14 +871,17 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
             continue;
         }
         accumulateScaled(flat, *child, fc.getValue());
+        composeMax(fc.getKey(), *child);
     }
     // Dynamic-trip loops are only linked via `varFunctionCalls` (id, not count).
-    // They should be counted as observed GraphOpIds.
+    // They should be counted as observed GraphOpIds. Their trip count is unknown, but it does not
+    // matter for max wires, which are composed like any other call.
     for (const auto &fc : r.varFunctionCalls) {
         const ResourceResult *child = getFlattenedResource(fc.getKey());
         if (!child || child == &flat) {
             continue;
         }
+        composeMax(fc.getKey(), *child);
         for (const auto &opId : child->observedGraphOpIds) {
             flat.observedGraphOpIds.insert(opId.getKey());
         }

@@ -34,6 +34,52 @@ namespace catalyst {
 
 enum class MergeMethod { Sum, Max, Min };
 
+// How two results relate in time when merged.
+//   Sequential:  `other` runs after what `this` already holds (e.g. a branch folded back into the
+//                enclosing function)
+//   Alternative: `other` and `this` are mutually exclusive paths.
+enum class Composition { Sequential, Alternative };
+
+// All qubit-count state of a single function / loop body.
+//
+// `numAlloc` and `numArg` are cumulative counts. `live`, `maxWires` and `wiresAtCall` track
+// concurrently live wires, always relative to the entry of the function / body they belong to.
+struct QubitUsage {
+    // cumulative qubits from alloc interface ops
+    double numAlloc = 0;
+
+    // qubits from !quantum.bit, qref.bit and qref.reg<{static}> function arguments (entry function
+    // only)
+    int64_t numArg = 0;
+
+    // total qubits (allocated + argument)
+    double total() const { return numAlloc + numArg; }
+
+    // allocations minus deallocations seen so far
+    int64_t live = 0;
+
+    // max of `live` over the lifetime of the function / loop body
+    int64_t maxWires = 0;
+
+    // callee name -> max of `live` over its call sites (callee's own wires not included)
+    llvm::StringMap<int64_t> wiresAtCall;
+
+    // effect of allocation to QubitUsage
+    void allocate(uint64_t n);
+
+    // effect of deallocation to QubitUsage
+    void release(uint64_t n);
+
+    // Keep track of the maximum live qubits at each call site
+    void recordCall(llvm::StringRef callee);
+
+    // Handle tracking of qubit usage when merging ResourceResults corresponding to different regions
+    void mergeWith(const QubitUsage &other, MergeMethod method, Composition composition);
+
+    // Multiply only cumulative counts in QubitUsage by scalar
+    void multiplyBy(double scalar);
+};
+
 // ResourceResult holds the resource counts for a single function.
 // It mirrors the Python-side ResourcesResult from specs_collector.py.
 struct ResourceResult {
@@ -70,16 +116,6 @@ struct ResourceResult {
     // count). Ignored by `multiplyBy`; `mergeWith` mints a fresh id on key conflicts.
     llvm::StringMap<uint64_t> varFunctionCalls;
 
-    // qubits from qref/quantum alloc/alloc_qubit ops
-    double numAllocQubits = 0;
-
-    // qubits from !quantum.bit, qref.bit and qref.reg<{static}> function arguments (entry function
-    // only)
-    int64_t numArgQubits = 0;
-
-    // total qubits (allocated + argument)
-    double numQubits() const { return numAllocQubits + numArgQubits; }
-
     // from quantum.device op
     std::string deviceName;
 
@@ -102,8 +138,14 @@ struct ResourceResult {
     // nullopt means no quantum.device in this function.
     std::optional<bool> autoQubitManagement;
 
-    // merge another ResourceResult into this one
-    void mergeWith(const ResourceResult &other, MergeMethod method = MergeMethod::Sum);
+    // qubit-count state (cumulative counts, live / peak wires, wires at call sites)
+    QubitUsage qubits;
+
+    // merge another ResourceResult into this one. `composition` only affects how `qubits` is
+    // merged: Sequential if `other` runs after what this already holds, Alternative if the two
+    // are mutually exclusive paths.
+    void mergeWith(const ResourceResult &other, MergeMethod method = MergeMethod::Sum,
+                   Composition composition = Composition::Sequential);
 
     // multiply all counts by a scalar, which may be be fractional to account for probabilistic
     // counting sometimes employed in branches for example

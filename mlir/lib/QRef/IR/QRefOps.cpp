@@ -1280,4 +1280,10 @@ uint64_t MeasureOp::getResourceNumParams() { return 0; }
 uint64_t AllocOp::getResourceNumAllocQubits() { return getNqubitsAttr().value_or(0); }
 uint64_t AllocQubitOp::getResourceNumAllocQubits() { return 1; }
 
+//===----------------------------------------------------------------------===//
+// Implement ResourceDeallocQubitOpInterface interface methods.
+//===----------------------------------------------------------------------===//
+
+uint64_t DeallocQubitOp::getResourceNumDeallocQubits() { return 1; }
+
 } // namespace catalyst::qref

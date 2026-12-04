@@ -116,8 +116,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         estimate.classicalInstructions = result.classicalInstructions;
         estimate.functionCalls = result.functionCalls;
         estimate.varFunctionCalls = result.varFunctionCalls;
-        estimate.numAllocQubits = result.numAllocQubits;
-        estimate.numArgQubits = result.numArgQubits;
+        estimate.qubits = result.qubits;
         estimate.deviceName = result.deviceName;
         estimate.isQnode = result.isQnode;
         estimate.hasBranches = result.hasBranches;

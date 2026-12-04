@@ -59,7 +59,55 @@ template <typename Map> static void mergeStringMap(Map &dst, const Map &src, Mer
     }
 }
 
-void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) {
+void QubitUsage::allocate(uint64_t n) {
+    numAlloc += n;
+    live += n;
+    maxWires = std::max(maxWires, live);
+}
+
+void QubitUsage::release(uint64_t n) { live -= n; }
+
+void QubitUsage::recordCall(StringRef callee) {
+    auto [it, inserted] = wiresAtCall.try_emplace(callee, live);
+    if (!inserted) {
+        // If the callee has already been recorded, update the max live qubits at the call site
+        it->second = std::max(it->second, live);
+    }
+}
+
+void QubitUsage::mergeWith(const QubitUsage &other, MergeMethod method, Composition composition) {
+
+    // Cumulative allocation not affected by composition
+    numAlloc = applyMerge(numAlloc, other.numAlloc, method);
+
+    // Offset applied to the other side's (entry-relative) peak quantities.
+    // Sequential composition: QubitUsage fields of other need to be offset by current live qubits
+    // Alternative composition: QubitUsage fields of other are independent of current live qubits
+    int64_t offset = composition == Composition::Sequential ? live : 0;
+
+    maxWires = std::max(maxWires, offset + other.maxWires);
+    for (const auto &entry : other.wiresAtCall) {
+        auto [it, inserted] = wiresAtCall.try_emplace(entry.getKey(), offset + entry.getValue());
+        if (!inserted) {
+            it->second = std::max(it->second, offset + entry.getValue());
+        }
+    }
+
+    if (composition == Composition::Sequential) {
+        live += other.live;
+    } else {
+        live = std::max(live, other.live);
+    }
+}
+
+void QubitUsage::multiplyBy(double scalar) { numAlloc *= scalar; }
+
+void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method,
+                               Composition composition) {
+                           
+    // Merging qubit usage trackers
+    qubits.mergeWith(other.qubits, method, composition);
+
     for (const auto &opEntry : other.operations) {
         auto &innerDst = operations[opEntry.getKey()];
         for (const auto &sizeEntry : opEntry.getValue()) {
@@ -95,8 +143,6 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
         }
     }
 
-    numAllocQubits = applyMerge(numAllocQubits, other.numAllocQubits, method);
-
     hasBranches = hasBranches || other.hasBranches;
     hasDynLoop = hasDynLoop || other.hasDynLoop;
     collectDetailedOperations = collectDetailedOperations || other.collectDetailedOperations;
@@ -130,7 +176,7 @@ void ResourceResult::multiplyBy(double scalar) {
         entry.getValue() *= scalar;
     }
 
-    numAllocQubits *= scalar;
+    qubits.multiplyBy(scalar);
 
     for (auto &m : extensions) {
         m->multiplyBy(scalar);
@@ -144,10 +190,12 @@ void ResourceResult::multiplyBy(double scalar) {
 //
 // JSON Schema (per function, keyed by name at the root):
 //   metadata: { qnode, auto_qubit_management?, has_branches, device_name? }
-//   num_qubits: { alloc, arg, total }
+//   num_qubits: { alloc, arg, total, max_wires }  // max_wires: peak concurrently live allocated
+//                                                 // wires (excludes arg)
 //   classical_instructions: { "dialect.op": count, ... }
 //   quantum_operations: { "wires": { "op_name": count, ... }, ... }  // optional
-//   function_calls: { static: { "fxn": count, ... }, dynamic: { "fxn": id, ... } }
+//   function_calls: { static: { "fxn": count, ... }, dynamic: { "fxn": id, ... },
+//                     wires_at_call?: { "fxn": live wires at its call sites, ... } }
 //   measurement_processes: { "meas_type": count, ... }
 //   extended_fields: { "<extension>": { "metric": value, ... }, ... }
 //   (e.g. pbc_depth: { any_commuting_depth, qubit_disjoint_depth })
@@ -172,9 +220,10 @@ llvm::json::Object ResourceResult::toJson() const {
 
     /// Qubit Allocations
     llvm::json::Object numQubitObject;
-    numQubitObject["alloc"] = countToJson(numAllocQubits);
-    numQubitObject["arg"] = numArgQubits;
-    numQubitObject["total"] = countToJson(numQubits());
+    numQubitObject["alloc"] = countToJson(qubits.numAlloc);
+    numQubitObject["arg"] = qubits.numArg;
+    numQubitObject["total"] = countToJson(qubits.total());
+    numQubitObject["max_wires"] = qubits.maxWires;
     funcObj["num_qubits"] = std::move(numQubitObject);
 
     // Classical Operations
@@ -216,6 +265,14 @@ llvm::json::Object ResourceResult::toJson() const {
     }
     functionObject["static"] = std::move(staticFunctionObject);
     functionObject["dynamic"] = std::move(dynamicFunctionObject);
+    // Live wires at each callee's call sites, used to compose max wires through the call graph.
+    if (!qubits.wiresAtCall.empty()) {
+        llvm::json::Object wiresAtCallObject;
+        for (const auto &entry : qubits.wiresAtCall) {
+            wiresAtCallObject[entry.getKey()] = entry.getValue();
+        }
+        functionObject["wires_at_call"] = std::move(wiresAtCallObject);
+    }
     funcObj["function_calls"] = std::move(functionObject);
 
     /// Measurement processes
@@ -294,14 +351,14 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
     entries.push_back(
         NamedAttribute(StringAttr::get(ctx, "num_qubits"),
                        IntegerAttr::get(IntegerType::get(ctx, 64),
-                                        static_cast<int64_t>(std::llround(result.numQubits())))));
+                                        static_cast<int64_t>(std::llround(result.qubits.total())))));
     entries.push_back(
         NamedAttribute(StringAttr::get(ctx, "num_arg_qubits"),
-                       IntegerAttr::get(IntegerType::get(ctx, 64), result.numArgQubits)));
+                       IntegerAttr::get(IntegerType::get(ctx, 64), result.qubits.numArg)));
     entries.push_back(NamedAttribute(
         StringAttr::get(ctx, "num_alloc_qubits"),
         IntegerAttr::get(IntegerType::get(ctx, 64),
-                         static_cast<int64_t>(std::llround(result.numAllocQubits)))));
+                         static_cast<int64_t>(std::llround(result.qubits.numAlloc)))));
 
     return DictionaryAttr::get(ctx, entries);
 }

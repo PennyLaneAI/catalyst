@@ -162,7 +162,7 @@ def AllocQubitOp : Memory_Op<"alloc_qb", [DeclareOpInterfaceMethods<ResourceAllo
     let extraClassDeclaration = extraBaseClassDeclaration;
 }
 
-def DeallocQubitOp : Memory_Op<"dealloc_qb"> {
+def DeallocQubitOp : Memory_Op<"dealloc_qb", [DeclareOpInterfaceMethods<ResourceDeallocQubitOpInterface>]> {
     let summary = "Deallocate a single qubit.";
     let description = [{
     }];
