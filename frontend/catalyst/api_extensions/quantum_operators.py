@@ -25,17 +25,17 @@ from functools import partial
 from typing import Any, Callable, List, Optional, Union
 
 import jax
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.source_info_util import current as current_source_info
 from jax._src.tree_util import tree_flatten
 from jax.api_util import debug_info
 from jax.core import get_aval
-from pennylane import QueuingManager
-from pennylane.decomposition.resources import resolve_work_wire_type
-from pennylane.operation import Operator
-from pennylane.ops.op_math.adjoint import create_adjoint_op
-from pennylane.ops.op_math.controlled import create_controlled_op
-from pennylane.tape import QuantumTape
+from pennylane2 import QueuingManager
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.queuing import AnnotatedQueue
+from pennylane2.decomposition.resources import resolve_work_wire_type
+from pennylane2.ops.op_math.adjoint import create_adjoint_op
+from pennylane2.ops.op_math.controlled import create_controlled_op, create_controlled_op2
 
 from catalyst.api_extensions.control_flow import cond
 from catalyst.jax_extras import (
@@ -56,8 +56,11 @@ from catalyst.jax_tracer import (
 )
 from catalyst.tracing.contexts import EvaluationContext
 
-pl_adjoint_module = sys.modules["pennylane.ops.op_math.adjoint"]
-pl_ctrl_module = sys.modules["pennylane.ops.op_math.controlled"]
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
+Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
+
+pl_adjoint_module = sys.modules["pennylane2.ops.op_math.adjoint"]
+pl_ctrl_module = sys.modules["pennylane2.ops.op_math.controlled"]
 
 
 ## API ##
@@ -68,7 +71,7 @@ def measure(
 
     .. important::
 
-        The :func:`qp.measure() <pennylane.measure>` function is **not** QJIT
+        The :func:`qp.measure() <pennylane2.measure>` function is **not** QJIT
         compatible and :func:`catalyst.measure` from Catalyst should be used instead.
 
     Args:
@@ -95,7 +98,7 @@ def measure(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, measure
 
         dev = qp.device("lightning.qubit", wires=2)
@@ -198,7 +201,7 @@ def pauli_measure(
 
     .. important::
 
-        The :func:`qp.pauli_measure() <pennylane.pauli_measure>` function is **not** QJIT
+        The :func:`qp.pauli_measure() <pennylane2.pauli_measure>` function is **not** QJIT
         compatible under the legacy tracing pathway; use :func:`catalyst.pauli_measure` instead.
 
     Args:
@@ -243,7 +246,7 @@ def pauli_measure(
     return m
 
 
-def adjoint(f: Union[Callable, Operator], lazy=True) -> Union[Callable, Operator]:
+def adjoint(f: Union[Callable, LegacyOperator]) -> Union[Callable, LegacyOperator]:
     """A :func:`~.qjit` compatible adjoint transformer for PennyLane/Catalyst.
 
     Returns a quantum function or operator that applies the adjoint of the
@@ -255,16 +258,11 @@ def adjoint(f: Union[Callable, Operator], lazy=True) -> Union[Callable, Operator
         of quantum functions that contain mid-circuit measurements.
 
     Args:
-        f (Callable or Operator): A PennyLane operation or a Python function
+        f (Callable or LegacyOperator): A PennyLane operation or a Python function
                                   containing PennyLane quantum operations.
-        lazy (bool): Whether to delay the computation of the Hermitian conjugate until a later time
-                     (typically during decomposition or compilation). The default is ``True``,
-                     whereas ``False`` will immediately produce a new operator implementing the
-                     adjoint. Note that ``False`` is only supported when the adjoint is applied to
-                     a single Operator, rather than a quantum function.
 
     Returns:
-        If an Operator is provided, returns an Operator that is the adjoint. If
+        If a LegacyOperator is provided, returns a LegacyOperator that is the adjoint. If
         a function is provided, returns a function with the same call signature
         that returns the Adjoint of the provided function.
 
@@ -274,7 +272,7 @@ def adjoint(f: Union[Callable, Operator], lazy=True) -> Union[Callable, Operator
     **Example 1 (basic usage)**
 
     .. code-block:: python
-        import pennylane as qp
+        import pennylane2 as qp
         import catalyst
         from catalyst import qjit
 
@@ -312,14 +310,14 @@ def adjoint(f: Union[Callable, Operator], lazy=True) -> Union[Callable, Operator
     [1.00000000e+00 7.39557099e-32]
     """
 
-    adj = AdjointCallable(f, lazy=lazy)
+    adj = AdjointCallable(f)
 
     # Return an instantiated version of the Adjoint class if we receive an operator instance.
-    return adj() if isinstance(f, Operator) else adj
+    return adj() if isinstance(f, LegacyOperator) else adj
 
 
 def ctrl(
-    f: Union[Callable, Operator],
+    f: Union[Callable, LegacyOperator],
     control: List[Any],
     control_values: Optional[List[Any]] = None,
     work_wires: Optional[List[Any]] = None,
@@ -330,7 +328,7 @@ def ctrl(
     conditionals.
 
     Args:
-        f (Callable or Operator): A PennyLane operation or a Python function
+        f (Callable or LegacyOperator): A PennyLane operation or a Python function
                                   containing PennyLane quantum operations.
         control (Wires): The control wire(s).
         control_values (List[bool], optional): The value(s) the control wire(s) should take.
@@ -339,8 +337,8 @@ def ctrl(
         work_wire_type (str): The type of work wire(s), can be ``"zeroed"`` or ``"borrowed"``.
 
     Returns:
-        (function or :class:`~.operation.Operator`): If an Operator is provided, returns a
-        Controlled version of the Operator.  If a function is provided, returns a function with the
+        (function or :class:`~.operation.LegacyOperator`): If a LegacyOperator is provided, returns a
+        Controlled version of the LegacyOperator. If a function is provided, returns a function with the
         same call signature that creates a controlled version of the provided function.
 
     Raises:
@@ -350,7 +348,7 @@ def ctrl(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         import catalyst
         from catalyst import qjit
 
@@ -392,7 +390,7 @@ def ctrl(
         work_wires=work_wires,
         work_wire_type=work_wire_type,
     )
-    return res() if isinstance(f, Operator) else res
+    return res() if isinstance(f, LegacyOperator) else res
 
 
 ## IMPL ##
@@ -482,15 +480,14 @@ class MidCircuitPauliMeasure(HybridOp):
 class AdjointCallable:
     """Callable wrapper to produce an adjoint instance."""
 
-    def __init__(self, target, lazy):
+    def __init__(self, target):
         self.target = target
-        self.lazy = lazy
 
-        if isinstance(target, Operator):
+        if isinstance(target, LegacyOperator):
             # Case 1: User passed an already instantiated operation, e.g. adjoint(qp.Hadamard(0))
             self.single_op = True
             self.instantiated = True
-        elif isinstance(target, type) and issubclass(target, Operator):
+        elif isinstance(target, type) and issubclass(target, LegacyOperator):
             # Case 2: User passed the constructor of an operation, e.g. adjoint(qp.Hadamard)(0)
             self.single_op = True
             self.instantiated = False
@@ -502,32 +499,16 @@ class AdjointCallable:
             self.single_op = False
             self.instantiated = False
         else:
-            raise ValueError(f"Expected a callable or a qp.Operator, not {target}")
+            raise ValueError(f"Expected a callable or a qp.LegacyOperator, not {target}")
 
     def __call__(self, *args, **kwargs):
         if self.single_op:
             base_op = self.target if self.instantiated else self.target(*args, **kwargs)
-            return create_adjoint_op(base_op, self.lazy)
-
-        if not self.lazy:
-            return self._expand_adjoint_callable(args, kwargs)
+            return create_adjoint_op(base_op)
 
         tracing_artifacts = self.trace_body(args, kwargs)
         dbg = tracing_artifacts[3]
         return HybridAdjoint(*tracing_artifacts[0:3], debug_info=dbg)
-
-    def _expand_adjoint_callable(self, args, kwargs):
-        """Expand a callable into individual ops, then reverse and adjoint each one."""
-        with QueuingManager.stop_recording(), QuantumTape() as tape:
-            self.target(*args, **kwargs)
-
-        for op in reversed(tape.operations):
-            # For Adjoint of HybridAdjoint, we still create the HybridAdjoint of HybridAdjoint, so
-            # that the MLIR adjoint-lowering pass can handle the reversal.
-            if isinstance(op, HybridOp):
-                AdjointCallable(lambda bound_op=op: qp.apply(bound_op) and None, lazy=True)()
-            else:
-                create_adjoint_op(op, lazy=False)
 
     def trace_body(self, args, kwargs):
         """Generate a HybridOpRegion for use by Catalyst."""
@@ -537,10 +518,10 @@ class AdjointCallable:
         # Allow the creation of HybridAdjoint instances outside of any contexts.
         # Don't create a JAX context here as otherwise we could be dealing with escaped tracers.
         if not EvaluationContext.is_tracing():
-            # QuantumTapes can themselves appear in queuing records.
-            with QueuingManager.stop_recording(), QuantumTape() as quantum_tape:
+            with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                 self.target(*args, **kwargs)
 
+            quantum_tape = QuantumScript.from_queue(queue)
             adjoint_region = HybridOpRegion(None, quantum_tape, [], [])
 
             return [], [], [adjoint_region], dbg
@@ -552,7 +533,7 @@ class AdjointCallable:
             arg_classical_tracers = _input_type_to_tracers(
                 partial(inner_trace.new_arg, source_info=current_source_info()), in_avals
             )
-            with QueuingManager.stop_recording(), QuantumTape() as quantum_tape:
+            with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                 # FIXME: move all to_jaxpr_tracer calls into a separate function
                 res_classical_tracers = [
                     inner_trace.to_jaxpr_tracer(t, source_info=current_source_info())
@@ -560,6 +541,7 @@ class AdjointCallable:
                     if isinstance(t, DynamicJaxprTracer)
                 ]
 
+            quantum_tape = QuantumScript.from_queue(queue)
             _check_no_measurements(quantum_tape)
 
             adjoint_region = HybridOpRegion(
@@ -629,10 +611,7 @@ class HybridAdjoint(HybridOp):
             for op in self.regions[0].quantum_tape.operations
         ), "Cannot decompose Adjoint(HybridOp) in PennyLane"
 
-        return [
-            create_adjoint_op(op, lazy=True)
-            for op in reversed(self.regions[0].quantum_tape.operations)
-        ]
+        return [create_adjoint_op(op) for op in reversed(self.regions[0].quantum_tape.operations)]
 
 
 class CtrlCallable:
@@ -646,11 +625,11 @@ class CtrlCallable:
         self.work_wires = work_wires
         self.work_wire_type = work_wire_type
 
-        if isinstance(target, Operator):
+        if isinstance(target, LegacyOperator):
             # Case 1. Support an initialized operation as the base target
             self.single_op = True
             self.instantiated = True
-        elif isinstance(target, type) and issubclass(target, Operator):
+        elif isinstance(target, type) and issubclass(target, LegacyOperator):
             # Case 2: Support an operation constructor as the base op
             self.single_op = True
             self.instantiated = False
@@ -659,11 +638,19 @@ class CtrlCallable:
             self.single_op = False
             self.instantiated = False
         else:
-            raise ValueError(f"Expected a callable or a qp.Operator, not {target}")
+            raise ValueError(f"Expected a callable or a qp.LegacyOperator, not {target}")
 
     def __call__(self, *args, **kwargs):
         if self.single_op:
             base_op = self.target if self.instantiated else self.target(*args, **kwargs)
+            if isinstance(base_op, Operator):
+                return create_controlled_op2(
+                    base_op,
+                    control_wires=self.control_wires,
+                    control_values=self.control_values,
+                    work_wires=self.work_wires,
+                    work_wire_type=self.work_wire_type,
+                )
             return create_controlled_op(
                 base_op,
                 self.control_wires,
@@ -688,18 +675,19 @@ class CtrlCallable:
         # Allow the creation of HybridCtrl instances outside of any contexts.
         # Don't create a JAX context here as otherwise we could be dealing with escaped tracers.
         if not EvaluationContext.is_tracing():
-            # QuantumTapes can themselves appear in queuing records.
-            with QueuingManager.stop_recording(), QuantumTape() as quantum_tape:
+            with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                 self.target(*args, **kwargs)
 
+            quantum_tape = QuantumScript.from_queue(queue)
             ctrl_region = HybridOpRegion(None, quantum_tape, [], [])
 
             return [], [], [ctrl_region]
 
         # Create a nested jaxpr scope for the body of the adjoint.
         in_classical_tracers, _ = tree_flatten((args, kwargs))
-        with QueuingManager.stop_recording(), QuantumTape() as quantum_tape:
+        with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
             res = self.target(*args, **kwargs)
+        quantum_tape = QuantumScript.from_queue(queue)
         out_classical_tracers, _ = tree_flatten(res)
 
         _check_no_measurements(quantum_tape)
@@ -786,19 +774,19 @@ class HybridCtrl(HybridOp):
         new_ops = []
         for op in self.regions[0].quantum_tape.operations:
             new_ops.append(op.map_wires(wire_map))
-        self.regions[0].quantum_tape = QuantumTape(new_ops, [])
+        self.regions[0].quantum_tape = QuantumScript(new_ops, [])
         self._control_wires = [wire_map.get(wire, wire) for wire in self._control_wires]
         self._work_wires = [wire_map.get(wire, wire) for wire in self._work_wires]
         return self
 
 
 def ctrl_distribute(
-    tape: QuantumTape,
+    tape: QuantumScript,
     control_wires: List[Any],
     control_values: List[Any],
     work_wires: Optional[List[Any]] = None,
     work_wire_type: str = "borrowed",
-) -> QuantumTape:
+) -> QuantumScript:
     """Distribute the quantum control operation, described by ``control_wires`` and
     ``control_values``, over all the operations on the nested quantum tape.
     """
@@ -822,7 +810,7 @@ def ctrl_distribute(
             if isinstance(op, HybridCtrl):
                 # For nested HybridCtrl, resolve the combined work_wire_type first.
                 # This is the same as the logic in PennyLane:
-                # `pennylane/ops/op_math/controlled.py:create_controlled_op`
+                # `pennylane2/ops/op_math/controlled.py:create_controlled_op`
                 combined_work_wire_type = resolve_work_wire_type(
                     qp.wires.Wires(work_wires) if work_wires is not None else qp.wires.Wires([]),
                     work_wire_type,
@@ -853,7 +841,7 @@ def ctrl_distribute(
                             work_wires,
                             work_wire_type,
                         )
-                        region.quantum_tape = QuantumTape(
+                        region.quantum_tape = QuantumScript(
                             nested_ops, region.quantum_tape.measurements
                         )
                 new_ops.append(op)
@@ -866,21 +854,30 @@ def ctrl_distribute(
                 work_wires=work_wires,
                 work_wire_type=work_wire_type,
             )
-            new_ops.append(create_adjoint_op(ctrl_op, lazy=True))
+            new_ops.append(create_adjoint_op(ctrl_op))
         else:
-            ctrl_op = create_controlled_op(
-                copy.copy(op),
-                control=control_wires,
-                control_values=control_values,
-                work_wires=work_wires,
-                work_wire_type=work_wire_type,
-            )
+            if isinstance(op, Operator):
+                ctrl_op = create_controlled_op2(
+                    copy.copy(op),
+                    control_wires=control_wires,
+                    control_values=control_values,
+                    work_wires=work_wires,
+                    work_wire_type=work_wire_type,
+                )
+            else:
+                ctrl_op = create_controlled_op(
+                    copy.copy(op),
+                    control=control_wires,
+                    control_values=control_values,
+                    work_wires=work_wires,
+                    work_wire_type=work_wire_type,
+                )
             new_ops.append(ctrl_op)
     return new_ops
 
 
 ## PRIVATE ##
-def _check_no_measurements(tape: QuantumTape) -> None:
+def _check_no_measurements(tape: QuantumScript) -> None:
     """Check the nested quantum tape for the absense of quantum measurements of any kind"""
 
     if len(tape.measurements) > 0:

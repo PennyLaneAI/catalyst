@@ -11,9 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""
-Sets up the PLxPRToQuantumJaxprInterpreter for converting plxpr to catalyst jaxpr.
-"""
+"""Sets up the PLxPRToQuantumJaxprInterpreter for converting plxpr to catalyst jaxpr."""
 
 # pylint: disable=protected-access
 import textwrap
@@ -22,38 +20,51 @@ from functools import partial
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.sharding_impls import UNSPECIFIED
-from pennylane.capture import PlxprInterpreter, pause
-from pennylane.capture.primitives import cond_prim as pl_cond_prim
-from pennylane.capture.primitives import ctrl_transform_prim as plxpr_ctrl_transform_prim
-from pennylane.capture.primitives import measure_prim as plxpr_measure_prim
-from pennylane.capture.primitives import pauli_measure_prim as plxpr_pauli_measure_prim
-from pennylane.capture.primitives import quantum_subroutine_prim, transform_prim
-from pennylane.ftqc.primitives import measure_in_basis_prim as plxpr_measure_in_basis_prim
-from pennylane.measurements import CountsMP
-from pennylane.wires import AbstractQubit, is_abstract_qubit
+from pennylane2.capture import PlxprInterpreter, pause
+from pennylane2.capture.base_interpreter import jaxpr_to_jaxpr
+from pennylane2.capture.primitives import adjoint_transform_prim as plxpr_adjoint_transform_prim
+from pennylane2.capture.primitives import cond_prim as pl_cond_prim
+from pennylane2.capture.primitives import ctrl_transform_prim as plxpr_ctrl_transform_prim
+from pennylane2.capture.primitives import measure_prim as plxpr_measure_prim
+from pennylane2.capture.primitives import (
+    operator_p,
+)
+from pennylane2.capture.primitives import pauli_measure_prim as plxpr_pauli_measure_prim
+from pennylane2.capture.primitives import (
+    quantum_subroutine_prim,
+    transform_prim,
+)
+from pennylane2.ftqc.primitives import measure_in_basis_prim as plxpr_measure_in_basis_prim
+from pennylane2.measurements import CountsMP
+from pennylane2.pytrees import flatten, unflatten
+from pennylane2.wires import AbstractQubit, Wires, is_abstract_qubit
 
+from catalyst.decomposition.capture_session import (
+    DecompositionScope,
+    OpDecompRequest,
+)
+from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.from_plxpr.qref_jax_primitives import (
     MeasurementPlane,
-    qref_alloc_p,
     qref_compbasis_p,
-    qref_dealloc_p,
     qref_get_p,
     qref_gphase_p,
     qref_hermitian_p,
     qref_measure_in_basis_p,
     qref_measure_p,
     qref_namedobs_p,
+    qref_operator_p,
     qref_pauli_measure_p,
     qref_pauli_rot_p,
     qref_qinst_p,
-    qref_set_basis_state_p,
     qref_set_state_p,
     qref_unitary_p,
 )
 from catalyst.jax_primitives import (
     counts_p,
+    decomp_definition_p,
     decomprule_p,
     expval_p,
     hamiltonian_p,
@@ -65,6 +76,8 @@ from catalyst.jax_primitives import (
     var_p,
 )
 from catalyst.utils.exceptions import CompileError
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 measurement_map = {
     qp.measurements.SampleMP: sample_p,
@@ -103,6 +116,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         *,
         control_wires=(),
         control_values=(),
+        decomposition_scope: DecompositionScope | None = None,
     ):
         self.device = device
         self.shots = shots
@@ -112,9 +126,35 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         """Any control wires used for a subroutine."""
         self.control_values = control_values
         """Any control values for executing a subroutine."""
+        self.modifier_context = ModifierState()
+        """Modifier context surrounding decomposition requests."""
         self.has_dynamic_allocation = False
+        self.decomposition_scope = decomposition_scope
 
         super().__init__()
+
+    def interpret_operation_eqn(self, eqn):
+        """Override to handle Operator (operator_p) equations.
+
+        For Operator ops used as observables (output is not DropVar),
+        return the operator instance without applying it as a gate.
+        For Operator ops used as gates (output is DropVar), apply the gate
+        using the Operator-specific lowering.
+        For legacy ops, delegate to the parent implementation.
+        """
+        if eqn.primitive is operator_p:
+            invals = [self.read(invar) for invar in eqn.invars]
+            with qp.QueuingManager.stop_recording():
+                op = eqn.primitive.impl(*invals, **eqn.params)
+            if isinstance(eqn.outvars[0], jax.core.DropVar):
+                if self.decomposition_scope is not None:
+                    self.decomposition_scope.record_root(
+                        OpDecompRequest.from_operation(op, self.modifier_context)
+                    )
+                _apply_operator2_gate(self, *invals, **eqn.params)
+                return ()
+            return op
+        return super().interpret_operation_eqn(eqn)
 
     def interpret_operation(self, op, is_adjoint=False, control_values=(), control_wires=()):
         """Re-bind a pennylane operation as a catalyst instruction.
@@ -126,7 +166,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         binding, we refer to the `_special_op_bind_call` mapping.
 
         Args:
-            op (qp.operation.Operator): The operation to interpret.
+            op (qp.operation.LegacyOperator): The operation to interpret.
             is_adjoint (bool): Whether the operation is in adjoint mode.
             control_values (tuple): Control values for controlled operations.
             control_wires (tuple): Control wires for controlled operations.
@@ -141,7 +181,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
                 control_values=control_values,
                 control_wires=control_wires,
             )
-        if type(op) in {qp.ops.Controlled, qp.ops.ControlledOp}:
+        if type(op) in {qp.ops.Controlled, qp.ops.ControlledOp, qp.ops.ControlledOp2}:
             return self.interpret_operation(
                 op.base,
                 is_adjoint=is_adjoint,
@@ -245,7 +285,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         mcm_mv = measurement.mv
         mcm_obs = measurement.obs
         mp_is_on_mcm = (mcm_mv is not None) or (
-            mcm_obs is not None and not isinstance(mcm_obs, qp.operation.Operator)
+            mcm_obs is not None and not isinstance(mcm_obs, LegacyOperator)
         )
 
         if mp_is_on_mcm:
@@ -290,6 +330,101 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         return self.eval(jaxpr.jaxpr, jaxpr.consts, *args)
 
 
+def _new_hybrid_arg(interp: PLxPRToQuantumJaxprInterpreter, arg) -> list:
+    """Create new flattened hybrid arguments by mapping wire values to abstract qubits."""
+    new_args = []
+    leaves_with_wires, _ = flatten(arg, is_leaf=lambda x: isinstance(x, Wires))
+
+    for l in leaves_with_wires:
+        if isinstance(l, Wires):
+            new_hwires = tuple(
+                w if is_abstract_qubit(w) else qref_get_p.bind(interp.init_qreg, w) for w in l
+            )
+            new_args.extend(new_hwires)
+        else:
+            new_args.append(l)
+
+    return new_args
+
+
+# pylint: disable=too-many-arguments,unused-argument
+def _apply_operator2_gate(
+    self,
+    *args,
+    op_cls,
+    wire_lens,
+    hybrid_lens,
+    hybrid_trees,
+    forward_mask,
+    adjoint,
+    n_ctrls=0,
+    n_ctrl_work_wires=0,
+    ctrl_work_wire_type="borrowed",
+    **kwargs,
+):
+    """Apply an Operator as a gate instruction using qref_operator_p."""
+    n_wires = sum(wire_lens)
+    wire_inputs = args[len(op_cls.dynamic_argnames) : len(op_cls.dynamic_argnames) + n_wires]
+    work_wire_inputs = ()
+    if n_ctrls:
+        if n_ctrl_work_wires:
+            work_wire_inputs = args[-n_ctrl_work_wires:]
+            args = args[:-n_ctrl_work_wires]
+
+        control_wire_inputs = args[-2 * n_ctrls : -n_ctrls]
+        control_values = args[-n_ctrls:]
+    else:
+        control_wire_inputs = control_values = ()
+
+    control_wire_inputs += self.control_wires
+    control_values += self.control_values
+    n_ctrls += len(self.control_wires)
+
+    new_wires = [
+        w if is_abstract_qubit(w) else qref_get_p.bind(self.init_qreg, w) for w in wire_inputs
+    ]
+    new_control_wires = [
+        w if is_abstract_qubit(w) else qref_get_p.bind(self.init_qreg, w)
+        for w in control_wire_inputs
+    ]
+    new_work_wires = [
+        w if is_abstract_qubit(w) else qref_get_p.bind(self.init_qreg, w) for w in work_wire_inputs
+    ]
+    work_wire_params = (
+        {"n_ctrl_work_wires": len(new_work_wires), "ctrl_work_wire_type": ctrl_work_wire_type}
+        if new_work_wires
+        else {}
+    )
+
+    # Hybrid wire arguments: this contains wires that are in both wire_argnames and hybrid_argnames,
+    # and also the wires of any operators that are part of the hybrid arguments.
+    new_hybrid_args = []
+    args_idx = len(op_cls.dynamic_argnames) + n_wires
+
+    for size, tree in zip(hybrid_lens, hybrid_trees, strict=True):
+        unflattened_arg = unflatten(args[args_idx : args_idx + size], tree)
+        new_hybrid_args.extend(_new_hybrid_arg(self, unflattened_arg))
+        args_idx += size
+
+    qref_operator_p.bind(
+        *args[: len(op_cls.dynamic_argnames)],
+        *new_wires,
+        *new_hybrid_args,
+        *new_control_wires,
+        *control_values,
+        *new_work_wires,
+        op_cls=op_cls,
+        wire_lens=wire_lens,
+        hybrid_lens=hybrid_lens,
+        hybrid_trees=hybrid_trees,
+        forward_mask=forward_mask,
+        adjoint=adjoint,
+        n_ctrls=n_ctrls,
+        **work_wire_params,
+        **kwargs,
+    )
+
+
 # pylint: disable=unused-argument, too-many-arguments
 def _qubit_unitary_bind_call(
     *invals, op, qubits_len, params_len, ctrl_len, adjoint, hyperparameters
@@ -298,7 +433,12 @@ def _qubit_unitary_bind_call(
     mat = invals[qubits_len]
     ctrl_inputs = invals[qubits_len + 1 :]
     return qref_unitary_p.bind(
-        mat, *wires, *ctrl_inputs, qubits_len=qubits_len, ctrl_len=ctrl_len, adjoint=adjoint
+        mat,
+        *wires,
+        *ctrl_inputs,
+        qubits_len=qubits_len,
+        ctrl_len=ctrl_len,
+        adjoint=adjoint,
     )
 
 
@@ -319,22 +459,20 @@ def _pcphase_bind_call(*invals, op, qubits_len, params_len, ctrl_len, adjoint, h
     # supporting general PL operations in the capture framework.
     # See https://docs.pennylane.ai/en/stable/code/api/pennylane.PCPhase.html
     dim = hyperparameters["dimension"][0]
-    params_len += 1
 
-    ctrl_inputs = invals[qubits_len + 2 :]
-    ctrl_wires = invals[qubits_len + 1 : -len(ctrl_inputs)]
+    # invals are [*wires, theta, *ctrl_wires, *ctrl_vals]
+    ctrl_inputs = invals[qubits_len + 1 :]
 
     return qref_qinst_p.bind(
         *wires,
         angle,
-        dim,
-        *ctrl_wires,
         *ctrl_inputs,
         op=op,
         qubits_len=qubits_len,
         params_len=params_len,
         ctrl_len=ctrl_len,
         adjoint=adjoint,
+        pcphase_dim=dim,
     )
 
 
@@ -372,31 +510,43 @@ _special_op_bind_call = {
 @PLxPRToQuantumJaxprInterpreter.register_primitive(qp.allocation.allocate_prim)
 def handle_allocate(self, *, num_wires, state=None, restored=False):
     """Handle the conversion from plxpr to Catalyst jaxpr for the qp.allocate primitive"""
+    # TODO: remove this wrapper once PLxPRToQuantumJaxprInterpreter can emit Catalyst
+    # jaxpr primitives directly without rebinding PennyLane allocate/deallocate.
 
     assert isinstance(
         num_wires, int
     ), "number of dynamically allocated qubits must be statically known"
 
     self.has_dynamic_allocation = True
-    new_qreg = qref_alloc_p.bind(static_num_qubits=num_wires)
-    return [qref_get_p.bind(new_qreg, i) for i in range(num_wires)]
+
+    state = (
+        qp.allocation.AllocateState(state)
+        if state is not None
+        else qp.allocation.AllocateState.ZERO
+    )
+    if state == qp.allocation.AllocateState.ANY:
+        raise CompileError(
+            'qp.allocate with state="any" is not supported in Catalyst. '
+            'Use state="zero" (default), state="magic-T", or state="magic-T-adj".'
+        )
+    # Catalyst does not track wire-restore semantics; zero/magic allocations behave the same
+    # regardless of PennyLane's ``restored`` flag (including decomposition work wires).
+    restored = False
+    return list(
+        qp.allocation.allocate_prim.bind(
+            num_wires=num_wires,
+            state=state,
+            restored=restored,
+        )
+    )
 
 
 @PLxPRToQuantumJaxprInterpreter.register_primitive(qp.allocation.deallocate_prim)
 def handle_deallocate(self, *wires):
     """Handle the conversion from plxpr to Catalyst jaxpr for the qp.deallocate primitive"""
-    qregs = set()
-    for w in wires:
-        get_op = w.parent
-        assert (
-            get_op.primitive is qref_get_p
-        ), "Manual deallocation is only supported for manually allocated wires"
-        qreg = get_op.in_tracers[0]
-        qregs.add(qreg)
-    assert (
-        len(qregs) == 1
-    ), "Expected all wires to deallocate to come from the same allocation instruction"
-    qref_dealloc_p.bind(list(qregs)[0])
+    # TODO: remove this wrapper once PLxPRToQuantumJaxprInterpreter can emit Catalyst
+    # jaxpr primitives directly without rebinding PennyLane allocate/deallocate.
+    qp.allocation.deallocate_prim.bind(*wires)
     return []
 
 
@@ -435,7 +585,8 @@ def handle_subroutine(self, *args, **kwargs):
     """
     plxpr = kwargs["jaxpr"]
 
-    transformed = self.subroutine_cache.get(hash(str(plxpr)))
+    cache_key = hash((str(plxpr), tuple(id(const) for const in plxpr.consts)))
+    transformed = self.subroutine_cache.get(cache_key)
 
     if not transformed:
         f = partial(
@@ -444,7 +595,7 @@ def handle_subroutine(self, *args, **kwargs):
             plxpr,
         )
         converted_closed_jaxpr_branch = jax.make_jaxpr(f)(self.init_qreg, *args)
-        self.subroutine_cache[hash(str(plxpr))] = converted_closed_jaxpr_branch
+        self.subroutine_cache[cache_key] = converted_closed_jaxpr_branch
     else:
         converted_closed_jaxpr_branch = transformed
 
@@ -472,9 +623,7 @@ def handle_subroutine(self, *args, **kwargs):
 
 @PLxPRToQuantumJaxprInterpreter.register_primitive(decomprule_p)
 def handle_decomposition_rule(self, *, pyfun, func_jaxpr, is_qreg, num_params):
-    """
-    Transform a quantum decomposition rule from PLxPR into JAXPR with quantum primitives.
-    """
+    """Transform a source-level decomposition rule into a Catalyst rule definition."""
     if is_qreg:
 
         def wrapper(global_qreg, *args):
@@ -497,13 +646,19 @@ def handle_decomposition_rule(self, *, pyfun, func_jaxpr, is_qreg, num_params):
         ]
         converted_closed_jaxpr_branch = jax.make_jaxpr(wrapper)(*new_in_avals)
 
-    decomprule_p.bind(pyfun=pyfun, func_jaxpr=converted_closed_jaxpr_branch)
+    decomp_definition_p.bind(
+        pyfun=pyfun,
+        func_jaxpr=converted_closed_jaxpr_branch,
+        target_gate=getattr(pyfun, "target_gate", None),
+        resources=None,
+        frontend_name=getattr(pyfun, "frontend_name", None),
+    )
 
     return ()
 
 
 @PLxPRToQuantumJaxprInterpreter.register_primitive(plxpr_pauli_measure_prim)
-def handle_pauli_measure(self, *wires_inval, pauli_word, **params):
+def handle_pauli_measure(self, *wires_inval, pauli_word, postselect=None, **params):
     """Handle the conversion from plxpr to Catalyst jaxpr for the PauliMeasure primitive"""
     in_qubits = []
     for w in wires_inval:
@@ -511,26 +666,14 @@ def handle_pauli_measure(self, *wires_inval, pauli_word, **params):
             in_qubits.append(w)
         else:
             in_qubits.append(qref_get_p.bind(self.init_qreg, w))
-    result = qref_pauli_measure_p.bind(*in_qubits, pauli_word=pauli_word, qubits_len=len(in_qubits))
+    result = qref_pauli_measure_p.bind(
+        *in_qubits,
+        pauli_word=pauli_word,
+        qubits_len=len(in_qubits),
+        postselect=postselect,
+    )
     result = jnp.astype(result, int)
     return result
-
-
-@PLxPRToQuantumJaxprInterpreter.register_primitive(qp.BasisState._primitive)
-def handle_basis_state(self, *invals, n_wires):
-    """Handle the conversion from plxpr to Catalyst jaxpr for the BasisState primitive"""
-    state_inval = invals[0]
-    wires_inval = invals[1:]
-    in_qubits = []
-    for w in wires_inval:
-        if is_abstract_qubit(w):
-            in_qubits.append(w)
-        else:
-            in_qubits.append(qref_get_p.bind(self.init_qreg, w))
-
-    state = jax.lax.convert_element_type(state_inval, jnp.dtype(jnp.bool))
-
-    qref_set_basis_state_p.bind(*in_qubits, state)
 
 
 # pylint: disable=unused-argument
@@ -619,18 +762,75 @@ def handle_measure_in_basis(self, angle, wire, plane, reset, postselect):
 
 
 # pylint: disable=unused-argument
-@PLxPRToQuantumJaxprInterpreter.register_primitive(plxpr_ctrl_transform_prim)
-def handle_ctrl_transform(self, *invals, jaxpr, n_control, control_values, work_wires, n_consts):
-    """Interpret a control transform primitive."""
+@PLxPRToQuantumJaxprInterpreter.register_primitive(plxpr_adjoint_transform_prim)
+def handle_adjoint_transform(self, *invals, jaxpr, n_consts):
+    """Interpret an adjoint region while retaining its context for rule discovery."""
     consts = invals[:n_consts]
-    args = invals[n_consts:-n_control]
-    control_wires = invals[-n_control:]
+    args = invals[n_consts:]
+    body_interpreter = copy(self)
+    body_interpreter.modifier_context = self.modifier_context.compose(ModifierState(adjoint=True))
+    body = jaxpr_to_jaxpr(body_interpreter, jaxpr, consts, *args)
 
-    unroller = copy(self)
-    unroller.control_wires += tuple(control_wires)
-    unroller.control_values += tuple(control_values)
-    unroller.eval(jaxpr, consts, *args)
-    return []
+    return plxpr_adjoint_transform_prim.bind(
+        *body.consts,
+        *args,
+        jaxpr=body.jaxpr,
+        n_consts=len(body.consts),
+    )
+
+
+# pylint: disable=unused-argument,too-many-arguments
+@PLxPRToQuantumJaxprInterpreter.register_primitive(plxpr_ctrl_transform_prim)
+def handle_ctrl_transform(
+    self,
+    *invals,
+    jaxpr,
+    n_control,
+    n_consts,
+    n_work_wires,
+    work_wire_type="borrowed",
+):
+    """Interpret a control transform, then re-bind it for lowering to a `qref.ctrl` region op.
+
+    Operands are constants, body arguments, control wires, control values, then work wires.
+    """
+    work_start = len(invals) - n_work_wires
+    values_start = work_start - n_control
+    controls_start = values_start - n_control
+    consts = invals[:n_consts]
+    args = invals[n_consts:controls_start]
+    control_wires = invals[controls_start:values_start]
+    control_values = invals[values_start:work_start]
+    work_wires = invals[work_start:]
+
+    control_qubits = [
+        w if is_abstract_qubit(w) else qref_get_p.bind(self.init_qreg, w) for w in control_wires
+    ]
+    work_qubits = [
+        w if is_abstract_qubit(w) else qref_get_p.bind(self.init_qreg, w) for w in work_wires
+    ]
+    body_interpreter = copy(self)
+    body_interpreter.modifier_context = self.modifier_context.compose(
+        ModifierState(
+            control_count=n_control,
+            num_work_wires=len(work_qubits),
+            work_wire_type=work_wire_type,
+        )
+    )
+    body = jaxpr_to_jaxpr(body_interpreter, jaxpr, consts, *args)
+
+    return plxpr_ctrl_transform_prim.bind(
+        *body.consts,
+        *args,
+        *control_qubits,
+        *control_values,
+        *work_qubits,
+        n_control=n_control,
+        jaxpr=body.jaxpr,
+        n_work_wires=n_work_wires,
+        work_wire_type=work_wire_type,
+        n_consts=len(body.consts),
+    )
 
 
 @PLxPRToQuantumJaxprInterpreter.register_primitive(transform_prim)

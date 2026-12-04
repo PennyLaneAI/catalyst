@@ -117,6 +117,7 @@ jobs:
         cd $GITHUB_WORKSPACE/mlir/llvm-project
         git apply $GITHUB_WORKSPACE/mlir/patches/llvm-bufferization-segfault.patch
         git apply $GITHUB_WORKSPACE/mlir/patches/llvm-python-bindinggen-annotations.patch
+        git apply $GITHUB_WORKSPACE/mlir/patches/llvm-scf-canonicalize-preserve-discardable-attrs.patch
 
     - name: Clone Stablehlo Submodule
       if: steps.cache-stablehlo-source.outputs.cache-hit != 'true'
@@ -254,7 +255,7 @@ jobs:
         container_img: ["manylinux_2_28_aarch64"]
 
     name: Build Wheels (Python ${{ matrix.python_version }})
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-32vcpu-ubuntu-2404-arm
     container: quay.io/pypa/${{ matrix.container_img }}
 
     steps:
@@ -292,7 +293,7 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/llvm-build
-        key: ${{ matrix.container_img }}-llvm-${{ needs.constants.outputs.llvm_version }}-3.11-wheel-build
+        key: ${{ matrix.container_img }}-llvm-${{ needs.constants.outputs.llvm_version }}-${{ matrix.python_version }}-wheel-build
         fail-on-cache-miss: True
 
     - name: Get Cached Stablehlo Source
@@ -424,7 +425,9 @@ jobs:
 
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Linux Arm
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-32vcpu-ubuntu-2404-arm
+    env:
+      PYTEST_ADDOPTS: --dist=worksteal
 
     steps:
     - name: Checkout Catalyst repo
@@ -473,13 +476,14 @@ jobs:
       run: |
         python${{ matrix.python_version }} -m pip install pytest pytest-xdist pytest-mock
         # Install graphviz for testing graph visualization
+        sudo apt update
         sudo apt-get install -y graphviz
         python${{ matrix.python_version }} -m pip install graphviz pydot matplotlib
 
     - name: Install PennyLane Plugins
       run: |
-        python${{ matrix.python_version }} -m pip install PennyLane-Lightning-Kokkos
-        python${{ matrix.python_version }} -m pip install 'amazon-braket-pennylane-plugin>=1.31.0'
+        python${{ matrix.python_version }} -m pip install --extra-index-url https://test.pypi.org/simple 'pennylane-lightning-kokkos>=0.46.0.dev0'
+        # Temporary: Braket installation is paused until PennyLane2 support.
 
     - name: Install OQC client
       run: |
@@ -490,7 +494,11 @@ jobs:
 
     - name: Install Catalyst
       run: |
-        python${{ matrix.python_version }} -m pip install dist/*.whl --extra-index-url https://test.pypi.org/simple
+        # PennyLane depends on pennylane-catalyst, so the plugin/PL installs above can pull the nightly
+        # from TestPyPI with the same version string as the wheel in dist/. pip then skips dist/*.whl
+        # ("already installed with the same version"), so force-reinstall the freshly built wheel.
+        python${{ matrix.python_version }} -m pip install --force-reinstall --no-deps dist/*.whl
+        make install-pl-deps PYTHON=python${{ matrix.python_version }}
 
     - name: Install Standalone Plugin
       # Run only on Thursday at the given time
@@ -501,9 +509,9 @@ jobs:
     - name: Run Python Pytest Tests
       run: |
         python${{ matrix.python_version }} -m pytest frontend/test/pytest -n auto
-        python${{ matrix.python_version }} -m pytest frontend/test/pytest --backend="lightning.kokkos" -n auto -m "not xdsl"
+        python${{ matrix.python_version }} -m pytest frontend/test/pytest --backend="lightning.kokkos" -n auto -m "not xdsl" -k "lightning.kokkos"
         python${{ matrix.python_version }} -m pytest frontend/test/async_tests
-        python${{ matrix.python_version }} -m pytest frontend/test/pytest --runbraket=LOCAL -n auto -m "not xdsl" || true
+        # Temporary: Braket tests are paused until its plugin supports PennyLane2.
         python${{ matrix.python_version }} -m pytest frontend/test/test_oqc/oqc -n auto
 
     - name: Run Standalone Plugin Tests

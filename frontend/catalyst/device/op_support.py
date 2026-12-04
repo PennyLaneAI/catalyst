@@ -18,25 +18,32 @@ from typing import Union
 
 import jax
 import numpy as np
-import pennylane as qp
-from pennylane.devices.capabilities import DeviceCapabilities, OperatorProperties
-from pennylane.operation import Operation, Operator
+import pennylane2 as qp
+from pennylane2.devices.capabilities import DeviceCapabilities, OperatorProperties
+from pennylane2.operation import Operation
 
 from catalyst.api_extensions import MidCircuitMeasure, MidCircuitPauliMeasure
 from catalyst.jax_tracer import HybridOp
 from catalyst.utils.exceptions import DifferentiableCompileError
 
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
+
 EMPTY_PROPERTIES = OperatorProperties()
 
 
-def get_base_operation_name(op: Operator) -> str:
+def get_base_operation_name(op: LegacyOperator) -> str:
     """Get the base operation name, handling controlled and adjoint operations."""
-    if type(op) in (qp.ops.Controlled, qp.ops.ControlledOp) or isinstance(op, qp.ops.Adjoint):
+    if type(op) in (
+        qp.ops.Controlled,
+        qp.ops.ControlledOp,
+        qp.ops.Controlled2,
+        qp.ops.ControlledOp2,
+    ) or isinstance(op, qp.ops.Adjoint):
         return op.base.name
     return op.name
 
 
-def is_supported(op: Operator, capabilities: DeviceCapabilities) -> bool:
+def is_supported(op: LegacyOperator, capabilities: DeviceCapabilities) -> bool:
     """Check whether an operation is supported by the device."""
     return op.name in capabilities.operations
 
@@ -91,8 +98,7 @@ def _has_grad_recipe(op):
 
 def _has_parameter_frequencies(op):
     try:
-        if not hasattr(op, "parameter_frequencies"):
-            return False
+        _ = qp.gradients.parameter_frequencies(op)
     except qp.operation.ParameterFrequenciesUndefinedError:
         return False
     return True
@@ -100,12 +106,15 @@ def _has_parameter_frequencies(op):
 
 def _are_param_frequencies_same_as_catalyst(op):
     """Check if the parameter frequencies are all close to 1."""
-    freqs = op.parameter_frequencies
-    if len(freqs) != len(op.data):
+    op_parameter_frequencies = qp.gradients.parameter_frequencies(op)
+    if len(op_parameter_frequencies) != len(op.data):
         return False
 
     valid = True
-    for freqs in op.parameter_frequencies:
+    for freqs in op_parameter_frequencies:
+        if len(freqs) == 0:
+            # NOTE: Empty frequencies (i.e. GlobalPhase) yield zero derivatives not affecting results
+            continue
         if len(freqs) != 1:
             return False
         valid &= np.allclose(freqs[0], 1.0)
@@ -114,12 +123,20 @@ def _are_param_frequencies_same_as_catalyst(op):
 
 
 def _paramshift_op_checker(op):
+    #  sc-127798: otherwise test_ps_qft[capture=False-lightning.qubit-1.0] failed with TracerBoolConversionError
+    if isinstance(op, qp.ControlledPhaseShift):
+        return True
 
     if isinstance(op, qp.QubitUnitary):
         # Cannot take param shift of qubit unitary.
         return False
 
-    if type(op) in (qp.ops.Controlled, qp.ops.ControlledOp):
+    if type(op) in (
+        qp.ops.Controlled,
+        qp.ops.ControlledOp,
+        qp.ops.Controlled2,
+        qp.ops.ControlledOp2,
+    ):
         # Cannot take param shift of controlled ops.
         # It will always be at least a four term shift rule.
         return False
@@ -140,7 +157,7 @@ def _adjoint_diff_op_checker(op, capabilities):
 
 
 def is_differentiable(
-    op: Operator, capabilities: DeviceCapabilities, grad_method: Union[str, None] = None
+    op: LegacyOperator, capabilities: DeviceCapabilities, grad_method: Union[str, None] = None
 ) -> bool:
     """Check whether an operation is differentiable on the given device.
 
@@ -191,12 +208,12 @@ def is_differentiable(
         raise ValueError(f"Invalid gradient method: {grad_method}")
 
 
-def is_controllable(op: Operator, capabilities: DeviceCapabilities) -> bool:
+def is_controllable(op: LegacyOperator, capabilities: DeviceCapabilities) -> bool:
     """Check whether an operation is controllable."""
     return capabilities.operations.get(op.name, EMPTY_PROPERTIES).controllable
 
 
-def is_invertible(op: Operator, capabilities: DeviceCapabilities) -> bool:
+def is_invertible(op: LegacyOperator, capabilities: DeviceCapabilities) -> bool:
     """Check whether an operation is invertible."""
     return capabilities.operations.get(op.name, EMPTY_PROPERTIES).invertible
 
@@ -214,6 +231,6 @@ def is_active(op: Operation) -> bool:
         else:
             assert not isinstance(
                 param, (list, tuple)
-            ), "Operator converts any list/tuple parameters to NumPy arrays."
+            ), "LegacyOperator converts any list/tuple parameters to NumPy arrays."
 
     return False

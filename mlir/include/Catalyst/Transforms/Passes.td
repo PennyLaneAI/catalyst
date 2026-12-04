@@ -105,6 +105,14 @@ def GEPInboundsPass : Pass<"gep-inbounds"> {
     let summary = "Mark GEPOp inbounds.";
 }
 
+def ResolveRuntimeSymbolsPass : Pass<"resolve-runtime-symbols", "mlir::ModuleOp"> {
+    let summary = "Resolve the C++ functions local runtime calls name to the symbols they export.";
+    let description = [{
+        This pass resolves local runtime calls that name a C++ function to the mangled
+        symbol exported by the libraries in `catalyst.runtime_artifacts`.
+    }];
+}
+
 def MemrefCopyToLinalgCopyPass : Pass<"memrefcpy-to-linalgcpy"> {
     let summary = "Switch memref.copy to linalg.copy when the layout is not the identity.";
 
@@ -143,6 +151,44 @@ def ApplyTransformSequencePass : Pass<"apply-transform-sequence"> {
     let summary = "Apply the passes scheduled with the transform dialect.";
 }
 
+def CrossCompileTargetsPass : Pass<"cross-compile-targets", "mlir::ModuleOp"> {
+    let summary = "Cross-compile catalyst.target nested modules to standalone `.o` files.";
+    let description = [{
+        For every `builtin.module` carrying a `catalyst.target` attribute, this pass:
+
+        1. Extracts the module body into a standalone root module.
+        2. Runs the default lowering pipeline on it (bufferization + LLVM-dialect lowering).
+        3. Translates to LLVM IR and emits an object file.
+        4. Records the emitted object path on the module as a `catalyst.object_file` string
+           attribute and reduces the module to external declarations of its entry functions.
+
+        The target triple is taken from the optional `triple` key on the `catalyst.target`
+        dict, falling back to the host triple.
+    }];
+
+    let options = [
+        Option<
+            /*C++ var name=*/"workspace",
+            /*CLI arg name=*/"workspace",
+            /*type=*/"std::string",
+            /*default=*/"\"\"",
+            /*description=*/
+            "Filesystem directory to write cross-compiled `.o` files into."
+        >,
+        Option<
+            /*C++ var name=*/"saveIrAfterEach",
+            /*CLI arg name=*/"save-ir-after-each",
+            /*type=*/"std::string",
+            /*default=*/"\"\"",
+            /*description=*/
+            "How much of each target module's lowering to write into its workspace subdirectory."
+            "Empty writes  nothing; `pipeline` writes the extracted MLIR and translated LLVM IR "
+            "(`extracted.mlir`, `<name>.ll`); `changed` and `pass` add the IR after each pass "
+            "that altered it, or after every pass. Set by the driver from `keep_intermediate`."
+        >,
+    ];
+}
+
 def InlineNestedModulePass : Pass<"inline-nested-module"> {
     let summary = "Inline nested modules with qnode attribute.";
 
@@ -174,6 +220,15 @@ def InlineNestedModulePass : Pass<"inline-nested-module"> {
 //   * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 //   * See https://llvm.org/LICENSE.txt for license information.
 //   * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+def AnnotateBufferOwnershipPass : Pass<"annotate-buffer-ownership", "ModuleOp"> {
+  let summary = "Identify uniquely owned buffers returned by defined functions";
+  let description = [{
+    Marks call results that are proven to own fresh allocations. External calls,
+    input aliases, views, and results sharing an allocation are left unmarked.
+    Run before buffer-deallocation, which consumes these temporary annotations.
+  }];
+}
 
 def BufferDeallocationPass : Pass<"buffer-deallocation", "func::FuncOp"> {
   let summary = "Adds all required dealloc operations for all allocations in "
@@ -280,57 +335,6 @@ def ResourceAnalysisPass : Pass<"resource-analysis"> {
             /*description=*/"The filename to save the output JSON to (only when output-json is true)"
         >
     ];
-}
-
-
-def RegisterDecompRuleResourcePass : Pass<"register-decomp-rule-resource"> {
-    let summary = "Compute and register the resources of decomposition rules.";
-    let description = [{
-        This pass uses `ResourceAnalysisPass` to compute resource metrics of
-        functions marked with the `target_gate` attribute, effectively
-        filtering for decomposition rules.
-
-        Note: This pass only applies to top level functions in the main module.
-
-        Usage:
-            quantum-opt input.mlir -register-decomp-rule-resource
-
-        Input:
-
-        ```mlir
-        func.func @decomp_rule() attributes {target_gate="CustomGate"}  {
-            %0 = quantum.alloc( 2) : !quantum.reg
-            %1 = quantum.extract %0[ 0] : !quantum.reg -> !quantum.bit
-            %2 = quantum.extract %0[ 1] : !quantum.reg -> !quantum.bit
-            %3 = quantum.custom "Hadamard"() %1 : !quantum.bit
-            %4 = quantum.custom "T"() %3 : !quantum.bit
-            %5 = quantum.custom "S"() %2 : !quantum.bit
-            %6:2 = quantum.custom "CNOT"() %4, %5 : !quantum.bit, !quantum.bit
-            %7 = quantum.insert %0[ 0], %6#0 : !quantum.reg, !quantum.bit
-            %8 = quantum.insert %7[ 1], %6#1 : !quantum.reg, !quantum.bit
-            quantum.dealloc %8 : !quantum.reg
-            return
-        }
-        ```
-
-        Output:
-
-        ```mlir
-        func.func @decomp_rule() attributes {resources = {measurements = {}, num_alloc_qubits = 2 : i64, num_arg_qubits = 0 : i64, num_qubits = 2 : i64, operations = {"CNOT(2)" = 1 : i64, "Hadamard(1)" = 1 : i64, "S(1)" = 1 : i64, "T(1)" = 1 : i64}}, target_gate = "CustomGate"}  {
-            %0 = quantum.alloc( 2) : !quantum.reg
-            %1 = quantum.extract %0[ 0] : !quantum.reg -> !quantum.bit
-            %2 = quantum.extract %0[ 1] : !quantum.reg -> !quantum.bit
-            %3 = quantum.custom "Hadamard"() %1 : !quantum.bit
-            %4 = quantum.custom "T"() %3 : !quantum.bit
-            %5 = quantum.custom "S"() %2 : !quantum.bit
-            %6:2 = quantum.custom "CNOT"() %4, %5 : !quantum.bit, !quantum.bit
-            %7 = quantum.insert %0[ 0], %6#0 : !quantum.reg, !quantum.bit
-            %8 = quantum.insert %7[ 1], %6#1 : !quantum.reg, !quantum.bit
-            quantum.dealloc %8 : !quantum.reg
-            return
-        }
-        ```
-    }];
 }
 
 def EmptyPass : Pass<"empty"> {

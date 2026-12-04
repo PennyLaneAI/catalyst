@@ -28,16 +28,19 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import jax
 import jax._src.interpreters.partial_eval as pe
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.lax import lax
 from jax._src.lax.lax import _extract_tracers_dyn_shape
 from jax._src.pjit import jit_p
 from jax._src.source_info_util import current as current_source_info
 from jax.api_util import debug_info as jdb
 from jax.core import Tracer, get_aval
-from pennylane import QubitUnitary, QueuingManager
-from pennylane.devices import QubitDevice
-from pennylane.measurements import (
+from pennylane2 import QubitUnitary, QueuingManager
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.queuing import AnnotatedQueue
+from pennylane2.devices import QubitDevice
+from pennylane2.logging import debug_logger, debug_logger_init
+from pennylane2.measurements import (
     CountsMP,
     ExpectationMP,
     MeasurementProcess,
@@ -46,9 +49,8 @@ from pennylane.measurements import (
     StateMP,
     VarianceMP,
 )
-from pennylane.operation import Operation, Operator, Wires
-from pennylane.ops import Adjoint, Controlled, ControlledOp
-from pennylane.tape import QuantumTape
+from pennylane2.operation import Operation, Wires
+from pennylane2.ops import Adjoint, Controlled, ControlledOp, ControlledOp2
 
 import catalyst
 from catalyst.api_extensions.callbacks import MemrefCallable
@@ -113,10 +115,11 @@ from catalyst.jax_primitives import (
     unitary_p,
     var_p,
 )
-from catalyst.logging import debug_logger, debug_logger_init
 from catalyst.tracing.contexts import EvaluationContext, EvaluationMode
 from catalyst.utils.exceptions import CompileError
 from catalyst.utils.patching import DictPatchWrapper, Patcher
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -470,7 +473,7 @@ class HybridOpRegion:
     """
 
     trace: Optional[DynamicJaxprTrace]
-    quantum_tape: Optional[QuantumTape]
+    quantum_tape: Optional[QuantumScript]
     arg_classical_tracers: List[DynamicJaxprTracer]
     res_classical_tracers: List[DynamicJaxprTracer]
 
@@ -478,7 +481,7 @@ class HybridOpRegion:
 cached_vars = weakref.WeakKeyDictionary()
 
 
-class HybridOp(Operator):
+class HybridOp(LegacyOperator):
     """A base class for operations carrying nested regions. The class stores the information
     obtained in the process of classical tracing and required for the completion of the quantum
     tracing. The methods of this class describe various aspects of quantum tracing.
@@ -636,7 +639,7 @@ class HybridOp(Operator):
         raise NotImplementedError("HybridOp should implement trace")  # pragma: no cover
 
 
-def has_nested_tapes(op: Operator) -> bool:
+def has_nested_tapes(op: LegacyOperator) -> bool:
     """Detects if the PennyLane operation holds nested quantum tapes or not."""
     return (
         isinstance(op, HybridOp)
@@ -813,7 +816,7 @@ def trace_snapshot_op(
 # pylint: disable=too-many-arguments,too-many-statements
 @debug_logger
 def trace_quantum_operations(
-    quantum_tape: QuantumTape,
+    quantum_tape: QuantumScript,
     device: QubitDevice,
     qreg: DynamicJaxprTracer,
     ctx,
@@ -849,12 +852,12 @@ def trace_quantum_operations(
     def bind_native_operation(qrp, op, controlled_wires, controlled_values, adjoint=False):
         # For named-controlled operations (e.g. CNOT, CY, CZ) - bind directly by name. For
         # Controlled(OP) bind OP with native quantum control syntax, and similarly for Adjoint(OP).
-        if type(op) in (Controlled, ControlledOp):
+        if type(op) in (Controlled, ControlledOp, ControlledOp2):
             return bind_native_operation(
                 qrp,
                 op.base,
-                controlled_wires + op.control_wires,
-                controlled_values + op.control_values,
+                tuple(controlled_wires) + tuple(op.control_wires),
+                tuple(controlled_values) + tuple(op.control_values),
                 adjoint,
             )
         elif isinstance(op, Adjoint):
@@ -910,11 +913,8 @@ def trace_quantum_operations(
             # which does not follow the same pattern as `qinst_p`.
             # We will revisit this once we have a better solution for
             # supporting general PL operations in Catalyst.
-            params = (
-                op.parameters + [op.hyperparameters["dimension"][0]]
-                if isinstance(op, qp.PCPhase)
-                else op.parameters
-            )
+            params = op.parameters
+            pcphase_dim = op.compilable_args["dim"] if isinstance(op, qp.PCPhase) else None
 
             qubits2 = qinst_p.bind(
                 *[*qubits, *params, *controlled_qubits, *controlled_values],
@@ -923,6 +923,7 @@ def trace_quantum_operations(
                 params_len=len(params),
                 ctrl_len=len(controlled_qubits),
                 adjoint=adjoint,
+                pcphase_dim=pcphase_dim,
             )
             qrp.insert(op.wires, qubits2[: len(qubits)])
             qrp.insert(controlled_wires, qubits2[len(qubits) :])
@@ -974,14 +975,14 @@ def insert_observable_wires_into_cache(qrp, wires, qubits):
 # pylint: disable=too-many-branches
 @debug_logger
 def trace_observables(
-    obs: Optional[Operator],
+    obs: Optional[LegacyOperator],
     qrp: QRegPromise,
     m_wires: Optional[qp.wires.Wires],
 ) -> Tuple[List[DynamicJaxprTracer], Optional[int]]:
     """Trace observables.
 
     Args:
-        obs (Operator): an observable operator
+        obs (LegacyOperator): an observable operator
         qrp (QRegPromise): Quantum register tracer with cached qubits
         m_wires (Optional[qp.wires.Wires]): the default wires to use for this measurement process
 
@@ -1045,10 +1046,10 @@ def trace_observables(
 
 @debug_logger
 def pauli_sentence_to_hamiltonian_obs(paulis, qrp: QRegPromise) -> List[DynamicJaxprTracer]:
-    """Convert a :class:`pennylane.pauli.PauliSentence` into a Hamiltonian.
+    """Convert a :class:`pennylane2.pauli.PauliSentence` into a Hamiltonian.
 
     Args:
-        paulis: a :class:`pennylane.pauli.PauliSentence`
+        paulis: a :class:`pennylane2.pauli.PauliSentence`
         qrp (QRegPromise): Quantum register tracer with cached qubits
 
     Returns:
@@ -1067,10 +1068,10 @@ def pauli_sentence_to_hamiltonian_obs(paulis, qrp: QRegPromise) -> List[DynamicJ
 
 @debug_logger
 def pauli_word_to_tensor_obs(obs, qrp: QRegPromise) -> List[DynamicJaxprTracer]:
-    """Convert a :class:`pennylane.pauli.PauliWord` into a Named or Tensor observable.
+    """Convert a :class:`pennylane2.pauli.PauliWord` into a Named or Tensor observable.
 
     Args:
-        obs: a :class:`pennylane.pauli.PauliWord`
+        obs: a :class:`pennylane2.pauli.PauliWord`
         qrp (QRegPromise): Quantum register tracer with cached qubits
 
     Returns:
@@ -1493,7 +1494,7 @@ def _get_total_shots(qnode):
 
 
 def _construct_output_with_classical_values(
-    tape: QuantumTape, return_values_flat: List[Any]
+    tape: QuantumScript, return_values_flat: List[Any]
 ) -> Tuple[List[Any], List[int], int]:
     classical_values = []
     classical_return_indices = []
@@ -1532,7 +1533,6 @@ def _trace_classical_phase(
         ClassicalTraceResult: Results for quantum tracing phase
     """
     shots = qnode._shots  # pylint: disable=protected-access
-    quantum_tape = QuantumTape(shots=shots)  # pylint: disable=protected-access
     with EvaluationContext.frame_tracing_context(debug_info=debug_info) as trace:
         wffa, in_avals, keep_inputs, out_tree_promise = deduce_avals(
             f, args, kwargs, static_argnums, debug_info
@@ -1540,10 +1540,11 @@ def _trace_classical_phase(
         in_classical_tracers = _input_type_to_tracers(
             partial(trace.new_arg, source_info=current_source_info()), in_avals
         )
-        with QueuingManager.stop_recording(), quantum_tape:
+        with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
             # Quantum tape transformations happen at the end of tracing
             in_classical_tracers = [t for t, k in zip(in_classical_tracers, keep_inputs) if k]
             return_values_flat = wffa.call_wrapped(*in_classical_tracers)
+        quantum_tape = QuantumScript.from_queue(queue, shots=shots)
         # Ans contains the leaves of the pytree (empty for measurement without
         # data https://github.com/PennyLaneAI/pennylane/pull/4607)
         # Therefore we need to compute the tree with measurements as leaves and it comes

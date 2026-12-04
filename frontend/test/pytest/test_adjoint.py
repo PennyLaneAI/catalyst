@@ -18,16 +18,18 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pennylane as qp
-import pennylane.numpy as pnp
+import pennylane2 as qp
 import pytest
 from numpy.testing import assert_allclose
-from pennylane import adjoint, cond, for_loop, qjit, while_loop
-from pennylane.ops.op_math.adjoint import Adjoint, AdjointOperation
+from pennylane2 import adjoint, cond, for_loop, qjit, while_loop
+from pennylane2.core.queuing import AnnotatedQueue
+from pennylane2.ops.op_math.adjoint import Adjoint, AdjointOperation
 
 import catalyst
 import catalyst as cat
 from catalyst import debug, measure, qjit
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 # pylint: disable=too-many-lines,missing-class-docstring,missing-function-docstring,too-many-public-methods
 
@@ -55,14 +57,7 @@ class TestCatalyst:
             qp.adjoint(quantum_func)(*args)
             return qp.state()
 
-        capture_enabled = qp.capture.enabled()
-        qp.capture.disable()
-        try:
-            pl_res = pennylane_workflow(*args)
-        finally:
-            if capture_enabled:
-                qp.capture.enable()
-
+        pl_res = pennylane_workflow(*args)
         assert_allclose(catalyst_workflow(*args), pl_res)
 
     def test_adjoint_func(self, backend, capture_mode):
@@ -98,6 +93,11 @@ class TestCatalyst:
     @pytest.mark.parametrize("theta, val", [(jnp.pi, 0), (-100.0, 1)])
     def test_adjoint_op(self, theta, val, backend, capture_mode):
         """Ensures that catalyst.adjoint accepts single PennyLane operators classes as argument."""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
+
         device = qp.device(backend, wires=2)
 
         @qjit(capture=capture_mode)
@@ -120,6 +120,10 @@ class TestCatalyst:
     @pytest.mark.parametrize("theta, val", [(np.pi, 0), (-100.0, 2)])
     def test_adjoint_bound_op(self, theta, val, backend, capture_mode):
         """Ensures that catalyst.adjoint accepts single PennyLane operators objects as argument."""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         device = qp.device(backend, wires=3)
 
@@ -145,6 +149,10 @@ class TestCatalyst:
     @pytest.mark.parametrize("w, p", [(0, 0.5), (0, -100.0), (1, 123.22)])
     def test_adjoint_param_fun(self, w, p, backend, capture_mode):
         """Ensures that catalyst.adjoint accepts parameterized Python functions as arguments."""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def func(w, theta1, theta2, theta3=1):
             qp.RX(theta1 * np.pi / 2, wires=w)
@@ -247,6 +255,10 @@ class TestCatalyst:
 
     def test_adjoint_multirz(self, backend, capture_mode):
         """Ensures that catalyst.adjoint supports MultiRZ operations."""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def func():
             qp.PauliX(0)
@@ -258,6 +270,10 @@ class TestCatalyst:
 
     def test_adjoint_pcphase(self, backend):
         """Ensures that catalyst.adjoint supports PCPhase operations."""
+        if backend == "lightning.qubit":
+            pytest.xfail(
+                reason="Waiting for https://github.com/PennyLaneAI/pennylane-lightning/pull/1420"
+            )
 
         def func():
             qp.PauliX(0)
@@ -265,6 +281,7 @@ class TestCatalyst:
 
         self.verify_catalyst_adjoint_against_pennylane(func, qp.device(backend, wires=2))
 
+    @pytest.mark.old_frontend
     def test_adjoint_no_measurements(self):
         """Checks that catalyst.adjoint rejects functions containing quantum measurements."""
 
@@ -274,7 +291,7 @@ class TestCatalyst:
 
         with pytest.raises(ValueError, match="Measurement process cannot be used"):
 
-            @qjit
+            @qjit(capture=False)
             @qp.qnode(qp.device("lightning.qubit", wires=2))
             def C_workflow():
                 adjoint(func)()
@@ -282,11 +299,12 @@ class TestCatalyst:
 
             C_workflow()
 
+    @pytest.mark.old_frontend
     def test_adjoint_invalid_argument(self):
         """Checks that catalyst.adjoint rejects non-quantum program arguments."""
         with pytest.raises(ValueError, match="Expected a callable"):
 
-            @qjit
+            @qjit(capture=False)
             @qp.qnode(qp.device("lightning.qubit", wires=2))
             def C_workflow():
                 adjoint(33)()
@@ -330,6 +348,10 @@ class TestCatalyst:
         Tests that the correct gates are applied in reverse in a while loop with a statically
         unknown number of iterations.
         """
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def func(limit):
             qp.PauliY(wires=0)
@@ -344,6 +366,31 @@ class TestCatalyst:
 
         dev = qp.device(backend, wires=1)
         self.verify_catalyst_adjoint_against_pennylane(func, dev, 10, capture_mode=capture_mode)
+
+    # Fail if capture falls back to Python unrolling, which would make the control values
+    # constant and let the test pass without exercising dynamic control-value caching. This
+    # should never happen in practice, but adding this just ensures the validity of the test.
+    @pytest.mark.filterwarnings("error:Structured capture")
+    def test_adjoint_dynamic_control_values(self):
+        """Test that loop-local control values stay paired with their angles when reversing
+        the loop.
+        """
+
+        @qjit(capture=True)
+        @qp.qnode(qp.device("lightning.qubit", wires=2))
+        def circuit(theta):
+            @for_loop(2)
+            def body(i):
+                qp.ctrl(qp.RX, control=0, control_values=[i == 1])((i + 1) * theta, wires=1)
+
+            qp.adjoint(body)()
+            return qp.expval(qp.Y(1))
+
+        # The control remains |0>, so only i=0 contributes RX(theta). Its
+        # adjoint gives cos(theta/2)|0> + i sin(theta/2)|1> on wire 1, hence
+        # <Y(1)> = 2 cos(theta/2) sin(theta/2) = sin(theta)
+        theta = 0.3
+        assert_allclose(circuit(theta), np.sin(theta), atol=1e-12)
 
     def test_adjoint_for_loop(self, backend, capture_mode):
         """Tests the correct application of gates (with dynamic wires)"""
@@ -360,6 +407,10 @@ class TestCatalyst:
 
     def test_adjoint_while_nested(self, backend, capture_mode):
         """Tests the correct handling of nested while loops."""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def func(limit, inner_iters):
             @while_loop(lambda carried: carried < limit)
@@ -452,6 +503,10 @@ class TestCatalyst:
         Tests the adjoint op with nested and interspersed for/while loops that produce classical
         values in addition to quantum ones
         """
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def func(theta):
             @for_loop(0, 6, 1)
@@ -481,10 +536,11 @@ class TestCatalyst:
         dev = qp.device(backend, wires=1)
         self.verify_catalyst_adjoint_against_pennylane(func, dev, jnp.pi, capture_mode=capture_mode)
 
+    @pytest.mark.old_frontend
     def test_adjoint_wires(self, backend):
         """Test the wires property of Adjoint"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=3))
         def circuit(theta):
             def func(theta):
@@ -498,20 +554,41 @@ class TestCatalyst:
         # Without the `wires` property, returns `[-1]`
         assert circuit(0.3) == qp.wires.Wires([0, 2])
 
+    @pytest.mark.old_frontend
     def test_adjoint_wires_qubitunitary(self, backend):
         """Test the wires property of nested Adjoint with QubitUnitary"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=3))
         def circuit():
             def func():
                 qp.QubitUnitary(
                     jnp.array(
                         [
-                            [0.99500417 - 0.09983342j, 0.0 + 0.0j, 0.0 + 0.0j, 0.0 + 0.0j],
-                            [0.0 + 0.0j, 0.99500417 + 0.09983342j, 0.0 + 0.0j, 0.0 + 0.0j],
-                            [0.0 + 0.0j, 0.0 + 0.0j, 0.99500417 + 0.09983342j, 0.0 + 0.0j],
-                            [0.0 + 0.0j, 0.0 + 0.0j, 0.0 + 0.0j, 0.99500417 - 0.09983342j],
+                            [
+                                0.99500417 - 0.09983342j,
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                            ],
+                            [
+                                0.0 + 0.0j,
+                                0.99500417 + 0.09983342j,
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                            ],
+                            [
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                                0.99500417 + 0.09983342j,
+                                0.0 + 0.0j,
+                            ],
+                            [
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                                0.0 + 0.0j,
+                                0.99500417 - 0.09983342j,
+                            ],
                         ]
                     ),
                     wires=[0, 1],
@@ -656,7 +733,7 @@ class TestCatalyst:
 
 
 # pylint: disable=too-few-public-methods
-class PlainOperator(qp.operation.Operator):
+class PlainOperator(LegacyOperator):
     """just an operator."""
 
 
@@ -671,7 +748,7 @@ class TestInheritanceMixins:
         op = adjoint(base)
 
         assert isinstance(op, Adjoint)
-        assert isinstance(op, qp.operation.Operator)
+        assert isinstance(op, LegacyOperator)
         assert not isinstance(op, qp.operation.Operation)
         assert not isinstance(op, AdjointOperation)
 
@@ -691,7 +768,7 @@ class TestInheritanceMixins:
         op = adjoint(base)
 
         assert isinstance(op, Adjoint)
-        assert isinstance(op, qp.operation.Operator)
+        assert isinstance(op, LegacyOperator)
         assert isinstance(op, qp.operation.Operation)
         assert isinstance(op, AdjointOperation)
 
@@ -731,7 +808,6 @@ class TestInitialization:
         assert op.hyperparameters["base"] is base
         assert op.name == "Adjoint(Rot)"
 
-        assert op.num_params == 3
         assert qp.math.allclose(params, op.parameters)
         assert qp.math.allclose(params, op.data)
 
@@ -777,7 +853,7 @@ class TestProperties:
     """Test Adjoint properties."""
 
     def test_data(self):
-        """Test base data can be get and set through Adjoint class."""
+        """Test that Adjoint data is read-only."""
         x = np.array(1.234)
 
         base = qp.RX(x, wires="a")
@@ -785,16 +861,11 @@ class TestProperties:
 
         assert adj.data == (x,)
 
-        # update parameters through adjoint
-        x_new = np.array(2.3456)
-        adj.data = (x_new,)
-        assert base.data == (x_new,)
-        assert adj.data == (x_new,)
-
-        # update base data updates Adjoint data
-        x_new2 = np.array(3.456)
-        base.data = (x_new2,)
-        assert adj.data == (x_new2,)
+        with pytest.raises(
+            AttributeError,
+            match="has no setter",
+        ):
+            setattr(adj, "data", (np.array(2.3456),))
 
     def test_has_matrix_true(self):
         """Test `has_matrix` property carries over when base op defines matrix."""
@@ -894,13 +965,14 @@ class TestProperties:
         """Test `is_verified_hermitian` property mirrors that of the base."""
 
         # pylint: disable=too-few-public-methods
-        class DummyOp(qp.operation.Operator):
+        class DummyOp(LegacyOperator):
             num_wires = 1
             is_verified_hermitian = value
 
         op = adjoint(DummyOp(0))
         assert op.is_verified_hermitian == value
 
+    @pytest.mark.xfail(reason="PL 2.0: Batching is not supported yet.")
     def test_batching_properties(self):
         """Test the batching properties and methods."""
 
@@ -1006,7 +1078,7 @@ class TestMiscMethods:
         base = qp.PauliX(0)
         op = adjoint(base)
 
-        assert op.adjoint() is base
+        assert qp.equal(op.adjoint(), base)
 
     def test_diagonalizing_gates(self):
         """Assert that the diagonalizing gates method gives the base's diagonalizing gates."""
@@ -1021,7 +1093,7 @@ class TestMiscMethods:
         """Test the flatten and unflatten methods."""
 
         # pylint: disable=too-few-public-methods
-        class CustomOp(qp.operation.Operator):
+        class CustomOp(LegacyOperator):
             pass
 
         op = CustomOp(1.2, 2.3, wires=0)
@@ -1079,11 +1151,6 @@ class TestAdjointOperation:
 
         assert base_phase == phase
 
-    def test_control_wires(self):
-        """Test the control_wires of an adjoint are the same as the base op."""
-        op = adjoint(qp.CNOT(wires=("a", "b")))
-        assert op.control_wires == qp.wires.Wires("a")
-
 
 class TestAdjointOperationDiffInfo:
     """Test differention related properties and methods of AdjointOperation."""
@@ -1101,7 +1168,12 @@ class TestAdjointOperationDiffInfo:
         assert adjoint(op).grad_method == op.grad_method
 
     @pytest.mark.parametrize(
-        "base", (qp.PauliX(0), qp.RX(1.234, wires=0), qp.Rotation(1.234, wires=0))
+        "base",
+        (
+            qp.PauliX(0),
+            qp.RX(1.234, wires=0),
+            qp.Rot(1.234, 0.0, 0.0, wires=0),
+        ),
     )
     def test_grad_recipe(self, base):
         """Test that the grad_recipe of the Adjoint is the same as the grad_recipe of the base."""
@@ -1109,11 +1181,17 @@ class TestAdjointOperationDiffInfo:
 
     @pytest.mark.parametrize(
         "base",
-        (qp.RX(1.23, wires=0), qp.Rot(1.23, 2.345, 3.456, wires=0), qp.CRX(1.234, wires=(0, 1))),
+        (
+            qp.RX(1.23, wires=0),
+            qp.Rot(1.23, 2.345, 3.456, wires=0),
+            qp.CRX(1.234, wires=(0, 1)),
+        ),
     )
     def test_parameter_frequencies(self, base):
         """Test that the parameter frequencies of an Adjoint are the same as those of the base."""
-        assert adjoint(base).parameter_frequencies == base.parameter_frequencies
+        assert qp.gradients.parameter_frequencies(
+            adjoint(base)
+        ) == qp.gradients.parameter_frequencies(base)
 
 
 class TestQueueing:
@@ -1123,7 +1201,7 @@ class TestQueueing:
         """Test queuing and metadata when both Adjoint and base defined inside a recording
         context."""
 
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             base = qp.Rot(1.2345, 2.3456, 3.4567, wires="b")
             _ = adjoint(base)
 
@@ -1134,7 +1212,7 @@ class TestQueueing:
         """Test that base isn't added to queue if it's defined outside the recording context."""
 
         base = qp.Rot(1.2345, 2.3456, 3.4567, wires="b")
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             op = adjoint(base)
 
         assert len(q) == 1
@@ -1146,7 +1224,7 @@ class TestMatrix:
 
     def test_batching_support(self):
         """Test that adjoint matrix has batching support."""
-        x = qp.numpy.array([0.1, 0.2, 0.3])
+        x = np.array([0.1, 0.2, 0.3])
         base = qp.RX(x, wires=0)
         op = adjoint(base)
         mat = op.matrix()
@@ -1205,7 +1283,7 @@ def test_sparse_matrix():
     op = adjoint(base)
 
     base_sparse_mat = base.sparse_matrix()
-    base_conj_T = qp.numpy.conj(qp.numpy.transpose(base_sparse_mat))
+    base_conj_T = np.conj(np.transpose(base_sparse_mat))
     op_sparse_mat = op.sparse_matrix()
 
     assert isinstance(op_sparse_mat, csr_matrix)
@@ -1218,7 +1296,11 @@ class TestEigvals:
     """Test the Adjoint class adjoint methods."""
 
     @pytest.mark.parametrize(
-        "base", (qp.PauliX(0), qp.Hermitian(np.array([[6 + 0j, 1 - 2j], [1 + 2j, -1]]), wires=0))
+        "base",
+        (
+            qp.PauliX(0),
+            qp.Hermitian(np.array([[6 + 0j, 1 - 2j], [1 + 2j, -1]]), wires=0),
+        ),
     )
     def test_hermitian_eigvals(self, base):
         """Test adjoint's eigvals are the same as base eigvals when op is Hermitian."""
@@ -1292,7 +1374,7 @@ class TestDecomposition:
         adj1 = adjoint(base)
         adj2 = adjoint(adj1)
 
-        assert adj2.decomposition()[0] is base
+        qp.assert_equal(adj2.decomposition()[0], base)
 
 
 class TestIntegration:
@@ -1307,13 +1389,13 @@ class TestIntegration:
             adjoint(qp.RX(x, wires=0))
             return qp.expval(qp.PauliY(0))
 
-        x = pnp.array(1.2345, requires_grad=True)
+        x = jnp.array(1.2345)
 
         res = circuit(x)
         expected = np.sin(x)
         assert qp.math.allclose(res, expected)
 
-        grad = qp.grad(circuit)(x)
+        grad = jax.grad(circuit)(x)
         expected_grad = np.cos(x)
 
         assert qp.math.allclose(grad, expected_grad)
@@ -1327,7 +1409,7 @@ class TestIntegration:
             adjoint(qp.RX(x, wires=0))
             return qp.expval(qp.PauliY(0))
 
-        x = qp.numpy.array([1.234, 2.34, 3.456])
+        x = np.array([1.234, 2.34, 3.456])
         res = circuit(x)
 
         expected = np.sin(x)
@@ -1348,19 +1430,9 @@ class TestAdjointConstructorPreconstructedOp:
     @pytest.mark.parametrize("base", (qp.IsingXX(1.23, wires=("c", "d")), qp.QFT(wires=(0, 1, 2))))
     def test_single_op(self, base):
         """Test passing a single preconstructed op in a queuing context."""
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             base.queue()
             out = adjoint(base)
-
-        assert len(q) == 1
-        assert q.queue[0] is out
-
-    def test_single_op_defined_outside_queue_eager(self):
-        """Test if base is defined outside context and the function eagerly simplifies
-        the adjoint, the base is not added to queue."""
-        base = qp.RX(1.2, wires=0)
-        with qp.queuing.AnnotatedQueue() as q:
-            out = adjoint(base, lazy=False)
 
         assert len(q) == 1
         assert q.queue[0] is out
@@ -1368,7 +1440,7 @@ class TestAdjointConstructorPreconstructedOp:
     def test_single_observable(self):
         """Test passing a single preconstructed observable in a queuing context."""
 
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             base = qp.Hermitian([[1, 0], [0, 1]], wires=0)
             out = adjoint(base)
 
@@ -1387,7 +1459,7 @@ class TestAdjointConstructorDifferentCallableTypes:
     def test_adjoint_single_op_function(self):
         """Test the adjoint transform on a single operation."""
 
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             out = adjoint(qp.RX)(1.234, wires=0)
 
         tape = qp.tape.QuantumScript.from_queue(q)
@@ -1398,7 +1470,7 @@ class TestAdjointConstructorDifferentCallableTypes:
     def test_adjoint_template(self):
         """Test the adjoint transform on a template."""
 
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             out = adjoint(qp.QFT)(wires=(0, 1, 2))
 
         tape = qp.tape.QuantumScript.from_queue(q)
@@ -1420,7 +1492,7 @@ class TestAdjointConstructorDifferentCallableTypes:
         x = 1.23
         y = 2.34
         z = 3.45
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             out = adjoint(func)(x, y, z)
 
         tape = qp.tape.QuantumScript.from_queue(q)
@@ -1442,7 +1514,7 @@ class TestAdjointConstructorDifferentCallableTypes:
     def test_nested_adjoint(self):
         """Test the adjoint transform on an adjoint transform."""
         x = 4.321
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             out = adjoint(adjoint(qp.RX))(x, wires=1)
 
         tape = qp.tape.QuantumScript.from_queue(q)
@@ -1452,78 +1524,6 @@ class TestAdjointConstructorDifferentCallableTypes:
         assert out.base.base.__class__ is qp.RX
         assert out.data == (x,)
         assert out.wires == qp.wires.Wires(1)
-
-
-class TestAdjointConstructorNonLazyExecution:
-    """Test the lazy=False keyword."""
-
-    def test_single_decomposeable_op(self):
-        """Test lazy=False for a single op that gets decomposed."""
-
-        x = 1.23
-        with qp.queuing.AnnotatedQueue() as q:
-            base = qp.RX(x, wires=1)
-            out = adjoint(base, lazy=False)
-
-        assert len(q) == 1
-        assert q.queue[0] is out
-
-        assert isinstance(out, qp.RX)
-        assert out.data == (-1.23,)
-
-    def test_single_nondecomposable_op(self):
-        """Test lazy=false for a single op that can't be decomposed."""
-        with qp.queuing.AnnotatedQueue() as q:
-            base = qp.S(0)
-            out = adjoint(base, lazy=False)
-
-        assert len(q) == 1
-        assert q.queue[0] is out
-
-        assert isinstance(out, Adjoint)
-        assert isinstance(out.base, qp.S)
-
-    def test_single_decomposable_op_function(self):
-        """Test lazy=False for a single op callable that gets decomposed."""
-        x = 1.23
-        with qp.queuing.AnnotatedQueue() as q:
-            out = adjoint(qp.RX, lazy=False)(x, wires=1)
-
-        tape = qp.tape.QuantumScript.from_queue(q)
-        assert out is tape[0]
-        assert not isinstance(out, Adjoint)
-        assert isinstance(out, qp.RX)
-        assert out.data == (-x,)
-
-    def test_single_nondecomposable_op_function(self):
-        """Test lazy=False for a single op function that can't be decomposed."""
-        with qp.queuing.AnnotatedQueue() as q:
-            out = adjoint(qp.S, lazy=False)(0)
-
-        tape = qp.tape.QuantumScript.from_queue(q)
-        assert out is tape[0]
-        assert isinstance(out, Adjoint)
-        assert isinstance(out.base, qp.S)
-
-    @pytest.mark.skip(reason="Catalyst and PL are not unified in the qfunc case.")
-    def test_mixed_function(self):
-        """Test lazy=False with a function that applies operations of both types."""
-        x = 1.23
-
-        def qfunc(x):
-            qp.RZ(x, wires="b")
-            qp.T("b")
-
-        with qp.queuing.AnnotatedQueue() as q:
-            out = adjoint(qfunc, lazy=False)(x)
-
-        tape = qp.tape.QuantumScript.from_queue(q)
-        assert len(tape) == len(out) == 2
-        assert isinstance(tape[0], Adjoint)
-        assert isinstance(tape[0].base, qp.T)
-
-        assert isinstance(tape[1], qp.RZ)
-        assert tape[1].data[0] == -x
 
 
 class TestAdjointConstructorOutsideofQueuing:
@@ -1537,18 +1537,8 @@ class TestAdjointConstructorOutsideofQueuing:
 
         assert isinstance(out, Adjoint)
         assert out.base.__class__ is qp.RZ
-        assert out.data == (1.234,)
+        assert out.base.phi == 1.234
         assert out.wires == qp.wires.Wires(0)
-
-    def test_single_op_eager(self):
-        """Test a single op that can be decomposed in eager mode outside of a queuing context."""
-
-        x = 1.234
-        base = qp.RX(x, wires=0)
-        out = adjoint(base, lazy=False)
-
-        assert isinstance(out, qp.RX)
-        assert out.data == (-x,)
 
     def test_single_op_function(self):
         """Test the transform on a single op as a callable outside of a queuing context."""
@@ -1574,14 +1564,6 @@ class TestAdjointConstructorOutsideofQueuing:
         assert len(out) == 2
         assert all(isinstance(op, Adjoint) for op in out)
         assert all(op.wires == qp.wires.Wires(wire) for op in out)
-
-    def test_nonlazy_op_function(self):
-        """Test non-lazy mode on a simplifiable op outside of a queuing context."""
-
-        out = adjoint(qp.PauliX, lazy=False)(0)
-
-        assert not isinstance(out, Adjoint)
-        assert isinstance(out, qp.PauliX)
 
 
 class TestAdjointConstructorIntegration:
@@ -1617,15 +1599,15 @@ class TestAdjointConstructorIntegration:
         assert qp.math.allclose(jax.grad(circ)(x), expected_grad)
 
 
+@pytest.mark.old_frontend
 class TestMidCircuitMeasurementAfterAdjoint:
-
     def test_issue_1055(self, backend):
         """See https://github.com/PennyLaneAI/catalyst/issues/1055"""
 
         def subroutine():
             qp.Hadamard(wires=1)
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
             # Comment/uncomment to toggle bug
@@ -1641,13 +1623,14 @@ class TestMidCircuitMeasurementAfterAdjoint:
         assert not circuit()
 
 
+@pytest.mark.old_frontend
 class TestAdjointOfTemplates:
     """Test behaviour of adjoint around complex templates."""
 
     def test_adjoint_for_loop(self, backend):
         """Test operator adjoint works around templates that decompose into for loops."""
 
-        @qp.qjit
+        @qp.qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=1))
         def circuit(n: int):
             qp.H(0)
@@ -1669,7 +1652,7 @@ class TestAdjointOfTemplates:
     def test_adjoint_while_loop(self, backend):
         """Test operator adjoint works around templates that decompose into for loops."""
 
-        @qp.qjit
+        @qp.qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=1))
         def circuit(n: int):
             qp.H(0)
@@ -1692,7 +1675,7 @@ class TestAdjointOfTemplates:
     def test_adjoint_cond(self, backend):
         """Test operator adjoint works around templates that decompose into if conditionals."""
 
-        @qp.qjit
+        @qp.qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=1))
         def circuit(b: bool):
             qp.H(0)
@@ -1715,7 +1698,6 @@ class TestAdjointOfTemplates:
 
         @qp.qnode(qp.device(backend, wires=1))
         def circuit(s: int):
-
             @cat.switch(s)
             def f():
                 qp.T(0)
@@ -1725,7 +1707,7 @@ class TestAdjointOfTemplates:
 
             return qp.expval(qp.Z(0))
 
-        result = qjit(circuit)(0)
+        result = qjit(circuit, capture=False)(0)
         assert np.isclose(result, 1.0)
 
 

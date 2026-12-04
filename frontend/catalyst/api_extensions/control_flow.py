@@ -19,18 +19,20 @@ with control flow, including conditionals, for loops, and while loops.
 
 # pylint: disable=too-many-lines
 
+from collections.abc import Sequence
 from functools import partial
 from typing import Any, Callable, List
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.source_info_util import current as current_source_info
 from jax._src.tree_util import PyTreeDef, tree_unflatten, treedef_is_leaf
 from jax.api_util import debug_info
 from jax.core import AbstractValue
-from pennylane import QueuingManager
-from pennylane.tape import QuantumTape
+from pennylane2 import QueuingManager
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.queuing import AnnotatedQueue
 
 import catalyst
 from catalyst.jax_extras import (
@@ -72,7 +74,7 @@ from catalyst.utils.patching import Patcher
 
 
 ## API ##
-def cond(pred: DynamicJaxprTracer):
+def cond(pred: DynamicJaxprTracer, *, estimated_probability: float | None = None):
     """A :func:`~.qjit` compatible decorator for if-else conditionals in PennyLane/Catalyst.
 
     .. note::
@@ -98,6 +100,8 @@ def cond(pred: DynamicJaxprTracer):
 
     Args:
         pred (bool): the first predicate with which to control the branch to execute
+        estimated_probability (float | None): resource hint for the estimated probability with
+            which the predicate will trigger.
 
     Returns:
         A callable decorator that wraps the first 'if' branch of the conditional.
@@ -106,7 +110,7 @@ def cond(pred: DynamicJaxprTracer):
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, cond
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -256,12 +260,19 @@ def cond(pred: DynamicJaxprTracer):
         raise PlxprCaptureCFCompatibilityError("cond")
 
     def _decorator(true_fn: Callable):
-        return CondCallable(pred, true_fn)
+        return CondCallable(pred, true_fn, estimated_probability=estimated_probability)
 
     return _decorator
 
 
-def for_loop(lower_bound, upper_bound, step, allow_array_resizing=False):
+def for_loop(
+    lower_bound,
+    upper_bound,
+    step,
+    allow_array_resizing=False,
+    *,
+    estimated_iterations: int | float | None = None,
+):
     """A :func:`~.qjit` compatible for-loop decorator for PennyLane/Catalyst.
 
     .. note::
@@ -309,6 +320,8 @@ def for_loop(lower_bound, upper_bound, step, allow_array_resizing=False):
             to modify dimension sizes within the for loop, however outer-scope
             dynamically-shaped arrays will no longer be captured, and arrays of the same shape
             cannot be used in binary operations.
+        estimated_iterations (int | float | None): resource hint for the estimated trip-count of
+            the loop. This may be a ``float`` to allow for averaging or other statistical estimates.
 
     Returns:
         Callable[[int, ...], ...]: A wrapper around the loop body function.
@@ -322,7 +335,7 @@ def for_loop(lower_bound, upper_bound, step, allow_array_resizing=False):
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, for_loop
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -421,12 +434,24 @@ def for_loop(lower_bound, upper_bound, step, allow_array_resizing=False):
         raise PlxprCaptureCFCompatibilityError("for_loop")
 
     def _decorator(body_fn):
-        return ForLoopCallable(lower_bound, upper_bound, step, body_fn, not allow_array_resizing)
+        return ForLoopCallable(
+            lower_bound,
+            upper_bound,
+            step,
+            body_fn,
+            not allow_array_resizing,
+            estimated_iterations=estimated_iterations,
+        )
 
     return _decorator
 
 
-def while_loop(cond_fn, allow_array_resizing: bool = False):
+def while_loop(
+    cond_fn,
+    allow_array_resizing: bool = False,
+    *,
+    estimated_iterations: int | float | None = None,
+):
     """A :func:`~.qjit` compatible while-loop decorator for PennyLane/Catalyst.
 
     This decorator provides a functional version of the traditional while
@@ -464,6 +489,8 @@ def while_loop(cond_fn, allow_array_resizing: bool = False):
             to modify dimension sizes within the loop, however outer-scope
             dynamically-shaped arrays will no longer be captured, and arrays of the same shape
             cannot be used in binary operations.
+        estimated_iterations (int | float | None): resource hint for the estimated trip-count of
+            the loop. This may be a ``float`` to allow for averaging or other statistical estimates.
 
     Returns:
         Callable: A wrapper around the while-loop function.
@@ -475,7 +502,7 @@ def while_loop(cond_fn, allow_array_resizing: bool = False):
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, while_loop
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -563,7 +590,12 @@ def while_loop(cond_fn, allow_array_resizing: bool = False):
         raise PlxprCaptureCFCompatibilityError("while_loop")
 
     def _decorator(body_fn):
-        return WhileLoopCallable(cond_fn, body_fn, not allow_array_resizing)
+        return WhileLoopCallable(
+            cond_fn,
+            body_fn,
+            not allow_array_resizing,
+            estimated_iterations=estimated_iterations,
+        )
 
     return _decorator
 
@@ -591,7 +623,7 @@ def switch(index_var: int):
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, switch
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -708,7 +740,7 @@ class CondCallable:
 
     Copyright 2021 The JAX Authors.
 
-    Also provides access to the underlying "Cond" pennylane.Operation object.
+    Also provides access to the underlying "Cond" pennylane2.Operation object.
 
     **Example**
 
@@ -734,7 +766,7 @@ class CondCallable:
             def post_processing_fn(results):
                 return results
 
-            modified_tape = qp.tape.QuantumTape(ops, tape.measurements)
+            modified_tape = qp.tape.QuantumScript(ops, tape.measurements)
             print(res)
             print(modified_tape.operations)
             return [modified_tape], post_processing_fn
@@ -752,12 +784,13 @@ class CondCallable:
     (Array([0.25, 0.25, 0.25, 0.25], dtype=float64),)
     """
 
-    def __init__(self, pred, true_fn):
+    def __init__(self, pred, true_fn, estimated_probability=None):
         self.preds = [self._convert_predicate_to_bool(pred)]
         self.branch_fns = [true_fn]
         self.otherwise_fn = lambda *args, **kwargs: None
         self._operation = None
         self.expansion_strategy = cond_expansion_strategy()
+        self.branch_probabilities = [estimated_probability]
 
     @property
     def operation(self):
@@ -771,13 +804,16 @@ class CondCallable:
                 """)
         return self._operation
 
-    def else_if(self, pred):
+    def else_if(self, pred, *, estimated_probability=None):
         """
         Block of code to be run if this predicate evaluates to true, skipping all subsequent
         conditional blocks.
 
         Args:
             pred (bool): The predicate that will determine if this branch is executed.
+            estimated_probability (float): Optional hint for resource estimation giving the
+                expected probability of this branch. Must be provided for every non-default
+                branch when using resource-estimation hints.
 
         Returns:
             A callable decorator that wraps this 'else if' branch of the conditional and returns
@@ -787,6 +823,7 @@ class CondCallable:
         def decorator(branch_fn):
             self.preds.append(self._convert_predicate_to_bool(pred))
             self.branch_fns.append(branch_fn)
+            self.branch_probabilities.append(estimated_probability)
             return self
 
         return decorator
@@ -841,7 +878,6 @@ class CondCallable:
         in_sigs, out_sigs = [], []
         # Do the classical tracing of every branch
         for branch_fn in self.branch_fns + [self.otherwise_fn]:
-            quantum_tape = QuantumTape()
             # Cond branches take no arguments
             wfun, in_sig, out_sig = deduce_signatures(
                 branch_fn,
@@ -852,7 +888,7 @@ class CondCallable:
             )
             assert len(in_sig.in_type) == 0
             with EvaluationContext.frame_tracing_context(debug_info=wfun.debug_info) as inner_trace:
-                with QueuingManager.stop_recording(), quantum_tape:
+                with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                     with Patcher(
                         (
                             jax._src.interpreters.partial_eval,  # pylint: disable=protected-access
@@ -864,6 +900,7 @@ class CondCallable:
                             inner_trace.to_jaxpr_tracer(t, source_info=current_source_info())
                             for t in wfun.call_wrapped()
                         ]
+            quantum_tape = QuantumScript.from_queue(queue)
             explicit_return_tys = collapse(out_sig.out_type(), res_classical_tracers)
             hybridRegion = HybridOpRegion(inner_trace, quantum_tape, [], explicit_return_tys)
             regions.append(hybridRegion)
@@ -901,6 +938,7 @@ class CondCallable:
             out_classical_tracers,
             regions,
             expansion_strategy=self.expansion_strategy,
+            estimated_probabilities=collect_estimated_probabilities(self.branch_probabilities),
         )
         return tree_unflatten(out_tree, out_classical_tracers)
 
@@ -932,6 +970,7 @@ class CondCallable:
             *(in_classical_tracers + sum(all_consts, [])),
             branch_jaxprs=branch_jaxprs,
             num_implicit_outputs=out_sigs[0].num_implicit_outputs(),
+            estimated_probabilities=collect_estimated_probabilities(self.branch_probabilities),
         )
         return tree_unflatten(out_sigs[0].out_tree(), collapse(out_sigs[0].out_type(), out_tracers))
 
@@ -984,7 +1023,7 @@ class ForLoopCallable:
 
             def post_processing_fn(results):
                 return results
-            modified_tape = qp.tape.QuantumTape(ops, tape.measurements)
+            modified_tape = qp.tape.QuantumScript(ops, tape.measurements)
             print(res)
             print(modified_tape.operations)
             return [modified_tape], post_processing_fn
@@ -1003,7 +1042,13 @@ class ForLoopCallable:
     """
 
     def __init__(
-        self, lower_bound, upper_bound, step, body_fn, experimental_preserve_dimensions
+        self,
+        lower_bound,
+        upper_bound,
+        step,
+        body_fn,
+        experimental_preserve_dimensions,
+        estimated_iterations=None,
     ):  # pylint:disable=too-many-arguments
         self.lower_bound = lower_bound
         self.upper_bound = upper_bound
@@ -1012,6 +1057,13 @@ class ForLoopCallable:
         self._operation = None
         self.expansion_strategy = for_loop_expansion_strategy(experimental_preserve_dimensions)
         self.apply_reverse_transform = isinstance(self.step, int) and self.step < 0
+
+        if estimated_iterations is not None and estimated_iterations < 0:
+            raise ValueError(
+                "`estimated_iterations` must be a non-negative int or float. "
+                f"Got {estimated_iterations} of type {type(estimated_iterations).__name__}."
+            )
+        self.estimated_iterations = estimated_iterations
 
     @property
     def operation(self):
@@ -1026,7 +1078,6 @@ class ForLoopCallable:
         return self._operation
 
     def _call_with_quantum_ctx(self, *init_state):
-        quantum_tape = QuantumTape()
         outer_trace = EvaluationContext.get_current_trace()
         aux_classical_tracers = [
             outer_trace.to_jaxpr_tracer(t, source_info=current_source_info())
@@ -1049,7 +1100,7 @@ class ForLoopCallable:
                 partial(inner_trace.new_arg, source_info=current_source_info()),
                 partial(inner_trace.to_jaxpr_tracer, source_info=current_source_info()),
             )
-            with QueuingManager.stop_recording(), quantum_tape:
+            with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                 with Patcher(
                     (
                         jax._src.interpreters.partial_eval,  # pylint: disable=protected-access
@@ -1065,6 +1116,7 @@ class ForLoopCallable:
                 out_tree = out_sig.out_tree()
                 out_consts = out_sig.out_consts()
 
+        quantum_tape = QuantumScript.from_queue(queue)
         in_expanded_classical_tracers, in_type2 = expand_args(
             aux_classical_tracers + collapse(in_type, in_sig.in_expanded_args),
             self.expansion_strategy,
@@ -1088,6 +1140,7 @@ class ForLoopCallable:
             ],
             apply_reverse_transform=self.apply_reverse_transform,
             expansion_strategy=self.expansion_strategy,
+            estimated_iterations=self.estimated_iterations,
         )
         return tree_unflatten(out_tree, collapse(out_type, out_expanded_classical_tracers))
 
@@ -1122,6 +1175,7 @@ class ForLoopCallable:
             apply_reverse_transform=self.apply_reverse_transform,
             num_implicit_inputs=in_sig.num_implicit_inputs(),
             preserve_dimensions=not self.expansion_strategy.input_unshare_variables,
+            estimated_iterations=self.estimated_iterations,
         )
 
         return tree_unflatten(
@@ -1191,14 +1245,30 @@ class SwitchCallable:
     """
 
     def __init__(
-        self, case: int, default_branch: Callable, cases: list = None, branches: list = None
+        self,
+        case: int,
+        default_branch: Callable,
+        cases: list = None,
+        branches: list = None,
+        estimated_probabilities: list = None,
     ):
         if default_branch == None:
             raise ValueError("Switch requires a default branch.")
 
+        # Default case and branch
         self.case = case
-        self.case_to_branch = dict(zip(cases, branches)) if cases and branches else {}
         self.default_branch = default_branch
+
+        # Additional cases and branches
+        if cases and branches:
+            self.case_to_branch = dict(zip(cases, branches))
+            if estimated_probabilities is None:
+                estimated_probabilities = [None] * len(cases)
+            self.case_to_prob = dict(zip(cases, estimated_probabilities, strict=True))
+        else:
+            self.case_to_branch = {}
+            self.case_to_prob = {}
+
         self._operation = None
         self.expansion_strategy = switch_expansion_strategy()
 
@@ -1214,12 +1284,14 @@ class SwitchCallable:
             )
         return self._operation
 
-    def branch(self, case: int):
+    def branch(self, case: int, *, estimated_probability: float | None = None):
         """
         Branch to be run if the switch's case is equivalent to the case provided here.
 
         Args:
             case (int): the case index of this branch.
+            estimated_probability (float | None): resource hint for the estimated probability
+                with which this branch will be triggered.
 
         Returns:
             A callable decorator that wraps this case of the switch.
@@ -1227,6 +1299,7 @@ class SwitchCallable:
 
         def decorator(branch: Callable):
             self.case_to_branch[case] = branch
+            self.case_to_prob[case] = estimated_probability
             return self
 
         return decorator
@@ -1238,6 +1311,10 @@ class SwitchCallable:
             else ([], [])
         )
         branches.append(self.default_branch)
+        # Extract estimated probabilities in the ordering of the cases
+        estimated_probabilities = collect_estimated_probabilities(
+            [self.case_to_prob[case] for case in cases]
+        )
 
         outer_trace = EvaluationContext.get_current_trace()
         in_classical_tracers = [self.case] + cases
@@ -1246,8 +1323,6 @@ class SwitchCallable:
         in_sigs, out_sigs = [], []
         # Do the classical tracing of every branch
         for branch in branches:
-            quantum_tape = QuantumTape()
-
             # branches are argless
             wfun, in_sig, out_sig = deduce_signatures(
                 branch,
@@ -1258,7 +1333,7 @@ class SwitchCallable:
             )
             assert len(in_sig.in_type) == 0
             with EvaluationContext.frame_tracing_context(debug_info=wfun.debug_info) as inner_trace:
-                with QueuingManager.stop_recording(), quantum_tape:
+                with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                     with Patcher(
                         (
                             jax._src.interpreters.partial_eval,  # pylint: disable=protected-access
@@ -1270,6 +1345,7 @@ class SwitchCallable:
                             inner_trace.to_jaxpr_tracer(t, source_info=current_source_info())
                             for t in wfun.call_wrapped()
                         ]
+            quantum_tape = QuantumScript.from_queue(queue)
             explicit_return_tys = collapse(out_sig.out_type(), res_classical_tracers)
             hybridRegion = HybridOpRegion(inner_trace, quantum_tape, [], explicit_return_tys)
             regions.append(hybridRegion)
@@ -1307,6 +1383,7 @@ class SwitchCallable:
             out_classical_tracers,
             regions,
             expansion_strategy=self.expansion_strategy,
+            estimated_probabilities=estimated_probabilities,
         )
         return tree_unflatten(out_tree, out_classical_tracers)
 
@@ -1318,6 +1395,10 @@ class SwitchCallable:
             else ([], [])
         )
         branches.append(self.default_branch)
+        # Extract estimated probabilities in the ordering of the cases
+        estimated_probabilities = collect_estimated_probabilities(
+            [self.case_to_prob[case] for case in cases]
+        )
 
         # wraps trace to allow simple unzipping
         def _trace(branch_fn: Callable):
@@ -1350,6 +1431,7 @@ class SwitchCallable:
             *([self.case] + cases + sum(all_consts, [])),
             branch_jaxprs=branch_jaxprs,
             num_implicit_outputs=out_sigs[0].num_implicit_outputs(),
+            estimated_probabilities=estimated_probabilities,
         )
 
         return tree_unflatten(out_sigs[0].out_tree(), collapse(out_sigs[0].out_type(), out_tracers))
@@ -1403,7 +1485,7 @@ class WhileLoopCallable:
             def post_processing_fn(results):
                 return results
 
-            modified_tape = qp.tape.QuantumTape(ops, tape.measurements)
+            modified_tape = qp.tape.QuantumScript(ops, tape.measurements)
             print(res)
             print(modified_tape.operations)
             return [modified_tape], post_processing_fn
@@ -1422,11 +1504,19 @@ class WhileLoopCallable:
     (Array([0., 0., 1., 0.], dtype=float64),)
     """
 
-    def __init__(self, cond_fn, body_fn, experimental_preserve_dimensions):
+    def __init__(
+        self, cond_fn, body_fn, experimental_preserve_dimensions, estimated_iterations=None
+    ):
         self.cond_fn = cond_fn
         self.body_fn = body_fn
         self._operation = None
         self.expansion_strategy = while_loop_expansion_strategy(experimental_preserve_dimensions)
+        if estimated_iterations is not None and estimated_iterations < 0:
+            raise ValueError(
+                "`estimated_iterations` must be a non-negative int or float. "
+                f"Got {estimated_iterations} of type {type(estimated_iterations).__name__}."
+            )
+        self.estimated_iterations = estimated_iterations
 
     @property
     def operation(self):
@@ -1497,8 +1587,7 @@ class WhileLoopCallable:
                 partial(body_trace.to_jaxpr_tracer, source_info=current_source_info()),
             )
 
-            quantum_tape = QuantumTape()
-            with QueuingManager.stop_recording(), quantum_tape:
+            with QueuingManager.stop_recording(), AnnotatedQueue() as queue:
                 with Patcher(
                     (
                         jax._src.interpreters.partial_eval,  # pylint: disable=protected-access
@@ -1511,6 +1600,7 @@ class WhileLoopCallable:
                         for t in body_wffa.call_wrapped(*arg_classical_tracers)
                     ]
 
+            quantum_tape = QuantumScript.from_queue(queue)
             out_type = out_sig.out_type()
             out_tree = out_sig.out_tree()
             out_body_consts = out_sig.out_consts()
@@ -1534,6 +1624,7 @@ class WhileLoopCallable:
             collapse(out_type, out_expanded_classical_tracers),
             [cond_region, body_region],
             expansion_strategy=self.expansion_strategy,
+            estimated_iterations=self.estimated_iterations,
         )
         return tree_unflatten(out_tree, collapse(out_type, out_expanded_classical_tracers))
 
@@ -1567,6 +1658,7 @@ class WhileLoopCallable:
             body_nconsts=len(out_body_sig.out_consts()),
             num_implicit_inputs=in_body_sig.num_implicit_inputs(),
             preserve_dimensions=not self.expansion_strategy.input_unshare_variables,
+            estimated_iterations=self.estimated_iterations,
         )
         return tree_unflatten(
             out_body_sig.out_tree(), collapse(out_body_sig.out_type(), out_expanded_tracers)
@@ -1597,6 +1689,26 @@ class Cond(HybridOp):
     binder = cond_p.bind
     has_adjoint = True
 
+    def __init__(
+        self,
+        in_classical_tracers,
+        out_classical_tracers,
+        regions: List[HybridOpRegion],
+        apply_reverse_transform=False,
+        expansion_strategy=None,
+        debug_info=None,
+        estimated_probabilities=None,
+    ):  # pylint: disable=too-many-arguments
+        self.estimated_probabilities = estimated_probabilities
+        super().__init__(
+            in_classical_tracers,
+            out_classical_tracers,
+            regions,
+            apply_reverse_transform,
+            expansion_strategy,
+            debug_info,
+        )
+
     def adjoint(self):
         """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
         version of the operation, which is generally supported by Catalyst."""
@@ -1612,6 +1724,26 @@ class ForLoop(HybridOp):
 
     binder = for_p.bind
     has_adjoint = True
+
+    def __init__(
+        self,
+        in_classical_tracers,
+        out_classical_tracers,
+        regions: List[HybridOpRegion],
+        apply_reverse_transform=False,
+        expansion_strategy=None,
+        debug_info=None,
+        estimated_iterations=None,
+    ):  # pylint: disable=too-many-arguments
+        self.estimated_iterations = estimated_iterations
+        super().__init__(
+            in_classical_tracers,
+            out_classical_tracers,
+            regions,
+            apply_reverse_transform,
+            expansion_strategy,
+            debug_info,
+        )
 
     def adjoint(self):
         """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
@@ -1683,6 +1815,7 @@ class ForLoop(HybridOp):
                 apply_reverse_transform=self.apply_reverse_transform,
                 num_implicit_inputs=num_implicit_inputs,
                 preserve_dimensions=not expansion_strategy.input_unshare_variables,
+                estimated_iterations=self.estimated_iterations,
             )
         )
         return qrp2
@@ -1693,6 +1826,26 @@ class Switch(HybridOp):
 
     binder = switch_p.bind
     has_adjoint = True
+
+    def __init__(
+        self,
+        in_classical_tracers,
+        out_classical_tracers,
+        regions: List[HybridOpRegion],
+        apply_reverse_transform=False,
+        expansion_strategy=None,
+        debug_info=None,
+        estimated_probabilities=None,
+    ):  # pylint: disable=too-many-arguments
+        self.estimated_probabilities = estimated_probabilities
+        super().__init__(
+            in_classical_tracers,
+            out_classical_tracers,
+            regions,
+            apply_reverse_transform,
+            expansion_strategy,
+            debug_info,
+        )
 
     def adjoint(self):
         """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
@@ -1709,6 +1862,26 @@ class WhileLoop(HybridOp):
 
     binder = while_p.bind
     has_adjoint = True
+
+    def __init__(
+        self,
+        in_classical_tracers,
+        out_classical_tracers,
+        regions: List[HybridOpRegion],
+        apply_reverse_transform=False,
+        expansion_strategy=None,
+        debug_info=None,
+        estimated_iterations=None,
+    ):  # pylint: disable=too-many-arguments
+        self.estimated_iterations = estimated_iterations
+        super().__init__(
+            in_classical_tracers,
+            out_classical_tracers,
+            regions,
+            apply_reverse_transform,
+            expansion_strategy,
+            debug_info,
+        )
 
     def adjoint(self):
         """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
@@ -1804,6 +1977,7 @@ class WhileLoop(HybridOp):
                 body_nconsts=len(body_consts),
                 num_implicit_inputs=num_implicit_inputs,
                 preserve_dimensions=not expansion_strategy.input_unshare_variables,
+                estimated_iterations=self.estimated_iterations,
             )
         )
         return qrp2
@@ -1928,6 +2102,30 @@ def trace_quantum_branches(op, ctx, device, trace, qrp, **kwargs) -> QRegPromise
             out_expanded_tracers=out_expanded_classical_tracers,
             branch_jaxprs=branch_jaxprs,
             num_implicit_outputs=num_implicit_outputs[0],
+            estimated_probabilities=op.estimated_probabilities,
         )
     )
     return qrp2
+
+
+def collect_estimated_probabilities(
+    branch_probs: Sequence[float | None],
+) -> tuple[float, ...] | None:
+    """Collect and validate per-branch probability hints for ``cond`` and ``switch``."""
+    if all(p is None for p in branch_probs):
+        return None
+    if any(p is None for p in branch_probs):
+        raise ValueError(
+            "'estimated_probability' must be provided for every non-default branch when "
+            "it is provided for any non-default branch."
+        )
+
+    probs = tuple(float(p) for p in branch_probs)
+    for p in probs:
+        if not 0.0 <= p <= 1.0:
+            raise ValueError(f"'estimated_probability' must be in [0, 1], but got {p}.")
+    if sum(probs) > 1.0 + 1e-10:
+        raise ValueError(
+            f"'estimated_probability' entries must sum to at most 1, but got {sum(probs)}."
+        )
+    return probs

@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cstdint>
 #include <string>
 
+#include "llvm/ADT/STLExtras.h"
 #include "mlir/Dialect/LLVMIR/FunctionCallUtils.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/IR/BuiltinAttributes.h"
@@ -26,6 +28,8 @@
 #include "Quantum/Transforms/Patterns.h"
 #include "Quantum/Utils/QIRPauliRot.h"
 
+#include "StringConstants.h"
+
 using namespace mlir;
 using namespace catalyst::quantum;
 
@@ -33,8 +37,7 @@ namespace catalyst {
 namespace quantum {
 
 Value getGlobalString(Location loc, OpBuilder &rewriter, StringRef key, StringRef value,
-                      ModuleOp mod)
-{
+                      ModuleOp mod) {
     auto type = LLVM::LLVMArrayType::get(IntegerType::get(rewriter.getContext(), 8), value.size());
     LLVM::GlobalOp glb = mod.lookupSymbol<LLVM::GlobalOp>(key);
     if (!glb) {
@@ -48,8 +51,7 @@ Value getGlobalString(Location loc, OpBuilder &rewriter, StringRef key, StringRe
                                ArrayRef<LLVM::GEPArg>{0, 0}, LLVM::GEPNoWrapFlags::inbounds);
 }
 
-Value getPauliProductPtr(Location loc, OpBuilder &rewriter, ModuleOp mod, ArrayAttr pauliProduct)
-{
+Value getPauliProductPtr(Location loc, OpBuilder &rewriter, ModuleOp mod, ArrayAttr pauliProduct) {
     std::string pauliWord;
     for (Attribute attr : pauliProduct) {
         pauliWord += cast<StringAttr>(attr).getValue().str();
@@ -61,8 +63,7 @@ Value getPauliProductPtr(Location loc, OpBuilder &rewriter, ModuleOp mod, ArrayA
 
 void createPauliRotCall(Location loc, ConversionPatternRewriter &rewriter, Operation *op,
                         Value pauliWordPtr, Value thetaValue, Value modifiersPtr, Value cond,
-                        ValueRange inQubits)
-{
+                        ValueRange inQubits) {
     MLIRContext *ctx = rewriter.getContext();
     StringRef qirName = "__catalyst__qis__PauliRot";
     Type ptrType = LLVM::LLVMPointerType::get(ctx);
@@ -106,8 +107,7 @@ constexpr int32_t NO_POSTSELECT = -1;
  * @param controlledValues list of controlled values
  */
 Value getModifiersPtr(Location loc, RewriterBase &rewriter, const TypeConverter *conv, bool adjoint,
-                      ValueRange controlledQubits, ValueRange controlledValues)
-{
+                      ValueRange controlledQubits, ValueRange controlledValues) {
     assert(controlledQubits.size() == controlledValues.size() &&
            "controlled qubits and controlled values have different lengths");
 
@@ -183,8 +183,7 @@ template <typename T> struct RTBasedPattern : public OpConversionPattern<T> {
     using OpConversionPattern<T>::OpConversionPattern;
 
     LogicalResult matchAndRewrite(T op, typename T::Adaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = this->getContext();
 
         StringRef qirName;
@@ -205,8 +204,7 @@ template <typename T> struct RTBasedPattern : public OpConversionPattern<T> {
                     cast<IntegerAttr>(op->getAttr("seed")));
                 rewriter.restoreInsertionPoint(ip);
                 seed_val = LLVM::AddressOfOp::create(rewriter, loc, seed_glb);
-            }
-            else {
+            } else {
                 // Set seed argument to nullptr for unseeded runs
                 seed_val = LLVM::ZeroOp::create(rewriter, loc, intPtrType);
             }
@@ -214,8 +212,7 @@ template <typename T> struct RTBasedPattern : public OpConversionPattern<T> {
                 rewriter, op, qirName, qirSignature);
             SmallVector<Value> operands = {seed_val};
             rewriter.replaceOpWithNewOp<LLVM::CallOp>(op, fnDecl, operands);
-        }
-        else {
+        } else {
             qirName = "__catalyst__rt__finalize";
             Type qirSignature = LLVM::LLVMFunctionType::get(LLVM::LLVMVoidType::get(ctx), {});
             LLVM::LLVMFuncOp fnDecl = catalyst::ensureFunctionDeclaration<LLVM::LLVMFuncOp>(
@@ -231,8 +228,7 @@ struct DeviceInitOpPattern : public OpConversionPattern<DeviceInitOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(DeviceInitOp op, DeviceInitOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = this->getContext();
         ModuleOp mod = op->getParentOfType<ModuleOp>();
@@ -268,8 +264,7 @@ struct DeviceInitOpPattern : public OpConversionPattern<DeviceInitOp> {
         if (!shots) {
             auto zeroShots = LLVM::ConstantOp::create(rewriter, loc, rewriter.getI64IntegerAttr(0));
             operands.push_back(zeroShots);
-        }
-        else {
+        } else {
             operands.push_back(shots);
         }
 
@@ -289,8 +284,7 @@ struct DeviceReleaseOpPattern : public OpConversionPattern<DeviceReleaseOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(DeviceReleaseOp op, DeviceReleaseOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = this->getContext();
 
         StringRef qirName = "__catalyst__rt__device_release";
@@ -310,8 +304,7 @@ struct NumQubitsOpPattern : public OpConversionPattern<NumQubitsOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(NumQubitsOp op, NumQubitsOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = this->getContext();
 
         StringRef qirName = "__catalyst__rt__num_qubits";
@@ -335,8 +328,7 @@ struct AllocOpPattern : public OpConversionPattern<AllocOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(AllocOp op, AllocOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -363,8 +355,7 @@ struct AllocQubitOpPattern : public OpConversionPattern<AllocQubitOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(AllocQubitOp op, AllocQubitOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
 
@@ -384,8 +375,7 @@ struct DeallocOpPattern : public OpConversionPattern<DeallocOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(DeallocOp op, DeallocOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
 
@@ -406,8 +396,7 @@ struct DeallocQubitOpPattern : public OpConversionPattern<DeallocQubitOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(DeallocQubitOp op, DeallocQubitOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
 
@@ -428,8 +417,7 @@ struct ExtractOpPattern : public OpConversionPattern<ExtractOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(ExtractOp op, ExtractOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -460,8 +448,7 @@ struct InsertOpDefaultPattern : public OpConversionPattern<InsertOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(InsertOp op, InsertOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         // Unravel use-def chain of quantum register values, converting back to reference semantics.
         rewriter.replaceOp(op, adaptor.getInQreg());
         return success();
@@ -472,8 +459,7 @@ struct InsertOpArrayBackedPattern : public OpConversionPattern<InsertOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(InsertOp op, InsertOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -506,36 +492,76 @@ struct InsertOpArrayBackedPattern : public OpConversionPattern<InsertOp> {
 // Quantum Gates //
 ///////////////////
 
-struct CustomOpPattern : public OpConversionPattern<CustomOp> {
-    using OpConversionPattern::OpConversionPattern;
+// Lowering pattern for CustomOp and OperatorOp
+// Note that param_map and static_data on OperatorOp are currently ignored
+// Work wires on operator op inherited from control regions (i.e. those named after
+// catalyst::CTRL_WORK_WIRES in qubit_map) are also ignored.
+template <typename OpTy> struct QuantumOpPattern : public OpConversionPattern<OpTy> {
+    using OpConversionPattern<OpTy>::OpConversionPattern;
 
-    LogicalResult matchAndRewrite(CustomOp op, CustomOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+    LogicalResult matchAndRewrite(OpTy op, typename OpTy::Adaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        ArrayRef<int64_t> ctrlWorkWireIndices;
+        if (auto operatorOp = dyn_cast<OperatorOp>(op.getOperation())) {
+            if (operatorOp.getInQreg() || !operatorOp.getArrQubitIndices().empty() ||
+                operatorOp.getArrCtrlIndices() || operatorOp.getArrCtrlValues() ||
+                operatorOp.getUID() || !operatorOp.getForwardArgs().empty()) {
+                return rewriter.notifyMatchFailure(
+                    op, "register operands, UID, and forwarded arguments are not supported");
+            }
+            if (DictionaryAttr qubitMap = operatorOp.getQubitMap()) {
+                if (auto workWires = qubitMap.getAs<DenseI64ArrayAttr>(catalyst::CTRL_WORK_WIRES)) {
+                    ctrlWorkWireIndices = workWires.asArrayRef();
+                }
+            }
+        }
+
         Location loc = op.getLoc();
-        MLIRContext *ctx = getContext();
+        MLIRContext *ctx = this->getContext();
 
-        const TypeConverter *conv = getTypeConverter();
+        const TypeConverter *conv = this->getTypeConverter();
         auto modifiersPtr = getModifiersPtr(loc, rewriter, conv, op.getAdjointFlag(),
                                             adaptor.getInCtrlQubits(), adaptor.getInCtrlValues());
 
-        // TODO: Might be better to have corresponding attribute for those custom op with variadic
-        // input qubits, so we don't need to explicity check any op gate name here
-        const auto hasVariadicInputQbits = (op.getGateName() == "Identity");
+        SmallVector<Value> params;
+        for (auto [param, convertedParam] : llvm::zip(op.getParams(), adaptor.getParams())) {
+            if (isa<BaseMemRefType>(param.getType())) {
+                // Runtime functions take pointers to memref descriptors.
+                Value descriptor =
+                    catalyst::getStaticAlloca(loc, rewriter, convertedParam.getType(), 1);
+                LLVM::StoreOp::create(rewriter, loc, convertedParam, descriptor);
+                params.push_back(descriptor);
+            } else {
+                params.push_back(convertedParam);
+            }
+        }
 
-        std::string qirName = "__catalyst__qis__" + op.getGateName().str();
+        // Control work wires are only needed for decomposition, not runtime calls.
+        SmallVector<Value> runtimeQubits;
+        for (auto [index, qubit] : llvm::enumerate(adaptor.getInQubits())) {
+            if (!llvm::is_contained(ctrlWorkWireIndices, index)) {
+                runtimeQubits.push_back(qubit);
+            }
+        }
+
+        const std::string gateName = op.getOperatorName();
+        const bool hasVariadicInputQbits = gateName == "Identity" || gateName == "MultiRZ" ||
+                                           gateName == "PCPhase" || gateName == "QubitUnitary";
+
+        std::string qirName = "__catalyst__qis__" + gateName;
         SmallVector<Type> argTypes;
-        argTypes.insert(argTypes.end(), adaptor.getParams().getTypes().begin(),
-                        adaptor.getParams().getTypes().end());
+        for (Value param : params) {
+            argTypes.push_back(param.getType());
+        }
         if (hasVariadicInputQbits) {
             // Since input qubits would be extracted through va_list in C,
             // thus we should add an additional information for number of qubits
             argTypes.insert(argTypes.end(), modifiersPtr.getType());
             argTypes.insert(argTypes.end(), IntegerType::get(ctx, 64));
-        }
-        else {
-            argTypes.insert(argTypes.end(), adaptor.getInQubits().getTypes().begin(),
-                            adaptor.getInQubits().getTypes().end());
+        } else {
+            for (Value qubit : runtimeQubits) {
+                argTypes.push_back(qubit.getType());
+            }
             argTypes.insert(argTypes.end(), modifiersPtr.getType());
         }
 
@@ -544,18 +570,16 @@ struct CustomOpPattern : public OpConversionPattern<CustomOp> {
         LLVM::LLVMFuncOp fnDecl = catalyst::ensureFunctionDeclaration<LLVM::LLVMFuncOp>(
             rewriter, op, qirName, qirSignature);
 
-        SmallVector<Value> args;
-        args.insert(args.end(), adaptor.getParams().begin(), adaptor.getParams().end());
+        SmallVector<Value> args(params);
         if (hasVariadicInputQbits) {
-            // get the number of qbuits and place the input qubits at the end of the arguments.
-            int64_t numQubits = op.getOutQubits().size();
+            // Get the number of runtime qubits and place them at the end of the arguments.
+            int64_t numQubits = runtimeQubits.size();
             args.insert(args.end(), modifiersPtr);
             args.insert(args.end(), LLVM::ConstantOp::create(
                                         rewriter, loc, rewriter.getI64IntegerAttr(numQubits)));
-            args.insert(args.end(), adaptor.getInQubits().begin(), adaptor.getInQubits().end());
-        }
-        else {
-            args.insert(args.end(), adaptor.getInQubits().begin(), adaptor.getInQubits().end());
+            args.insert(args.end(), runtimeQubits.begin(), runtimeQubits.end());
+        } else {
+            args.insert(args.end(), runtimeQubits.begin(), runtimeQubits.end());
             args.insert(args.end(), modifiersPtr);
         }
 
@@ -574,8 +598,7 @@ struct GlobalPhaseOpPattern : public OpConversionPattern<GlobalPhaseOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(GlobalPhaseOp op, GlobalPhaseOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -603,8 +626,7 @@ struct MultiRZOpPattern : public OpConversionPattern<MultiRZOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(MultiRZOp op, MultiRZOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -643,8 +665,7 @@ struct PauliRotOpPattern : public OpConversionPattern<PauliRotOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(PauliRotOp op, PauliRotOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         const TypeConverter *conv = getTypeConverter();
         ModuleOp mod = op->getParentOfType<ModuleOp>();
@@ -672,8 +693,7 @@ struct PCPhaseOpPattern : public OpConversionPattern<PCPhaseOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(PCPhaseOp op, PCPhaseOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -683,7 +703,7 @@ struct PCPhaseOpPattern : public OpConversionPattern<PCPhaseOp> {
         std::string qirName = "__catalyst__qis__PCPhase";
         Type qirSignature =
             LLVM::LLVMFunctionType::get(LLVM::LLVMVoidType::get(ctx),
-                                        {Float64Type::get(ctx), Float64Type::get(ctx),
+                                        {Float64Type::get(ctx), IntegerType::get(ctx, 64),
                                          modifiersPtr.getType(), IntegerType::get(ctx, 64)},
                                         /*isVarArg=*/true);
 
@@ -693,7 +713,8 @@ struct PCPhaseOpPattern : public OpConversionPattern<PCPhaseOp> {
         int64_t numQubits = op.getOutQubits().size();
         SmallVector<Value> args;
         args.insert(args.end(), adaptor.getTheta());
-        args.insert(args.end(), adaptor.getDim());
+        args.insert(args.end(), LLVM::ConstantOp::create(rewriter, loc,
+                                                         rewriter.getI64IntegerAttr(op.getDim())));
         args.insert(args.end(), modifiersPtr);
         args.insert(args.end(),
                     LLVM::ConstantOp::create(rewriter, loc, rewriter.getI64IntegerAttr(numQubits)));
@@ -714,8 +735,7 @@ struct QubitUnitaryOpPattern : public OpConversionPattern<QubitUnitaryOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(QubitUnitaryOp op, QubitUnitaryOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -767,8 +787,7 @@ struct ComputationalBasisOpPattern : public OpConversionPattern<ComputationalBas
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(ComputationalBasisOp op, ComputationalBasisOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         // We use a temporary unrealized conversion op to send the SSA values
         // of the compbasis op to the measurement ops
         // This is because as a full dialect conversion pass, we cannot simply
@@ -794,8 +813,7 @@ struct NamedObsOpPattern : public OpConversionPattern<NamedObsOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(NamedObsOp op, NamedObsOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -823,8 +841,7 @@ struct HermitianOpPattern : public OpConversionPattern<HermitianOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(HermitianOp op, HermitianOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -862,8 +879,7 @@ struct TensorOpPattern : public OpConversionPattern<TensorOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(TensorOp op, TensorOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -891,8 +907,7 @@ struct HamiltonianOpPattern : public OpConversionPattern<HamiltonianOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(HamiltonianOp op, HamiltonianOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -929,12 +944,81 @@ struct HamiltonianOpPattern : public OpConversionPattern<HamiltonianOp> {
 // Measurements //
 //////////////////
 
+struct MeasurementOpPattern : public OpConversionPattern<MeasurementOp> {
+    using OpConversionPattern::OpConversionPattern;
+
+    LogicalResult matchAndRewrite(MeasurementOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        if (op.getOpName() != "PauliMeasure") {
+            return failure();
+        }
+        if (!op.getParams().empty() || op.getInQreg() || !op.getArrQubitIndices().empty()) {
+            return rewriter.notifyMatchFailure(op, "expected explicit qubits and no parameters");
+        }
+        auto results = op.getMres();
+        if (results.size() > 1 || (!results.empty() && !results.front().getType().isInteger(1))) {
+            return rewriter.notifyMatchFailure(op, "expected at most one i1 measurement result");
+        }
+
+        auto staticData = op.getStaticData();
+        auto pauliWord = staticData.getAs<StringAttr>("pauli_word");
+        if (!pauliWord || pauliWord.getValue().size() != op.getInQubits().size()) {
+            return rewriter.notifyMatchFailure(op,
+                                               "expected a Pauli word matching the qubit count");
+        }
+        for (char pauli : pauliWord.getValue()) {
+            if (pauli != 'I' && pauli != 'X' && pauli != 'Y' && pauli != 'Z') {
+                return rewriter.notifyMatchFailure(op, "invalid Pauli word");
+            }
+        }
+        // PPM has no postselection. The frontend represents an unset value as None.
+        if (auto postselect = staticData.get("postselect")) {
+            auto none = dyn_cast<TypeAttr>(postselect);
+            if (!(none && isa<NoneType>(none.getValue()))) {
+                return rewriter.notifyMatchFailure(op, "postselection is not supported by PPM");
+            }
+        }
+
+        Location loc = op.getLoc();
+        MLIRContext *ctx = getContext();
+        ModuleOp mod = op->getParentOfType<ModuleOp>();
+        std::string word = pauliWord.getValue().str();
+        Value pauliWordPtr = getGlobalString(loc, rewriter, "pauli_word_" + word,
+                                             StringRef(word.c_str(), word.size() + 1), mod);
+        Value negated = LLVM::ConstantOp::create(rewriter, loc, rewriter.getBoolAttr(false));
+        Value selectSwitch = LLVM::ConstantOp::create(rewriter, loc, rewriter.getBoolAttr(true));
+
+        Type ptrType = LLVM::LLVMPointerType::get(ctx);
+        Type qirSignature = LLVM::LLVMFunctionType::get(
+            getTypeConverter()->convertType(ResultType::get(ctx)),
+            {ptrType, rewriter.getI1Type(), ptrType, rewriter.getI1Type(), rewriter.getI1Type(),
+             rewriter.getI64Type()},
+            /*isVarArg=*/true);
+        auto fnDecl = catalyst::ensureFunctionDeclaration<LLVM::LLVMFuncOp>(
+            rewriter, op, "__catalyst__qis__PauliMeasure", qirSignature);
+        Value numQubits = LLVM::ConstantOp::create(
+            rewriter, loc, rewriter.getI64IntegerAttr(adaptor.getInQubits().size()));
+        SmallVector<Value> args = {pauliWordPtr, negated,      pauliWordPtr,
+                                   negated,      selectSwitch, numQubits};
+        llvm::append_range(args, adaptor.getInQubits());
+        Value resultPtr = LLVM::CallOp::create(rewriter, loc, fnDecl, args).getResult();
+
+        SmallVector<Value> replacements;
+        if (!results.empty()) {
+            replacements.push_back(
+                LLVM::LoadOp::create(rewriter, loc, rewriter.getI1Type(), resultPtr));
+        }
+        llvm::append_range(replacements, adaptor.getInQubits());
+        rewriter.replaceOp(op, replacements);
+        return success();
+    }
+};
+
 struct MeasureOpPattern : public OpConversionPattern<MeasureOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(MeasureOp op, MeasureOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
@@ -973,8 +1057,7 @@ template <typename T> class SampleBasedPattern : public OpConversionPattern<T> {
 
   protected:
     Value performRewrite(ConversionPatternRewriter &rewriter, Type structType, StringRef qirName,
-                         T op, typename T::Adaptor adaptor) const
-    {
+                         T op, typename T::Adaptor adaptor) const {
         Location loc = op.getLoc();
         MLIRContext *ctx = this->getContext();
 
@@ -1003,8 +1086,7 @@ template <typename T> class SampleBasedPattern : public OpConversionPattern<T> {
 
         if constexpr (std::is_same_v<T, SampleOp>) {
             LLVM::StoreOp::create(rewriter, loc, adaptor.getInData(), structPtr);
-        }
-        else if constexpr (std::is_same_v<T, CountsOp>) {
+        } else if constexpr (std::is_same_v<T, CountsOp>) {
             auto aStruct = LLVM::UndefOp::create(rewriter, loc, structType);
             auto bStruct = LLVM::InsertValueOp::create(
                 rewriter, loc, aStruct, adaptor.getInEigvals(), SmallVector<int64_t>{0});
@@ -1023,13 +1105,13 @@ struct SampleOpPattern : public SampleBasedPattern<SampleOp> {
     using SampleBasedPattern::SampleBasedPattern;
 
     LogicalResult matchAndRewrite(SampleOp op, SampleOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
 
-        if (!op.isBufferized())
+        if (!op.isBufferized()) {
             return op.emitOpError("op must be bufferized before lowering to LLVM");
+        }
 
         Type matrixType =
             conv->convertType(MemRefType::get({UNKNOWN, UNKNOWN}, Float64Type::get(ctx)));
@@ -1046,13 +1128,13 @@ struct CountsOpPattern : public SampleBasedPattern<CountsOp> {
     using SampleBasedPattern::SampleBasedPattern;
 
     LogicalResult matchAndRewrite(CountsOp op, CountsOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = getContext();
         const TypeConverter *conv = getTypeConverter();
 
-        if (!op.isBufferized())
+        if (!op.isBufferized()) {
             return op.emitOpError("op must be bufferized before lowering to LLVM");
+        }
 
         Type vector1Type = conv->convertType(MemRefType::get({UNKNOWN}, Float64Type::get(ctx)));
         Type vector2Type = conv->convertType(MemRefType::get({UNKNOWN}, IntegerType::get(ctx, 64)));
@@ -1070,16 +1152,14 @@ template <typename T> struct StatsBasedPattern : public OpConversionPattern<T> {
     using OpConversionPattern<T>::OpConversionPattern;
 
     LogicalResult matchAndRewrite(T op, typename T::Adaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         MLIRContext *ctx = this->getContext();
         const TypeConverter *conv = this->getTypeConverter();
 
         StringRef qirName;
         if constexpr (std::is_same_v<T, ExpvalOp>) {
             qirName = "__catalyst__qis__Expval";
-        }
-        else {
+        } else {
             qirName = "__catalyst__qis__Variance";
         }
 
@@ -1099,22 +1179,21 @@ template <typename T> struct StateBasedPattern : public OpConversionPattern<T> {
     using OpConversionPattern<T>::OpConversionPattern;
 
     LogicalResult matchAndRewrite(T op, typename T::Adaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         Location loc = op.getLoc();
         MLIRContext *ctx = this->getContext();
         const TypeConverter *conv = this->getTypeConverter();
 
-        if (!op.isBufferized())
+        if (!op.isBufferized()) {
             return op.emitOpError("op must be bufferized before lowering to LLVM");
+        }
 
         Type vectorType;
         StringRef qirName;
         if constexpr (std::is_same_v<T, ProbsOp>) {
             vectorType = conv->convertType(MemRefType::get({UNKNOWN}, Float64Type::get(ctx)));
             qirName = "__catalyst__qis__Probs";
-        }
-        else {
+        } else {
             vectorType = conv->convertType(
                 MemRefType::get({UNKNOWN}, ComplexType::get(Float64Type::get(ctx))));
             qirName = "__catalyst__qis__State";
@@ -1145,8 +1224,7 @@ template <typename T> struct StateBasedPattern : public OpConversionPattern<T> {
                 LLVM::ConstantOp::create(rewriter, loc, rewriter.getI64IntegerAttr(qubits.size()));
             args.push_back(numQubits);
             args.insert(args.end(), qubits.begin(), qubits.end());
-        }
-        else {
+        } else {
             // __catalyst__qis__State does not support individual qubit measurements yet, so it must
             // be invoked without specific specific qubits (i.e. measure the whole register).
             Value numQubits =
@@ -1165,8 +1243,7 @@ struct SetStateOpPattern : public OpConversionPattern<SetStateOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(SetStateOp op, SetStateOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         bool isVarArg = true;
         MLIRContext *ctx = rewriter.getContext();
         auto i64 = IntegerType::get(ctx, 64);
@@ -1205,8 +1282,7 @@ struct SetBasisStateOpPattern : public OpConversionPattern<SetBasisStateOp> {
     using OpConversionPattern::OpConversionPattern;
 
     LogicalResult matchAndRewrite(SetBasisStateOp op, SetBasisStateOpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override
-    {
+                                  ConversionPatternRewriter &rewriter) const override {
         bool isVarArg = true;
         MLIRContext *ctx = rewriter.getContext();
         auto i64 = IntegerType::get(ctx, 64);
@@ -1248,8 +1324,7 @@ namespace catalyst {
 namespace quantum {
 
 void populateQIRConversionPatterns(TypeConverter &typeConverter, RewritePatternSet &patterns,
-                                   bool useArrayBackedRegisters)
-{
+                                   bool useArrayBackedRegisters) {
     patterns.add<RTBasedPattern<InitializeOp>>(typeConverter, patterns.getContext());
     patterns.add<RTBasedPattern<FinalizeOp>>(typeConverter, patterns.getContext());
     patterns.add<DeviceInitOpPattern>(typeConverter, patterns.getContext());
@@ -1262,16 +1337,17 @@ void populateQIRConversionPatterns(TypeConverter &typeConverter, RewritePatternS
     patterns.add<ExtractOpPattern>(typeConverter, patterns.getContext());
     if (useArrayBackedRegisters) {
         patterns.add<InsertOpArrayBackedPattern>(typeConverter, patterns.getContext());
-    }
-    else {
+    } else {
         patterns.add<InsertOpDefaultPattern>(typeConverter, patterns.getContext());
     }
-    patterns.add<CustomOpPattern>(typeConverter, patterns.getContext());
+    patterns.add<QuantumOpPattern<CustomOp>, QuantumOpPattern<OperatorOp>>(typeConverter,
+                                                                           patterns.getContext());
     patterns.add<MultiRZOpPattern>(typeConverter, patterns.getContext());
     patterns.add<PauliRotOpPattern>(typeConverter, patterns.getContext());
     patterns.add<PCPhaseOpPattern>(typeConverter, patterns.getContext());
     patterns.add<GlobalPhaseOpPattern>(typeConverter, patterns.getContext());
     patterns.add<QubitUnitaryOpPattern>(typeConverter, patterns.getContext());
+    patterns.add<MeasurementOpPattern>(typeConverter, patterns.getContext());
     patterns.add<MeasureOpPattern>(typeConverter, patterns.getContext());
     patterns.add<ComputationalBasisOpPattern>(typeConverter, patterns.getContext());
     patterns.add<NamedObsOpPattern>(typeConverter, patterns.getContext());

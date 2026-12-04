@@ -33,6 +33,7 @@ from .operations import (
     AllocQubitOp,
     ComputationalBasisOp,
     CountsOp,
+    CtrlOp,
     CustomOp,
     DeallocOp,
     DeallocQubitOp,
@@ -48,6 +49,7 @@ from .operations import (
     InitializeOp,
     InsertOp,
     MCMObsOp,
+    MeasurementOp,
     MeasureOp,
     MultiRZOp,
     NamedObsOp,
@@ -71,6 +73,7 @@ Quantum = Dialect(
     "quantum",
     [
         AdjointOp,
+        CtrlOp,
         AllocOp,
         AllocQubitOp,
         ComputationalBasisOp,
@@ -89,6 +92,7 @@ Quantum = Dialect(
         InitializeOp,
         InsertOp,
         MCMObsOp,
+        MeasurementOp,
         MeasureOp,
         MultiRZOp,
         NamedObsOp,
@@ -145,6 +149,7 @@ __all__ = [
     "NamedObsOp",
     "TensorOp",
     # Mid-circuit measurements
+    "MeasurementOp",
     "MeasureOp",
     # Terminal measurements
     "CountsOp",
@@ -162,6 +167,7 @@ __all__ = [
     "InsertOp",
     # Miscellaneous
     "AdjointOp",
+    "CtrlOp",
     "DeviceInitOp",
     "DeviceReleaseOp",
     "FinalizeOp",

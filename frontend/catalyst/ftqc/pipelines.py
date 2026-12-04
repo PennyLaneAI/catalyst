@@ -37,7 +37,7 @@ def mbqc_pipeline() -> PipelineStages:
     .. code-block:: python
 
         import numpy as np
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst.ftqc import mbqc_pipeline
 
         qp.capture.enable()
@@ -45,7 +45,7 @@ def mbqc_pipeline() -> PipelineStages:
         dev = qp.device("null.qubit", wires=1)
 
         @qp.qjit(pipelines=mbqc_pipeline())
-        @qp.qnode(dev, mcm_method="tree-traversal")
+        @qp.qnode(dev, mcm_method="one-shot")
         def workload():
             m0 = qp.ftqc.measure_arbitrary_basis(wires=0, angle=np.pi/4, plane="XY")
             qp.cond(m0, qp.X, qp.I)(0)
@@ -99,7 +99,7 @@ def qec_pipeline() -> PipelineStages:
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst.ftqc import qec_pipeline
 
         qp.capture.enable()

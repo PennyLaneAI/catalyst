@@ -19,7 +19,7 @@ from importlib.util import find_spec
 from shutil import which
 
 import jax
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst.python_interface.inspection import draw, draw_graph
@@ -114,6 +114,8 @@ class TestDraw:
         transforms_circuit = qp.qjit(
             iterative_cancel_inverses_pass(merge_rotations_pass(transforms_circuit)),
             capture=True,
+            collect_decomp_rules=False,
+            skip_preprocess=True,
         )
 
         assert draw(transforms_circuit, level=level)() == expected
@@ -145,6 +147,8 @@ class TestDraw:
         transforms_circuit = qp.qjit(
             qp.transforms.cancel_inverses(qp.transforms.merge_rotations(transforms_circuit)),
             capture=True,
+            collect_decomp_rules=False,
+            skip_preprocess=True,
         )
 
         assert draw(transforms_circuit, level=level)() == expected
@@ -176,6 +180,8 @@ class TestDraw:
         transforms_circuit = qp.qjit(
             iterative_cancel_inverses_pass(qp.transforms.merge_rotations(transforms_circuit)),
             capture=True,
+            collect_decomp_rules=False,
+            skip_preprocess=True,
         )
 
         assert draw(transforms_circuit, level=level)() == expected
@@ -217,7 +223,9 @@ class TestDraw:
     )
     def test_no_passes(self, transforms_circuit, level, expected):
         """Test that if no passes are applied, the circuit is still visualized."""
-        transforms_circuit = qp.qjit(transforms_circuit, capture=True)
+        transforms_circuit = qp.qjit(
+            transforms_circuit, capture=True, collect_decomp_rules=False, skip_preprocess=True
+        )
 
         assert draw(transforms_circuit, level=level)() == expected
 
@@ -247,7 +255,7 @@ class TestDraw:
         Test the visualization of control and adjoint variants.
         """
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def circuit():
             op()
@@ -260,7 +268,7 @@ class TestDraw:
         Test the visualization of control operations before custom ops.
         """
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def circuit():
             qp.ctrl(qp.X(3), control=[0, 1, 2], control_values=[1, 0, 1])
@@ -343,7 +351,7 @@ class TestDraw:
             else None
         )
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3), shots=shots)
         def circuit():
             qp.RX(0.1, 0)
@@ -356,7 +364,7 @@ class TestDraw:
     def test_global_phase(self):
         """Test the visualization of global phase shifts."""
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def circuit():
             qp.H(0)
@@ -382,7 +390,7 @@ class TestDraw:
     def test_draw_mid_circuit_measurement_postselect(self, postselect, mid_measure_label):
         """Test that mid-circuit measurements are drawn correctly."""
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
             qp.Hadamard(0)
@@ -465,7 +473,7 @@ class TestDraw:
         Test the visualization of the quantum operations defined in the unified compiler dialect.
         """
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def circuit():
             for op, param, wires in ops:
@@ -476,12 +484,11 @@ class TestDraw:
 
     def test_reshape(self):
         """Test that the visualization works when the parameters are reshaped."""
-
         one_dim = jax.numpy.array([1, 0])
         two_dim = jax.numpy.array([[0, 1], [1, 0]])
         eight_dim = jax.numpy.zeros((8, 8))
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
             qp.RX(one_dim[0], wires=0)
@@ -500,7 +507,7 @@ class TestDraw:
         """Test that a warning is raised when dynamic arguments are used."""
 
         # pylint: disable=unused-argument
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def circ(arg):
             qp.RX(0.1, wires=0)
@@ -512,7 +519,7 @@ class TestDraw:
     def adjoint_op_not_implemented(self):
         """Test that NotImplementedError is raised when AdjointOp is used."""
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def circuit():
             qp.adjoint(qp.QubitUnitary)(jax.numpy.array([[0, 1], [1, 0]]), wires=[0])
@@ -524,7 +531,7 @@ class TestDraw:
     def test_cond_not_implemented(self):
         """Test that NotImplementedError is raised when cond is used."""
 
-        @qp.qjit(capture=True)
+        @qp.qjit(capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
             m0 = qp.measure(0, reset=False, postselect=0)
@@ -537,7 +544,7 @@ class TestDraw:
     def test_for_loop_not_implemented(self):
         """Test that NotImplementedError is raised when for loop is used."""
 
-        @qp.qjit(autograph=True, capture=True)
+        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def circuit():
             for _ in range(3):
@@ -550,7 +557,7 @@ class TestDraw:
     def test_while_loop_not_implemented(self):
         """Test that NotImplementedError is raised when while loop is used."""
 
-        @qp.qjit(autograph=True, capture=True)
+        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def circuit():
             i = 0
@@ -606,7 +613,7 @@ class TestDrawGraph:
     def test_level_greater_than_num_of_passes(self, capture_mode):
         """Tests that a user warning is raised if the level is greater than number of passes."""
 
-        @qp.qjit(capture=capture_mode)
+        @qp.qjit(capture=capture_mode, skip_preprocess=True, collect_decomp_rules=False)
         @qp.transforms.merge_rotations
         @qp.transforms.cancel_inverses
         @qp.qnode(qp.device("null.qubit", wires=3))
@@ -640,7 +647,13 @@ class TestDrawGraph:
         # pylint: disable=import-outside-toplevel
         import matplotlib
 
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=2))
         def qjit_qnode():
             qp.H(0)
@@ -665,7 +678,7 @@ class TestDrawGraph:
     def test_transforms_step_through(self, capture_mode):
         """Tests that the level argument controls transformations step through."""
 
-        @qp.qjit(capture=capture_mode)
+        @qp.qjit(capture=capture_mode, skip_preprocess=True, collect_decomp_rules=False)
         @qp.transforms.merge_rotations
         @qp.transforms.cancel_inverses
         @qp.qnode(qp.device("null.qubit", wires=3))
@@ -709,7 +722,7 @@ class TestDrawGraph:
     def test_empty_passpipeline(self, capture_mode):
         """Tests that it works with an empty pass pipeline."""
 
-        @qp.qjit(skip_preprocess=True, capture=capture_mode)
+        @qp.qjit(skip_preprocess=True, capture=capture_mode, collect_decomp_rules=False)
         @qp.qnode(qp.device("null.qubit", wires=3))
         def circuit():
             qp.H(0)
@@ -735,7 +748,7 @@ class TestDrawGraph:
     def test_early_callback_exit(self, capture_mode):
         """Tests that unnecessary callbacks aren't performend."""
 
-        @qp.qjit(capture=capture_mode)
+        @qp.qjit(capture=capture_mode, skip_preprocess=True, collect_decomp_rules=False)
         @qp.transforms.merge_rotations
         @qp.transforms.cancel_inverses
         @qp.qnode(qp.device("null.qubit", wires=3))

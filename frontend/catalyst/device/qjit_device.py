@@ -27,15 +27,16 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional
 
-import pennylane as qp
+import pennylane2 as qp
 from jax.interpreters.partial_eval import DynamicJaxprTracer
-from pennylane import CompilePipeline
-from pennylane.devices.capabilities import (
+from pennylane2 import CompilePipeline
+from pennylane2.devices.capabilities import (
     DeviceCapabilities,
     ExecutionCondition,
     OperatorProperties,
 )
-from pennylane.transforms import (
+from pennylane2.logging import debug_logger, debug_logger_init
+from pennylane2.transforms import (
     diagonalize_measurements,
     split_non_commuting,
     split_to_single_terms,
@@ -53,8 +54,6 @@ from catalyst.device.verification import (
     verify_no_state_variance_returns,
     verify_operations,
 )
-from catalyst.logging import debug_logger, debug_logger_init
-from catalyst.third_party.cuda import SoftwareQQPP
 from catalyst.utils.exceptions import CompileError
 from catalyst.utils.runtime_environment import get_lib_path
 
@@ -290,6 +289,14 @@ def get_qjit_device_capabilities(target_capabilities: DeviceCapabilities) -> Dev
         {"Snapshot": OperatorProperties(invertible=False, controllable=False, differentiable=False)}
     )
 
+    # Catalyst supports dynamic qubit allocation on qjit-compatible devices. Target device
+    # TOMLs (e.g. lightning) still default this flag to false; expose Catalyst support via
+    # qjit capabilities so verification can check the field rather than bypassing Allocate.
+    # TODO: remove this override once all qjit-compatible backends declare
+    # dynamic_qubit_management=true in their device TOMLs.
+    if target_capabilities.qjit_compatible:
+        qjit_capabilities.dynamic_qubit_management = True
+
     # TODO: Optionally enable runtime-powered quantum gate controlling once they
     #       are supported natively in MLIR.
     # if any(ng.controllable for ng in target_capabilities.operations.values()):
@@ -370,7 +377,7 @@ class QJITDevice(qp.devices.Device):
                 ``catalyst_``.
 
         Returns:
-            CompilePipeline: A compile pipeline that when called returns QuantumTapes that can be
+            CompilePipeline: A compile pipeline that when called returns QuantumScripts that can be
                 compiled for the backend, and a postprocessing function to be called on the results
             ExecutionConfig: configuration with unset specifications filled in if relevant.
 
@@ -447,8 +454,6 @@ class QJITDevice(qp.devices.Device):
 
     def _measurement_transform_program(self, capabilities):
         measurement_pipeline = CompilePipeline()
-        if isinstance(self.original_device, SoftwareQQPP):
-            return measurement_pipeline
 
         supports_sum_observables = "Sum" in capabilities.observables
         if capabilities.non_commuting_observables is False:

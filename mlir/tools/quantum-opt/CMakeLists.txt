@@ -20,6 +20,7 @@ set(LIBS
     MLIRQRef
     qref-transforms
     MLIRPBC
+    PBCAnalysis
     pbc-transforms
     MLIRGradient
     gradient-transforms
@@ -33,6 +34,10 @@ set(LIBS
     ion-transforms
     MLIRRTIO
     rtio-transforms
+    MLIRTransport
+    transport-transforms
+    MLIRExecutor
+    executor-transforms
     MLIRQecLogical
     MLIRQecPhysical
     MLIRCatalystTest

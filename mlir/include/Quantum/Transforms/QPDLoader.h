@@ -15,14 +15,21 @@
 #pragma once
 
 #include <string>
-#include <vector>
+
+#include "llvm/ADT/ArrayRef.h"
+#include "mlir/IR/BuiltinAttributes.h"
+
+#include "Quantum/IR/QuantumInterfaces.h"
 
 namespace catalyst::quantum {
 
-using LowerPauliRotFn = std::string (*)(double theta, std::string pauliWord,
-                                        std::vector<int> wires);
+// Keep Python exceptions inside the plugin: compiler passes are built without exception support.
+using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<DecomposableOp> ops,
+                                      llvm::ArrayRef<std::string> requestedIds,
+                                      llvm::ArrayRef<mlir::DictionaryAttr> availableRules,
+                                      std::string &mlirText, std::string &errorMessage);
 
-extern LowerPauliRotFn pythonLowerPauliRot;
+extern PythonRuleLoweringFn pythonRuleLowering;
 
 bool loadQPD(std::string libQPDPath, std::string libpythonPath);
 

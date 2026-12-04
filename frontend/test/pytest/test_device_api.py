@@ -13,10 +13,10 @@
 # limitations under the License.
 """Test for the device API."""
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
-from pennylane.devices import NullQubit
-from pennylane.devices.capabilities import DeviceCapabilities, ExecutionCondition
+from pennylane2.devices import NullQubit
+from pennylane2.devices.capabilities import DeviceCapabilities, ExecutionCondition
 
 from catalyst import qjit
 from catalyst.device import QJITDevice, get_device_capabilities, qjit_device
@@ -78,6 +78,7 @@ def test_qjit_device_invalid_wires(wires):
         QJITDevice(device)
 
 
+@pytest.mark.old_frontend
 @pytest.mark.parametrize("shots", [2048, None])
 def test_qjit_device_measurements(shots, mocker):
     """Test that the list of measurements that are supported is correctly
@@ -103,7 +104,7 @@ def test_qjit_device_measurements(shots, mocker):
 
     spy = mocker.spy(qjit_device, "filter_device_capabilities_with_shots")
 
-    @qjit
+    @qjit(capture=False)
     @qp.set_shots(shots)
     @qp.qnode(dev)
     def circuit():

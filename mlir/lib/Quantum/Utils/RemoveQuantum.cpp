@@ -14,13 +14,22 @@
 
 #include "Quantum/Utils/RemoveQuantum.h"
 
+#include <cassert>
 #include <deque>
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/Operation.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/Value.h"
+#include "mlir/Support/LLVM.h"
+#include "mlir/Support/LogicalResult.h"
+#include "mlir/Support/WalkResult.h"
 
+#include "Quantum/IR/QuantumDialect.h"
 #include "Quantum/IR/QuantumInterfaces.h"
 #include "Quantum/IR/QuantumOps.h"
 
@@ -29,14 +38,13 @@ using namespace mlir;
 namespace catalyst {
 namespace quantum {
 
-void removeQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewriter)
-{
-    // Delete measurement operations.
+void removeQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewriter) {
+    // Delete terminal measurement operations.
     std::deque<Operation *> opsToDelete;
-    function.walk([&](MeasurementProcess op) { opsToDelete.push_back(op); });
+    function.walk([&](TerminalMeasurement op) { opsToDelete.push_back(op); });
     SmallPtrSet<Operation *, 4> visited{opsToDelete.begin(), opsToDelete.end()};
 
-    // Measurement operations are not allowed inside scf dialects.
+    // Terminal measurement operations are not allowed inside scf dialects.
     // This means that we can remove them.
     // But the question then becomes, can we have arbitrary control flow
     // inside after measurements?
@@ -55,16 +63,14 @@ void removeQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewriter
         }
         if (currentOp && currentOp->use_empty()) {
             rewriter.eraseOp(currentOp);
-        }
-        else {
+        } else {
             opsToDelete.push_back(currentOp);
         }
     }
 }
 
-void replaceQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewriter)
-{
-    function.walk([&](MeasurementProcess op) {
+void replaceQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewriter) {
+    function.walk([&](TerminalMeasurement op) {
         auto types = op->getResults().getTypes();
         auto loc = op.getLoc();
         SmallVector<Value> results;
@@ -75,19 +81,16 @@ void replaceQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewrite
                 auto elemType = tensorType.getElementType();
                 auto res = tensor::EmptyOp::create(rewriter, loc, shape, elemType);
                 results.push_back(res);
-            }
-            else {
+            } else {
                 if (type.isInteger()) {
                     auto res = arith::ConstantOp::create(rewriter, loc, type,
                                                          rewriter.getIntegerAttr(type, 0));
                     results.push_back(res);
-                }
-                else if (type.isIntOrFloat()) {
+                } else if (type.isIntOrFloat()) {
                     auto res = arith::ConstantOp::create(rewriter, loc, type,
                                                          rewriter.getFloatAttr(type, 0.0));
                     results.push_back(res);
-                }
-                else {
+                } else {
                     op.emitError() << "Unexpected measurement type " << *op;
                 }
             }
@@ -96,19 +99,20 @@ void replaceQuantumMeasurements(func::FuncOp &function, PatternRewriter &rewrite
     });
 }
 
-LogicalResult verifyQuantumFree(func::FuncOp function)
-{
+LogicalResult verifyQuantumFree(func::FuncOp function) {
     assert(function->hasAttr("QuantumFree") &&
            "verifying function that doesn't have QuantumFree attribute");
 
     WalkResult result = function.walk([&](Operation *op) {
-        if (isa<QuantumDialect>(op->getDialect()))
+        if (isa<QuantumDialect>(op->getDialect())) {
             return WalkResult::interrupt();
+        }
         return WalkResult::advance();
     });
 
-    if (result.wasInterrupted())
+    if (result.wasInterrupted()) {
         return failure();
+    }
 
     function->removeAttr("QuantumFree");
     return success();

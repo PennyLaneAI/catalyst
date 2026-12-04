@@ -17,7 +17,7 @@
 
 import os
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst.utils.exceptions import CompileError
@@ -107,12 +107,14 @@ class TestOQCCircuit:
         os.environ["OQC_EMAIL"] = "email"
         os.environ["OQC_URL"] = "url"
 
-        with pytest.raises(CompileError, match="Please supply the number of shots on the qnode."):
+        @qp.qjit
+        @qp.qnode(qp.device("oqc.cloud", backend="lucy", wires=8))
+        def circuit():
+            return qp.probs()
 
-            @qp.qjit
-            @qp.qnode(qp.device("oqc.cloud", backend="lucy", wires=8))
-            def circuit():
-                return qp.probs()
+        with pytest.raises(CompileError, match="OQCDevice' only supports finite shot measurements"):
+
+            circuit()
 
         del os.environ["OQC_PASSWORD"]
         del os.environ["OQC_EMAIL"]

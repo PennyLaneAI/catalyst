@@ -1,0 +1,167 @@
+// Copyright 2026 Xanadu Quantum Technologies Inc.
+
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+
+//     http://www.apache.org/licenses/LICENSE-2.0
+
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+/**
+ * @file DGTypes.hpp
+ *
+ * @brief This file defines the core data structures for representing operators and rules
+ * in the decomposition framework.
+ */
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace DecompGraph::Core {
+
+////////////////////////
+// Operators and Gateset
+////////////////////////
+
+/**
+ * @brief This represents the operator nodes in the graph decomposition problem.
+ *
+ * The OperatorNode struct captures the essential information about an operator, including
+ * its name, the number of wires it acts on, and the number of parameters it has.
+ * This information is crucial for the graph decomposition solver to determine how operators
+ * can be combined and decomposed to achieve the desired target gateset while optimizing for
+ * resource usage.
+ *
+ * Optionally, an operator may carry a set of static named arguments (e.g.,
+ * `{"pauli_word": "X"}` for `PauliRot`) that further specialize the operator.
+ * When non-empty, static arguments participate in equality
+ * comparisons so that rules guarded on a specific value only
+ * match operator queries that carry the same value.
+ */
+struct OperatorNode {
+    std::string id;
+    std::string name; // name is required for gateset checking
+
+    // optional params, primarily for debug use
+    int numWires{-1};
+    int numParams{-1};
+    std::unordered_map<std::string, std::string> staticNamedArgs{};
+
+    bool operator==(const OperatorNode &other) const { return id == other.id; }
+    bool operator!=(const OperatorNode &other) const { return !(*this == other); }
+};
+
+/**
+ * @brief A hash function for OperatorNode to be used in unordered containers.
+ *
+ * This struct provides a custom hash function for OperatorNode, allowing it to be used as
+ * a key in unordered maps or sets. The hash is computed based on the name of the operator.
+ *
+ * Note: The hash function only considers the name of the operator for hashing, which means that
+ * different OperatorNode instances with the same name but different numWires, numParams, or
+ * adjoint values will have the same hash. This is intentional to allow for wildcard matching
+ * based on the name, but it also means that care must be taken when using OperatorNode
+ * instances (such as MultiRZ) that may have the same name but different parameters,
+ * as they will be treated as the same key in hash-based containers.
+ * The number of wires and parameters can be encoded in the name if needed to distinguish them
+ * in the hash when converting MLIR operations to OperatorNodes.
+ */
+struct OperatorNodeHash {
+    std::size_t operator()(const OperatorNode &node) const {
+        return std::hash<std::string>{}(node.id);
+    }
+}; // namespace DecompGraph::Core
+
+/**
+ * @brief This represents the weighted target gateset for the graph decomposition problem.
+ *
+ * @note A modified operator should carry its modifier in the name (e.g. `Adjoint(RZ)`),
+ * mirroring its id, so it never matches a base gate-set entry (`RZ`) and must
+ * reach the gate set through its own rule.
+ */
+struct WeightedGateset {
+    std::unordered_map<std::string, double> ops;
+
+    [[nodiscard]] bool contains(const OperatorNode &op) const {
+        return ops.find(op.name) != ops.end();
+    }
+
+    [[nodiscard]] double getCost(const OperatorNode &op) const {
+        auto it = ops.find(op.name);
+        return it != ops.end() ? it->second : std::numeric_limits<double>::infinity();
+    }
+}; // namespace DecompGraph::Core
+
+///////////////////////////
+// Rules and Decompositions
+///////////////////////////
+
+/**
+ * @brief This represents a term in decomposition rules,
+ * which includes an operator and its multiplicity.
+ */
+struct RuleTerm {
+    OperatorNode op;
+    std::size_t multiplicity{1};
+};
+
+/**
+ * @brief This represents the decomposition rules in the graph decomposition problem.
+ *
+ * The RuleNode struct captures the essential information about a decomposition rule, including
+ * its name, the output operator it produces, and the input operators it requires. This
+ * information is crucial for the graph decomposition solver to determine how to apply
+ * decomposition rules to break down complex operators into simpler ones that are part of
+ * the target gateset.
+ *
+ * TODO:
+ * - We can add a field for work_wires_required if we want to consider the number of ancillary
+ * wires needed for the decomposition, which can be an important factor in resource
+ * optimization.
+ * - We can also consider adding a field for the decomposition function or a pointer to it,
+ * which can be used to actually perform the decomposition after the graph solver selects
+ * the rules.
+ */
+struct RuleNode {
+    std::string name;
+    OperatorNode output;
+    std::vector<RuleTerm> inputs;
+
+    bool operator==(const RuleNode &other) const {
+        return name == other.name && output == other.output;
+    }
+
+    bool isEmpty() const { return inputs.empty(); }
+};
+
+/**
+ * @brief This represents the chosen decomposition rule for an operator in
+ * the solution of the graph decomposition problem.
+ */
+struct ChosenDecompRule {
+    OperatorNode op;
+    bool isBasis{false};
+    std::string ruleName;
+    std::vector<RuleTerm> inputs;
+    double totalCost{0.0};
+    std::unordered_map<OperatorNode, std::size_t, OperatorNodeHash> basisCounts;
+};
+
+/**
+ * @brief This represents the result of the graph decomposition, which includes the mapping
+ * from operator nodes to their chosen decomposition rules.
+ */
+using GraphResult =
+    std::unordered_map<Core::OperatorNode, Core::ChosenDecompRule, Core::OperatorNodeHash>;
+
+} // namespace DecompGraph::Core

@@ -17,10 +17,11 @@ cmake>=3.26
 ninja
 
 # formatting/linting
-black==26.3.1
+pre-commit
+black==26.10.1
 clang-format~=20.1
 clang-tidy~=20.1
-pylint~=4.0.0
+pylint~=4.1.3
 isort~=7.0.0
 
 # testing
@@ -34,8 +35,8 @@ nbmake
 filecheck
 
 # optional rt/test dependencies
-pennylane-lightning-kokkos
-amazon-braket-pennylane-plugin>1.27.1; python_version < "3.14"
+# pennylane-lightning-kokkos is installed via setup.py/.dep-versions from TestPyPI.
+# Braket integration is paused until its plugin supports PennyLane2.
 pydot # Graph visualization backend requirement
 matplotlib # Graph visualization frontend requirement
 graphviz # Graph visualization backend requirement

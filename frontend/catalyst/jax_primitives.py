@@ -24,13 +24,13 @@ from typing import Iterable, List, Union
 
 import jax
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 from jax._src import core, source_info_util, util
 from jax._src.core import pytype_aval_mappings
 from jax._src.interpreters import partial_eval as pe
 from jax._src.lax.lax import _merge_dyn_shape, _nary_lower_hlo, cos_p, sin_p
 from jax._src.lib.mlir import ir
-from jax._src.lib.mlir.dialects import hlo
+from jax._src.lib.mlir.dialects import hlo, llvm
 from jax._src.pjit import _pjit_lowering
 from jax.core import AbstractValue
 from jax.extend.core import Primitive
@@ -46,10 +46,12 @@ from jaxlib.mlir.dialects.arith import (
     MulIOp,
     SubIOp,
 )
-from jaxlib.mlir.dialects.func import FunctionType
+from jaxlib.mlir.dialects.builtin import UnrealizedConversionCastOp
+from jaxlib.mlir.dialects.func import FuncOp, FunctionType
 from jaxlib.mlir.dialects.scf import ConditionOp, ForOp, IfOp, IndexSwitchOp, WhileOp, YieldOp
 from jaxlib.mlir.dialects.stablehlo import ConstantOp as StableHLOConstantOp
 from jaxlib.mlir.dialects.stablehlo import ConvertOp as StableHLOConvertOp
+from pennylane2.capture.primitives import symbolic_array_prim
 
 # TODO: remove after jax v0.7.2 upgrade
 # Mock _ods_cext.globals.register_traceback_file_exclusion due to API conflicts between
@@ -76,6 +78,8 @@ with Patcher(
         CallbackCallOp,
         CallbackOp,
         PrintOp,
+        RuntimeCallOp,
+        SymbolicArrayOp,
     )
     from mlir_quantum.dialects.gradient import (
         CustomGradOp,
@@ -129,19 +133,25 @@ with Patcher(
         detect_measurement_process,
         get_cached,
         get_call_jaxpr,
+        get_mlir_attribute_from_pyval,
         get_symbolref,
         lower_callable,
         lower_jaxpr,
+        set_estimated_iterations_attr,
+        set_estimated_probabilities_attr,
+        set_estimated_probability_attr,
+        unconditional_to_conditional_if_probs,
     )
 
-from pennylane.capture.primitives import cond_prim as pl_cond_prim
-from pennylane.capture.primitives import for_loop_prim as pl_for_loop_prim
-from pennylane.capture.primitives import jacobian_prim as pl_jac_prim
-from pennylane.capture.primitives import jvp_prim as pl_jvp_prim
-from pennylane.capture.primitives import quantum_subroutine_prim
-from pennylane.capture.primitives import value_and_grad_prim as pl_value_and_grad_prim
-from pennylane.capture.primitives import vjp_prim as pl_vjp_prim
-from pennylane.capture.primitives import while_loop_prim as pl_while_loop_prim
+from pennylane2.backline.runtime import CType, get_runtime_call_prim
+from pennylane2.capture.primitives import cond_prim as pl_cond_prim
+from pennylane2.capture.primitives import for_loop_prim as pl_for_loop_prim
+from pennylane2.capture.primitives import jacobian_prim as pl_jac_prim
+from pennylane2.capture.primitives import jvp_prim as pl_jvp_prim
+from pennylane2.capture.primitives import quantum_subroutine_prim
+from pennylane2.capture.primitives import value_and_grad_prim as pl_value_and_grad_prim
+from pennylane2.capture.primitives import vjp_prim as pl_vjp_prim
+from pennylane2.capture.primitives import while_loop_prim as pl_while_loop_prim
 
 import catalyst
 from catalyst.compiler import get_lib_path
@@ -156,6 +166,7 @@ from catalyst.jax_extras import (
 )
 from catalyst.utils.calculate_grad_shape import Signature, calculate_grad_shape
 from catalyst.utils.extra_bindings import FromElementsOp, TensorExtractOp
+from catalyst.utils.runtime_artifacts import record_runtime_artifact
 from catalyst.utils.types import convert_shaped_arrays_to_tensors
 
 # pylint: disable=unused-argument,too-many-lines,too-many-statements,protected-access
@@ -350,6 +361,8 @@ quantum_kernel_p = core.CallPrimitive("quantum_kernel")
 quantum_kernel_p.multiple_results = True
 decomprule_p = core.Primitive("decomposition_rule")
 decomprule_p.multiple_results = True
+decomp_definition_p = core.Primitive("decomposition_rule_definition")
+decomp_definition_p.multiple_results = True
 
 
 def decomposition_rule(func=None, *, is_qreg=True, num_params=0, pauli_word=None, op_type=None):
@@ -548,6 +561,110 @@ def _python_callback_lowering(
 
 
 #
+# runtime_call
+#
+_RUNTIME_FLOAT_TYPES = {CType.F32: ir.F32Type, CType.F64: ir.F64Type}
+
+
+def _runtime_scalar_type(ctype, ctx):
+    """Map a runtime scalar/pointer C type to its MLIR SSA type."""
+    if ctype is CType.PTR:
+        return ir.IntegerType.get_signless(64, ctx)
+    if ctype in _RUNTIME_FLOAT_TYPES:
+        return _RUNTIME_FLOAT_TYPES[ctype].get(ctx)
+    return ir.IntegerType.get_signless(ctype.dtype.itemsize * 8, ctx)
+
+
+def _runtime_signless_integer(value, ctx):
+    """Convert MLIR integer to signless integer type."""
+    if not ir.IntegerType.isinstance(value.type):
+        return value
+    integer_type = ir.IntegerType(value.type)
+    if integer_type.is_signless:
+        return value
+    return UnrealizedConversionCastOp(
+        [ir.IntegerType.get_signless(integer_type.width, ctx)], [value]
+    ).results[0]
+
+
+def _runtime_result_tensor(value, tensor_type):
+    """Wrap a scalar runtime result in the tensor JAX expects, widening the integer if needed."""
+    element_type = ir.RankedTensorType(tensor_type).element_type
+    if ir.IntegerType.isinstance(element_type) and value.type != element_type:
+        value = UnrealizedConversionCastOp([element_type], [value]).results[0]
+    return FromElementsOp(tensor_type, value).result
+
+
+def _runtime_call_lowering(
+    jax_ctx: mlir.LoweringRuleContext,
+    *operands,
+    signature,
+    symbol,
+    out_bytes,
+    dispatch,
+    library,
+    local_constants,
+):
+    """Lower a recorded runtime call to ``catalyst.runtime_call`` if dispatch is None,
+    otherwise it would be lowered to a call op in the driver.
+
+    ``out_bytes`` is consumed when the call is traced.
+    """
+    ctx = jax_ctx.module_context.context
+
+    dynamic_operands = iter(operands)
+    call_inputs = []
+    for param in signature.params:
+        if param in (CType.STR, CType.OUT):
+            continue
+        value = next(dynamic_operands)
+        if param is CType.BUF:
+            call_inputs.append(value)
+            continue
+        value = extract_scalar(value, f"runtime_call({symbol!r})")
+        call_inputs.append(_runtime_signless_integer(value, ctx))
+
+    # With a scalar result, the first output tensor carries it and the rest are `out` buffers
+    has_result = signature.result is not CType.VOID
+    result_tensors = list(convert_shaped_arrays_to_tensors(jax_ctx.avals_out))
+    scalar_types = [_runtime_scalar_type(signature.result, ctx)] if has_result else []
+    scalar_tensor = result_tensors[0] if has_result else None
+    out_types = result_tensors[1:] if has_result else result_tensors
+
+    c_params = ir.ArrayAttr.get([ir.StringAttr.get(str(param)) for param in signature.params])
+    c_result = ir.StringAttr.get(str(signature.result))
+    c_strings = None
+    if local_constants:
+        # Drop the trailing NUL
+        c_strings = ir.ArrayAttr.get(
+            [
+                ir.StringAttr.get(raw.removesuffix(b"\x00").decode("utf-8"))
+                for raw in local_constants
+            ]
+        )
+
+    call_op = RuntimeCallOp(
+        scalar_types,
+        out_types,
+        call_inputs,
+        [],
+        symbol,
+        c_params,
+        c_result,
+        c_strings=c_strings,
+        dispatch=None if dispatch is None else ir.StringAttr.get(dispatch),
+    )
+    if library and dispatch is None:
+        record_runtime_artifact(jax_ctx.module_context.module.operation, library)
+
+    results = []
+    if has_result:
+        results.append(_runtime_result_tensor(call_op.scalar_result[0], scalar_tensor))
+    results.extend(call_op.out_tensors)
+    return tuple(results)
+
+
+#
 # print
 #
 @print_p.def_abstract_eval
@@ -618,23 +735,73 @@ def _func_lowering(ctx, *args, call_jaxpr, fn):
 #
 # Decomp rule
 #
-@decomprule_p.def_abstract_eval
-def _decomposition_rule_abstract(*, pyfun, func_jaxpr, is_qreg=False, num_params=None, **params):
+@decomprule_p.def_abstract_eval  # TODO: remove this primitive once DecompRuleInterpreter is gone
+def _decomposition_rule_abstract(*, pyfun, func_jaxpr, is_qreg, num_params):
     return ()
 
 
-def _decomposition_rule_lowering(ctx, *, pyfun, func_jaxpr, **params):
-    """Lower a quantum decomposition rule into MLIR in a single step process.
-    The step is the compilation of the definition of the function fn.
-    """
+@decomp_definition_p.def_abstract_eval
+def _decomposition_definition_abstract(
+    *, pyfun, func_jaxpr, target_gate, resources, frontend_name, num_wires, estimate_decomps=False
+):
+    return ()
 
-    lower_callable(ctx, pyfun, func_jaxpr, **params)
+
+def _decomposition_definition_lowering(
+    ctx,
+    *,
+    pyfun,
+    func_jaxpr,
+    target_gate,
+    resources,
+    frontend_name,
+    num_wires,
+    estimate_decomps=False,
+):
+    """Lower a finalized Catalyst decomposition rule as a definition or declaration."""
+    # differentiate functions in the lowering cache
+    metadata = (target_gate, resources, frontend_name, num_wires, estimate_decomps)
+    if estimate_decomps:
+        key = (pyfun, *metadata)
+        func_op = get_cached(ctx, key)
+        if func_op is None:
+            input_types = [
+                typ for aval in func_jaxpr.in_avals for typ in mlir.aval_to_ir_types(aval)
+            ]
+            output_types = [
+                typ for aval in func_jaxpr.out_avals for typ in mlir.aval_to_ir_types(aval)
+            ]
+            func_op = FuncOp(
+                pyfun.__name__,
+                FunctionType.get(input_types, output_types),
+                ip=ctx.module_context.ip,
+            )
+            ctx.module_context.symbol_table.insert(func_op)
+            cache(ctx, key, func_op)
+    else:
+        func_op = lower_callable(ctx, pyfun, func_jaxpr, metadata=metadata)
+
+    func_op.attributes["target_gate"] = get_mlir_attribute_from_pyval(target_gate)
+    func_op.attributes["sym_visibility"] = ir.StringAttr.get("private")
+    func_op.attributes["resources"] = get_mlir_attribute_from_pyval({"operations": dict(resources)})
+
+    assert frontend_name is not None
+    func_op.attributes["frontend_name"] = get_mlir_attribute_from_pyval(frontend_name)
+
     return ()
 
 
 #
 # grad
 #
+
+
+def _diff_method_attribute(ctx, method: str):
+    return ir.OpaqueAttr.get(
+        "gradient", ("diff_method " + method).encode("utf-8"), ir.NoneType.get(ctx), ctx
+    )
+
+
 @dataclass
 class GradParams:
     """Common gradient parameters. The parameters are expected to be checked before the creation of
@@ -716,7 +883,7 @@ def _grad_lowering(ctx, *args, jaxpr, fn, grad_params):
 
     return GradOp(
         flat_output_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(args_and_consts),
         diffArgIndices=diffArgIndices,
@@ -740,7 +907,7 @@ def _capture_grad_lowering(ctx, *args, argnums, jaxpr, n_consts, method, h, fn, 
 
     return GradOp(
         flat_output_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(args),
         diffArgIndices=diffArgIndices,
@@ -817,7 +984,7 @@ def _value_and_grad_lowering(ctx, *args, jaxpr, fn, grad_params):
     return ValueAndGradOp(
         val_result_types,
         gradient_result_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(func_args),
         diffArgIndices=ir.DenseIntElementsAttr.get(new_argnums),
@@ -845,7 +1012,7 @@ def _capture_value_and_grad_lowering(ctx, *args, jaxpr, fn, h, method, argnums):
     return ValueAndGradOp(
         val_result_types,
         gradient_result_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(args),
         diffArgIndices=ir.DenseIntElementsAttr.get(new_argnums),
@@ -898,7 +1065,7 @@ def _jvp_lowering(ctx, *args, jaxpr, fn, grad_params):
     return JVPOp(
         flat_output_types[: len(flat_output_types) // 2],
         flat_output_types[len(flat_output_types) // 2 :],
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(func_args),
         mlir.flatten_ir_values(tang_args),
@@ -932,7 +1099,7 @@ def _capture_jvp_lowering(ctx, *args, jaxpr, fn, method, argnums, h):
     return JVPOp(
         func_result_types,
         jvp_result_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(func_args),
         mlir.flatten_ir_values(d_args),
@@ -982,7 +1149,7 @@ def _vjp_lowering(ctx, *args, jaxpr, fn, grad_params):
     return VJPOp(
         func_result_types,
         vjp_result_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(func_args),
         mlir.flatten_ir_values(cotang_args),
@@ -1014,7 +1181,7 @@ def _capture_vjp_lowering(ctx, *args, jaxpr, fn, method, argnums, h):
     return VJPOp(
         func_result_types,
         vjp_result_types,
-        ir.StringAttr.get(method),
+        _diff_method_attribute(mlir_ctx, method),
         symbol_ref,
         mlir.flatten_ir_values(func_args),
         mlir.flatten_ir_values(cotang_args),
@@ -1454,7 +1621,13 @@ def _gphase_lowering(
 #
 @qinst_p.def_abstract_eval
 def _qinst_abstract_eval(
-    *qubits_or_params, op=None, qubits_len=0, params_len=0, ctrl_len=0, adjoint=False
+    *qubits_or_params,
+    op=None,
+    qubits_len=0,
+    params_len=0,
+    ctrl_len=0,
+    adjoint=False,
+    pcphase_dim=None,
 ):
     # The signature here is: (using * to denote zero or more)
     # qubits*, params*, ctrl_qubits*, ctrl_values*
@@ -1464,6 +1637,9 @@ def _qinst_abstract_eval(
     for idx in range(qubits_len + ctrl_len):
         qubit = all_qubits[idx]
         assert isinstance(qubit, AbstractQbit)
+    assert (pcphase_dim is not None) == (
+        op == "PCPhase"
+    ), "pcphase_dim must be provided exactly for PCPhase ops"
     return (AbstractQbit(),) * (qubits_len + ctrl_len)
 
 
@@ -1481,6 +1657,7 @@ def _qinst_lowering(
     params_len=0,
     ctrl_len=0,
     adjoint=False,
+    pcphase_dim=None,
 ):
     ctx = jax_ctx.module_context.context
     ctx.allow_unregistered_dialects = True
@@ -1529,14 +1706,13 @@ def _qinst_lowering(
         ).results
 
     if name_str == "PCPhase":
-        assert len(float_params) == 2, "PCPhase takes two float parameters"
+        assert len(float_params) == 1, "PCPhase takes one float parameter (theta)"
         float_param = float_params[0]
-        dim_param = float_params[1]
         return PCPhaseOp(
             out_qubits=[qubit.type for qubit in qubits],
             out_ctrl_qubits=[qubit.type for qubit in ctrl_qubits],
             theta=float_param,
-            dim=dim_param,
+            dim=ir.IntegerAttr.get(ir.IntegerType.get_signless(64, ctx), pcphase_dim),
             in_qubits=qubits,
             in_ctrl_qubits=ctrl_qubits,
             in_ctrl_values=ctrl_values_i1,
@@ -2327,12 +2503,15 @@ def _cond_lowering(
     *preds_and_branch_args_plus_consts: tuple,
     branch_jaxprs: List[core.ClosedJaxpr],
     num_implicit_outputs: int,
+    estimated_probabilities: tuple[float, ...] | None = None,
 ):
     result_types = [mlir.aval_to_ir_types(a)[0] for a in jax_ctx.avals_out]
     num_preds = len(branch_jaxprs) - 1
     preds = preds_and_branch_args_plus_consts[:num_preds]
     branch_args_plus_consts = preds_and_branch_args_plus_consts[num_preds:]
     flat_args_plus_consts = mlir.flatten_ir_values(branch_args_plus_consts)
+
+    conditional_probs = unconditional_to_conditional_if_probs(estimated_probabilities)
 
     # recursively lower if-else chains to nested IfOps
     def emit_branches(preds, branch_jaxprs, ip):
@@ -2341,6 +2520,9 @@ def _cond_lowering(
         with ip:
             pred_extracted = TensorExtractOp(ir.IntegerType.get_signless(1), preds[0], []).result
             if_op_scf = IfOp(pred_extracted, result_types, hasElse=True)
+            if conditional_probs is not None:
+                depth = num_preds - len(preds)
+                set_estimated_probability_attr(if_op_scf.operation, conditional_probs[depth])
             true_jaxpr = branch_jaxprs[0]
             if_block = if_op_scf.then_block
 
@@ -2398,11 +2580,14 @@ def _pl_cond_lowering(
     jaxpr_branches,
     consts_slices,
     args_slice,
+    estimated_probabilities: tuple[float, ...] | None = None,
 ):
     result_types = [mlir.aval_to_ir_types(a)[0] for a in jax_ctx.avals_out]
-    num_preds = len(jaxpr_branches)
+    num_preds = len(jaxpr_branches) - 1
     preds = invals[:num_preds]
     args = invals[slice(*args_slice)]
+
+    conditional_probs = unconditional_to_conditional_if_probs(estimated_probabilities)
 
     # recursively lower if-else chains to nested IfOps
     def emit_branches(preds, sub_branches, sub_consts_slices, insertion_point):
@@ -2413,6 +2598,9 @@ def _pl_cond_lowering(
         with insertion_point:
             pred_extracted = TensorExtractOp(ir.IntegerType.get_signless(1), preds[0], []).result
             if_op_scf = IfOp(pred_extracted, result_types, hasElse=True)
+            if conditional_probs is not None:
+                depth = num_preds - len(preds)
+                set_estimated_probability_attr(if_op_scf.operation, conditional_probs[depth])
             true_jaxpr = sub_branches[0]
             if_block = if_op_scf.then_block
 
@@ -2453,7 +2641,6 @@ def _pl_cond_lowering(
                 new_jaxpr = else_jaxpr.replace(
                     constvars=(), invars=else_jaxpr.constvars + else_jaxpr.invars
                 )
-
                 with ir.InsertionPoint(else_block):
                     out, _ = mlir.jaxpr_subcomp(
                         else_ctx.module_context,
@@ -2508,6 +2695,7 @@ def _switch_lowering(
     *index_and_cases_and_branch_args_plus_consts: tuple,
     branch_jaxprs: List[core.ClosedJaxpr],
     num_implicit_outputs: int,
+    estimated_probabilities: tuple[float, ...] | None = None,
 ):
     result_types = [mlir.aval_to_ir_types(outvar)[0] for outvar in branch_jaxprs[0].out_avals]
 
@@ -2525,6 +2713,7 @@ def _switch_lowering(
     )
 
     scf_switch_op = IndexSwitchOp(result_types, index, cases, len(branch_jaxprs) - 1)
+    set_estimated_probabilities_attr(scf_switch_op.operation, estimated_probabilities)
 
     # construct switch branches
     for i in range(len(branch_jaxprs) - 1):
@@ -2609,6 +2798,7 @@ def _while_loop_lowering(
     body_nconsts: int,
     num_implicit_inputs: int,
     preserve_dimensions: bool,
+    estimated_iterations: int | float | None = None,
 ):
     loop_carry_types_plus_consts = [mlir.aval_to_ir_types(a)[0] for a in jax_ctx.avals_in]
     flat_args_plus_consts = mlir.flatten_ir_values(iter_args_plus_consts)
@@ -2630,6 +2820,7 @@ def _while_loop_lowering(
     )
 
     while_op_scf = WhileOp(loop_carry_types, loop_args)
+    set_estimated_iterations_attr(while_op_scf.operation, estimated_iterations)
 
     # cond block
     cond_block = while_op_scf.regions[0].blocks.append(*loop_carry_types)
@@ -2686,6 +2877,7 @@ def _pl_while_loop_lowering(
     body_slice,
     cond_slice,
     args_slice,
+    estimated_iterations: int | float | None = None,
 ):
     body_consts = plxpr_invals[slice(*body_slice)]
     cond_consts = plxpr_invals[slice(*cond_slice)]
@@ -2695,6 +2887,7 @@ def _pl_while_loop_lowering(
     args_types = all_args_types[slice(*args_slice)]
 
     while_op_scf = WhileOp(args_types, args)
+    set_estimated_iterations_attr(while_op_scf.operation, estimated_iterations)
 
     # cond block
     cond_block = while_op_scf.regions[0].blocks.append(*args_types)
@@ -2792,6 +2985,7 @@ def _for_loop_lowering(
     apply_reverse_transform: bool,
     num_implicit_inputs: int,
     preserve_dimensions,
+    estimated_iterations: int | float | None = None,
 ):
     body_consts = iter_args_plus_consts[:body_nconsts]
     body_implicits = iter_args_plus_consts[body_nconsts : body_nconsts + num_implicit_inputs]
@@ -2838,6 +3032,7 @@ def _for_loop_lowering(
         lower_bound, upper_bound, step = zero, num_iterations, one
 
     for_op_scf = ForOp(lower_bound, upper_bound, step, iter_args=loop_args)
+    set_estimated_iterations_attr(for_op_scf.operation, estimated_iterations)
 
     name_stack = jax_ctx.name_stack.extend("for")
     body_block = for_op_scf.body
@@ -2890,6 +3085,7 @@ def _pl_for_loop_lowering(
     consts_slice,
     args_slice,
     abstract_shapes_slice,
+    estimated_iterations: int | float | None = None,
 ):
     body_consts = plxpr_invals[slice(*consts_slice)]
     abstract_shapes = plxpr_invals[slice(*abstract_shapes_slice)]
@@ -2902,6 +3098,7 @@ def _pl_for_loop_lowering(
     # slicing out index, as passed to block independently
     loop_args = abstract_shapes + args
     for_op_scf = ForOp(start, stop, step, iter_args=loop_args)
+    set_estimated_iterations_attr(for_op_scf.operation, estimated_iterations)
 
     name_stack = jax_ctx.name_stack.extend("for")
     body_block = for_op_scf.body
@@ -3173,7 +3370,13 @@ def subroutine_lowering(*args, **kwargs):
     return retval
 
 
+def _symbolic_array_lowering(ctx, *, shape, dtype):
+    result_types = [mlir.aval_to_ir_types(a)[0] for a in ctx.avals_out]
+    return SymbolicArrayOp(result_types[0]).results
+
+
 CUSTOM_LOWERING_RULES = (
+    (symbolic_array_prim, _symbolic_array_lowering),
     (zne_p, _zne_lowering),
     (rem_p, _rem_lowering),
     (device_init_p, _device_init_lowering),
@@ -3221,6 +3424,7 @@ CUSTOM_LOWERING_RULES = (
     (print_p, _print_lowering),
     (assert_p, _assert_lowering),
     (python_callback_p, _python_callback_lowering),
+    (get_runtime_call_prim(), _runtime_call_lowering),
     (value_and_grad_p, _value_and_grad_lowering),
     (set_state_p, _set_state_lowering),
     (set_basis_state_p, _set_basis_state_lowering),
@@ -3228,7 +3432,7 @@ CUSTOM_LOWERING_RULES = (
     (cos_p, _cos_lowering2),
     (quantum_kernel_p, _quantum_kernel_lowering),
     (quantum_subroutine_prim, subroutine_lowering),
-    (decomprule_p, _decomposition_rule_lowering),
+    (decomp_definition_p, _decomposition_definition_lowering),
 )
 
 

@@ -183,11 +183,11 @@ func.func @test_pcphase_op(%arg0: f64, %arg1: i1) attributes {quantum.node} {
 
     // CHECK: [[bit0:%.+]] = quantum.extract [[qreg]][ 0] : !quantum.reg -> !quantum.bit
     // CHECK: [[bit1:%.+]] = quantum.extract [[qreg]][ 1] : !quantum.reg -> !quantum.bit
-    // CHECK: [[gate0:%.+]]:2 = quantum.pcphase(%arg0, %arg0) [[bit0]], [[bit1]] : !quantum.bit, !quantum.bit
-    qref.pcphase (%arg0, %arg0) %q0, %q1 : !qref.bit, !qref.bit
+    // CHECK: [[gate0:%.+]]:2 = quantum.pcphase(%arg0, dim : 1) [[bit0]], [[bit1]] : !quantum.bit, !quantum.bit
+    qref.pcphase (%arg0, dim : 1) %q0, %q1 : !qref.bit, !qref.bit
 
-    // CHECK: [[gate1:%.+]], [[gate1Ctrl:%.+]] = quantum.pcphase(%arg0, %arg0) [[gate0]]#0 ctrls([[gate0]]#1) ctrlvals(%arg1) : !quantum.bit ctrls !quantum.bit
-    qref.pcphase (%arg0, %arg0) %q0 ctrls (%q1) ctrlvals (%arg1) : !qref.bit ctrls !qref.bit
+    // CHECK: [[gate1:%.+]], [[gate1Ctrl:%.+]] = quantum.pcphase(%arg0, dim : 1) [[gate0]]#0 ctrls([[gate0]]#1) ctrlvals(%arg1) : !quantum.bit ctrls !quantum.bit
+    qref.pcphase (%arg0, dim : 1) %q0 ctrls (%q1) ctrlvals (%arg1) : !qref.bit ctrls !qref.bit
 
     // CHECK: [[insert0:%.+]] = quantum.insert [[qreg]][ 0], [[gate1]] : !quantum.reg, !quantum.bit
     // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[gate1Ctrl]] : !quantum.reg, !quantum.bit
@@ -280,23 +280,15 @@ func.func @test_namedobs_op() -> (!quantum.obs, !quantum.obs) attributes {quantu
     // CHECK: [[CNOT:%.+]]:2 = quantum.custom "CNOT"() [[q0]], [[q1]] : !quantum.bit, !quantum.bit
     qref.custom "CNOT"() %q0, %q1 : !qref.bit, !qref.bit
 
-    // COM: TODO: improve canonicalization patterns to recognize inverse extract-insert pairs where
-    // COM: inserts are delayed past guaranteed distinct extracts (or vice versa), via statically
-    // COM: different indices
-    // CHECK: [[insert0:%.+]] = quantum.insert [[qreg]][ 0], [[CNOT]]#0 : !quantum.reg, !quantum.bit
-    // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[CNOT]]#1 : !quantum.reg, !quantum.bit
-
-    // CHECK: [[extract:%.+]] = quantum.extract [[insert1]][ 0] : !quantum.reg -> !quantum.bit
-    // CHECK: [[obs_x:%.+]] = quantum.namedobs [[extract]][ PauliX] : !quantum.obs
-    // CHECK: [[insertX:%.+]] = quantum.insert [[insert1]][ 0], [[extract]] : !quantum.reg, !quantum.bit
+    // CHECK: [[obs_x:%.+]] = quantum.namedobs [[CNOT]]#0[ PauliX] : !quantum.obs
     %obs_x = qref.namedobs %q0 [ PauliX] : !quantum.obs
 
-    // CHECK: [[extract:%.+]] = quantum.extract [[insertX]][ 1] : !quantum.reg -> !quantum.bit
-    // CHECK: [[obs_z:%.+]] = quantum.namedobs [[extract]][ PauliZ] : !quantum.obs
-    // CHECK: [[insertZ:%.+]] = quantum.insert [[insertX]][ 1], [[extract]] : !quantum.reg, !quantum.bit
+    // CHECK: [[obs_z:%.+]] = quantum.namedobs [[CNOT]]#1[ PauliZ] : !quantum.obs
+    // CHECK: [[insert0:%.+]] = quantum.insert [[qreg]][ 0], [[CNOT]]#0 : !quantum.reg, !quantum.bit
+    // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[CNOT]]#1 : !quantum.reg, !quantum.bit
     %obs_z = qref.namedobs %q1 [ PauliZ] : !quantum.obs
 
-    // CHECK: quantum.dealloc [[insertZ]] : !quantum.reg
+    // CHECK: quantum.dealloc [[insert1]] : !quantum.reg
     qref.dealloc %a : !qref.reg<2>
 
     // CHECK: return [[obs_x]], [[obs_z]]
@@ -551,6 +543,241 @@ func.func @test_adjoint_op_nested() attributes {quantum.node}
 // -----
 
 
+// CHECK-LABEL: test_ctrl_op
+func.func @test_ctrl_op() attributes {quantum.node}
+{
+    // CHECK: [[true:%.+]] = llvm.mlir.constant(true) : i1
+    %true = llvm.mlir.constant (1 : i1) :i1
+
+    // CHECK: [[target_reg:%.+]] = quantum.alloc( 2) : !quantum.reg
+    // CHECK: [[ctrl_reg:%.+]] = quantum.alloc( 1) : !quantum.reg
+    %r = qref.alloc(2) : !qref.reg<2>
+    %ctrl_r = qref.alloc(1) : !qref.reg<1>
+    %ctrl_bit = qref.get %ctrl_r[0] : !qref.reg<1> -> !qref.bit
+
+
+    // CHECK: [[ctrl_bit:%.+]] = quantum.extract [[ctrl_reg]][ 0] : !quantum.reg -> !quantum.bit
+    // CHECK: [[q0:%.+]] = quantum.extract [[target_reg]][ 0] : !quantum.reg -> !quantum.bit
+    // CHECK: [[q1:%.+]] = quantum.extract [[target_reg]][ 1] : !quantum.reg -> !quantum.bit
+    // CHECK: [[out_ctrl_qubit:%.+]], [[out_qubits:%.+]]:2 = quantum.ctrl([[ctrl_bit]]) ctrlvals([[true]])
+    // CHECK-SAME:   ([[q0]], [[q1]]) : !quantum.bit -> !quantum.bit, !quantum.bit {
+    // CHECK: ^bb0(%arg0: !quantum.bit, %arg1: !quantum.bit):
+    qref.ctrl (%ctrl_bit) ctrlvals (%true){
+    ^bb0():
+        %q0 = qref.get %r[0] : !qref.reg<2> -> !qref.bit
+        %q1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
+        qref.custom "Hadamard"() %q0 : !qref.bit
+        qref.custom "CNOT"() %q0, %q1 : !qref.bit, !qref.bit
+
+        // CHECK: [[HADAMARD:%.+]] = quantum.custom "Hadamard"() %arg0 : !quantum.bit
+        // CHECK: [[CNOT:%.+]]:2 = quantum.custom "CNOT"() [[HADAMARD]], %arg1 : !quantum.bit, !quantum.bit
+        // CHECK: quantum.yield [[CNOT]]#0, [[CNOT]]#1 : !quantum.bit, !quantum.bit
+    }
+
+    // CHECK: [[out:%.+]]:3 = quantum.custom "3gate"() [[out_ctrl_qubit]], [[out_qubits]]#0, [[out_qubits]]#1
+    %q0 = qref.get %r[0] : !qref.reg<2> -> !qref.bit
+    %q1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
+    qref.custom "3gate"() %ctrl_bit, %q0, %q1 : !qref.bit, !qref.bit, !qref.bit
+    // CHECK: [[insert_ctrl:%.+]] = quantum.insert [[ctrl_reg]][ 0], [[out]]#0 : !quantum.reg, !quantum.bit
+    // CHECK: [[insert0:%.+]] = quantum.insert [[target_reg]][ 0], [[out]]#1 : !quantum.reg, !quantum.bit
+    // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[out]]#2 : !quantum.reg, !quantum.bit
+
+    // CHECK: quantum.dealloc [[insert1]] : !quantum.reg
+    // CHECK: quantum.dealloc [[insert_ctrl]] : !quantum.reg
+    qref.dealloc %r : !qref.reg<2>
+    qref.dealloc %ctrl_r : !qref.reg<1>
+    return
+}
+
+
+// -----
+
+
+// CHECK-LABEL: test_ctrl_op_single_qubit_alloc
+func.func @test_ctrl_op_single_qubit_alloc() attributes {quantum.node}
+{
+    // CHECK: [[true:%.+]] = llvm.mlir.constant(true) : i1
+    %true = llvm.mlir.constant (1 : i1) :i1
+
+    // CHECK: [[ctrl_bit:%.+]] = quantum.alloc_qb : !quantum.bit
+    // CHECK: [[target_bit:%.+]] = quantum.alloc_qb : !quantum.bit
+    %ctrl_bit = qref.alloc_qb : !qref.bit
+    %target_bit = qref.alloc_qb : !qref.bit
+
+
+    // CHECK: [[out_ctrl_bit:%.+]], [[out_target_bit:%.+]] = quantum.ctrl([[ctrl_bit]]) ctrlvals([[true]])
+    // CHECK-SAME:   ([[target_bit]]) : !quantum.bit -> !quantum.bit {
+    // CHECK: ^bb0(%arg0: !quantum.bit):
+    qref.ctrl (%ctrl_bit) ctrlvals (%true){
+    ^bb0():
+        qref.custom "Hadamard"() %target_bit : !qref.bit
+
+        // CHECK: [[HADAMARD:%.+]] = quantum.custom "Hadamard"() %arg0 : !quantum.bit
+        // CHECK: quantum.yield [[HADAMARD]] : !quantum.bit
+    }
+
+    // CHECK: [[out:%.+]]:2 = quantum.custom "2gate"() [[out_ctrl_bit]], [[out_target_bit]]
+    qref.custom "2gate"() %ctrl_bit, %target_bit : !qref.bit, !qref.bit
+
+    // CHECK: quantum.dealloc_qb [[out]]#0 : !quantum.bit
+    // CHECK: quantum.dealloc_qb [[out]]#1 : !quantum.bit
+    qref.dealloc_qb %ctrl_bit : !qref.bit
+    qref.dealloc_qb %target_bit : !qref.bit
+    return
+}
+
+
+// -----
+
+
+// CHECK-LABEL: test_ctrl_op_nested
+func.func @test_ctrl_op_nested() attributes {quantum.node}
+{
+    // CHECK: [[true:%.+]] = llvm.mlir.constant(true) : i1
+    %true = llvm.mlir.constant (1 : i1) :i1
+
+    // CHECK: [[target_reg:%.+]] = quantum.alloc( 2) : !quantum.reg
+    // CHECK: [[ctrl_reg:%.+]] = quantum.alloc( 3) : !quantum.reg
+    %r = qref.alloc(2) : !qref.reg<2>
+    %ctrl_r = qref.alloc(3) : !qref.reg<3>
+    %ctrl_bit = qref.get %ctrl_r[0] : !qref.reg<3> -> !qref.bit
+    %inner_ctrl_bit = qref.get %ctrl_r[1] : !qref.reg<3> -> !qref.bit
+
+
+    // CHECK: [[ctrl_bit:%.+]] = quantum.extract [[ctrl_reg]][ 0] : !quantum.reg -> !quantum.bit
+    // CHECK: [[q0:%.+]] = quantum.extract [[target_reg]][ 0] : !quantum.reg -> !quantum.bit
+    // CHECK: [[q1:%.+]] = quantum.extract [[target_reg]][ 1] : !quantum.reg -> !quantum.bit
+    // CHECK: [[inner_ctrl_bit:%.+]] = quantum.extract [[ctrl_reg]][ 1] : !quantum.reg -> !quantum.bit
+
+    // CHECK: [[out_ctrl_qubit:%.+]], [[out_qubits:%.+]]:3 = quantum.ctrl([[ctrl_bit]]) ctrlvals([[true]])
+    // CHECK-SAME:   ([[q0]], [[q1]], [[inner_ctrl_bit]]) : !quantum.bit -> !quantum.bit, !quantum.bit, !quantum.bit {
+    // CHECK: ^bb0(%arg0: !quantum.bit, %arg1: !quantum.bit, %arg2: !quantum.bit):
+    qref.ctrl (%ctrl_bit) ctrlvals (%true){
+    ^bb0():
+        %q0 = qref.get %r[0] : !qref.reg<2> -> !qref.bit
+        %q1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
+
+        // CHECK: [[HADAMARD:%.+]] = quantum.custom "Hadamard"() %arg0 : !quantum.bit
+        // CHECK: [[CNOT:%.+]]:2 = quantum.custom "CNOT"() [[HADAMARD]], %arg1 : !quantum.bit, !quantum.bit
+        qref.custom "Hadamard"() %q0 : !qref.bit
+        qref.custom "CNOT"() %q0, %q1 : !qref.bit, !qref.bit
+
+        // CHECK: [[inner_ocq:%.+]], [[inner_oq:%.+]]:2 = quantum.ctrl(%arg2) ctrlvals([[true]])
+        // CHECK-SAME:   ([[CNOT]]#0, [[CNOT]]#1) : !quantum.bit -> !quantum.bit, !quantum.bit {
+        // CHECK: ^bb0(%arg3: !quantum.bit, %arg4: !quantum.bit):
+        qref.ctrl (%inner_ctrl_bit) ctrlvals (%true){
+        ^bb0():
+            // CHECK: [[X:%.+]] = quantum.custom "X"() %arg3 : !quantum.bit
+            // CHECK: [[SWAP:%.+]]:2 = quantum.custom "SWAP"() [[X]], %arg4 : !quantum.bit, !quantum.bit
+            qref.custom "X"() %q0 : !qref.bit
+            qref.custom "SWAP"() %q0, %q1 : !qref.bit, !qref.bit
+
+            // CHECK: quantum.yield [[SWAP]]#0, [[SWAP]]#1 : !quantum.bit, !quantum.bit
+        }
+        // CHECK: quantum.yield [[inner_oq]]#0, [[inner_oq]]#1, [[inner_ocq]] : !quantum.bit, !quantum.bit, !quantum.bit
+    }
+
+    // CHECK: [[out:%.+]]:4 = quantum.custom "4gate"() [[out_ctrl_qubit]], [[out_qubits]]#2, [[out_qubits]]#0, [[out_qubits]]#1
+    %q0 = qref.get %r[0] : !qref.reg<2> -> !qref.bit
+    %q1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
+    qref.custom "4gate"() %ctrl_bit, %inner_ctrl_bit, %q0, %q1 : !qref.bit, !qref.bit, !qref.bit, !qref.bit
+    // CHECK: [[insert_ctrl:%.+]] = quantum.insert [[ctrl_reg]][ 0], [[out]]#0
+    // CHECK: [[insert_ctrl_inner:%.+]] = quantum.insert [[insert_ctrl]][ 1], [[out]]#1
+    // CHECK: [[insert0:%.+]] = quantum.insert [[target_reg]][ 0], [[out]]#2
+    // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[out]]#3
+
+    // CHECK: quantum.dealloc [[insert1]] : !quantum.reg
+    // CHECK: quantum.dealloc [[insert_ctrl_inner]] : !quantum.reg
+    qref.dealloc %r : !qref.reg<2>
+    qref.dealloc %ctrl_r : !qref.reg<3>
+    return
+}
+
+
+// -----
+
+
+// CHECK-LABEL: @ctrl_work_wires
+// CHECK: %[[CTRL:.*]] = quantum.alloc_qb
+// CHECK: %[[WORK:.*]] = quantum.alloc_qb
+// CHECK: %[[TARGET:.*]] = quantum.alloc_qb
+// CHECK: %[[OC:.*]], %[[OW:.*]], %[[OQ:.*]] = quantum.ctrl(%[[CTRL]])
+// CHECK-SAME: ctrlvals(%{{.*}}) work_wires(%[[WORK]]) (%[[TARGET]])
+// CHECK-SAME: {work_wire_type = "zeroed"}
+// CHECK-SAME: : !quantum.bit work_wires !quantum.bit -> !quantum.bit
+// CHECK:     ^bb0(%arg0: !quantum.bit):
+// CHECK:      %[[X:.*]] = quantum.custom "PauliX"() %arg0 : !quantum.bit
+// CHECK:      quantum.yield %[[X]] : !quantum.bit
+// CHECK:  quantum.dealloc_qb %[[OC]] : !quantum.bit
+// CHECK:  quantum.dealloc_qb %[[OW]] : !quantum.bit
+// CHECK:  quantum.dealloc_qb %[[OQ]] : !quantum.bit
+
+
+func.func @ctrl_work_wires() attributes {quantum.node} {
+    %true = llvm.mlir.constant (1 : i1) : i1
+    %ctrl = qref.alloc_qb : !qref.bit
+    %work = qref.alloc_qb : !qref.bit
+    %target = qref.alloc_qb : !qref.bit
+
+    qref.ctrl (%ctrl) ctrlvals (%true) work_wires (%work)
+            attributes {work_wire_type = "zeroed"} {
+        qref.custom "PauliX"() %target : !qref.bit
+    }
+
+    qref.dealloc_qb %ctrl : !qref.bit
+    qref.dealloc_qb %work : !qref.bit
+    qref.dealloc_qb %target : !qref.bit
+    return
+}
+
+// -----
+
+
+// Nested control regions never share a work wire
+
+// CHECK-LABEL: @nested_ctrl_distinct_work_wires
+// CHECK: %[[OUTER:.*]] = quantum.alloc_qb
+// CHECK: %[[INNER:.*]] = quantum.alloc_qb
+// CHECK: %[[OUTER_WORK:.*]] = quantum.alloc_qb
+// CHECK: %[[INNER_WORK:.*]] = quantum.alloc_qb
+// CHECK: %[[TARGET:.*]] = quantum.alloc_qb
+// CHECK: quantum.ctrl(%[[OUTER]]) ctrlvals(%{{.*}}) work_wires(%[[OUTER_WORK]])
+// CHECK-SAME: (%[[TARGET]], %[[INNER]], %[[INNER_WORK]])
+// CHECK-SAME: {work_wire_type = "zeroed"}
+// CHECK: ^bb0(%[[A_TARGET:.*]]: !quantum.bit, %[[A_INNER:.*]]: !quantum.bit, %[[A_INNER_WORK:.*]]: !quantum.bit)
+// CHECK: quantum.ctrl(%[[A_INNER]]) ctrlvals(%{{.*}}) work_wires(%[[A_INNER_WORK]]) (%[[A_TARGET]])
+// CHECK-SAME: : !quantum.bit work_wires !quantum.bit -> !quantum.bit
+// CHECK:    ^bb0(%[[A_INNER_TARGET:.*]]: !quantum.bit):
+// CHECK:    %[[X:.*]] = quantum.custom "PauliX"() %[[A_INNER_TARGET]] : !quantum.bit
+// CHECK:    quantum.yield %[[X]] : !quantum.bit
+
+func.func @nested_ctrl_distinct_work_wires() attributes {quantum.node} {
+    %true = arith.constant true
+    %outer = qref.alloc_qb : !qref.bit
+    %inner = qref.alloc_qb : !qref.bit
+    %outer_work = qref.alloc_qb : !qref.bit
+    %inner_work = qref.alloc_qb : !qref.bit
+    %target = qref.alloc_qb : !qref.bit
+
+    qref.ctrl (%outer) ctrlvals (%true) work_wires (%outer_work)
+            attributes {work_wire_type = "zeroed"} {
+        qref.ctrl (%inner) ctrlvals (%true) work_wires (%inner_work) {
+            qref.custom "PauliX"() %target : !qref.bit
+        }
+    }
+
+    qref.dealloc_qb %outer : !qref.bit
+    qref.dealloc_qb %inner : !qref.bit
+    qref.dealloc_qb %outer_work : !qref.bit
+    qref.dealloc_qb %inner_work : !qref.bit
+    qref.dealloc_qb %target : !qref.bit
+    return
+}
+
+
+// -----
+
+
 // CHECK-LABEL: test_operator_qubits
 func.func @test_operator_qubits(%arg0: f64, %cv: i1, %fwd: i64) attributes {quantum.node} {
     // CHECK: [[qreg:%.+]] = quantum.alloc( 2) : !quantum.reg
@@ -613,32 +840,80 @@ func.func @test_operator_register(%idx0: tensor<2xi64>, %idx1: tensor<1xi64>, %c
     return
 }
 
+// -----
+
+// Named wire groups index the unique operands after compaction.
+// CHECK-LABEL: func.func @overlapping_groups
+// CHECK: [[REG:%.+]] = quantum.alloc( 3)
+// CHECK: [[Q2:%.+]] = quantum.extract [[REG]][ 2]
+// CHECK: [[Q0:%.+]] = quantum.extract [[REG]][ 0]
+// CHECK-NOT: quantum.extract
+// CHECK: [[OUT:%.+]]:2 = quantum.operator "Composite"() qubits([[Q2]], [[Q0]])
+// CHECK: qubit_map = {compute = [0], target = [1], uncompute = [0]}
+// CHECK: quantum.insert {{%.+}}[ 2], [[OUT]]#0
+// CHECK: quantum.insert {{%.+}}[ 0], [[OUT]]#1
+func.func @overlapping_groups() attributes {quantum.node} {
+  %r = qref.alloc(3) : !qref.reg<3>
+  %q2 = qref.get %r[2] : !qref.reg<3> -> !qref.bit
+  %q0 = qref.get %r[0] : !qref.reg<3> -> !qref.bit
+  %alias = qref.get %r[2] : !qref.reg<3> -> !qref.bit
+  qref.operator "Composite"() qubits(%q2, %q0, %alias)
+    qubit_map = {compute = [0], target = [1], uncompute = [2]}
+  qref.dealloc %r : !qref.reg<3>
+  return
+}
 
 // -----
 
+// CHECK-LABEL: func.func @dynamic_alias
+// CHECK: [[REG:%.+]] = quantum.alloc( 3)
+// CHECK: [[Q:%.+]] = quantum.extract [[REG]][%arg0]
+// CHECK-NOT: quantum.extract
+// CHECK: quantum.operator "Composite"() qubits([[Q]])
+// CHECK: qubit_map = {compute = [0], target = [0]}
+func.func @dynamic_alias(%wire: i64) attributes {quantum.node} {
+  %r = qref.alloc(3) : !qref.reg<3>
+  %first = qref.get %r[%wire] : !qref.reg<3>, i64 -> !qref.bit
+  %second = qref.get %r[%wire] : !qref.reg<3>, i64 -> !qref.bit
+  qref.operator "Composite"() qubits(%first, %second)
+    qubit_map = {compute = [0], target = [1]}
+  qref.dealloc %r : !qref.reg<3>
+  return
+}
 
-// CHECK-LABEL: test_aliasing_getops
-func.func @test_aliasing_getops() attributes {quantum.node} {
+// -----
 
-    // CHECK: [[qreg:%.+]] = quantum.alloc( 2) : !quantum.reg
-    %a = qref.alloc(2) : !qref.reg<2>
-    %q0 = qref.get %a[0] : !qref.reg<2> -> !qref.bit
-    %q1 = qref.get %a[1] : !qref.reg<2> -> !qref.bit
+// Folding or inlining may expose aliases in an already compacted operator.
+// CHECK-LABEL: func.func @compose_maps
+// CHECK: [[Q:%.+]] = quantum.extract {{%.+}}[ 0]
+// CHECK-NOT: quantum.extract
+// CHECK: quantum.operator "Composite"() qubits([[Q]])
+// CHECK: qubit_map = {compute = [0], target = [0], uncompute = [0]}
+func.func @compose_maps() attributes {quantum.node} {
+  %r = qref.alloc(1) : !qref.reg<1>
+  %first = qref.get %r[0] : !qref.reg<1> -> !qref.bit
+  %second = qref.get %r[0] : !qref.reg<1> -> !qref.bit
+  qref.operator "Composite"() qubits(%first, %second)
+    qubit_map = {compute = [0], target = [1], uncompute = [0]}
+  qref.dealloc %r : !qref.reg<1>
+  return
+}
 
-    // CHECK: [[bit0:%.+]] = quantum.extract [[qreg]][ 0] : !quantum.reg -> !quantum.bit
-    // CHECK: [[bit1:%.+]] = quantum.extract [[qreg]][ 1] : !quantum.reg -> !quantum.bit
-    // CHECK: [[CNOT1:%.+]]:2 = quantum.custom "CNOT"() [[bit0]], [[bit1]] : !quantum.bit, !quantum.bit
-    qref.custom "CNOT"() %q0, %q1 : !qref.bit, !qref.bit
+// -----
 
-    %q0_again = qref.get %a[0] : !qref.reg<2> -> !qref.bit
-    %q1_again = qref.get %a[1] : !qref.reg<2> -> !qref.bit
-
-    // CHECK: [[CNOT2:%.+]]:2 = quantum.custom "CNOT"() [[CNOT1]]#0, [[CNOT1]]#1 : !quantum.bit, !quantum.bit
-    qref.custom "CNOT"() %q0_again, %q1_again : !qref.bit, !qref.bit
-
-    // CHECK: [[insert0:%.+]] = quantum.insert [[qreg]][ 0], [[CNOT2]]#0 : !quantum.reg, !quantum.bit
-    // CHECK: [[insert1:%.+]] = quantum.insert [[insert0]][ 1], [[CNOT2]]#1 : !quantum.reg, !quantum.bit
-    // CHECK: quantum.dealloc [[insert1]] : !quantum.reg
-    qref.dealloc %a : !qref.reg<2>
-    return
+// CHECK-LABEL: func.func @permuted_overlapping_groups
+// CHECK: [[Q2:%.+]] = quantum.extract {{%.+}}[ 2]
+// CHECK: [[Q0:%.+]] = quantum.extract {{%.+}}[ 0]
+// CHECK: [[Q1:%.+]] = quantum.extract {{%.+}}[ 1]
+// CHECK: quantum.operator "Composite"() qubits([[Q2]], [[Q0]], [[Q1]])
+// CHECK: qubit_map = {a_reg = [1, 2], empty = [], z_reg = [0, 1]}
+func.func @permuted_overlapping_groups() attributes {quantum.node} {
+  %r = qref.alloc(3) : !qref.reg<3>
+  %q2 = qref.get %r[2] : !qref.reg<3> -> !qref.bit
+  %q0 = qref.get %r[0] : !qref.reg<3> -> !qref.bit
+  %q1 = qref.get %r[1] : !qref.reg<3> -> !qref.bit
+  qref.operator "Composite"() qubits(%q2, %q0, %q0, %q1)
+    qubit_map = {a_reg = [2, 3], empty = [], z_reg = [0, 1]}
+  qref.dealloc %r : !qref.reg<3>
+  return
 }

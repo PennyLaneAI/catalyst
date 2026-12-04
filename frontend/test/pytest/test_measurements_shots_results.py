@@ -15,7 +15,7 @@
 """Test measurement results with finite-shots."""
 
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst import CompileError, qjit
@@ -467,7 +467,7 @@ class TestVar:
         if isinstance(dev, qp.devices.LegacyDeviceFacade):
             with pytest.raises(
                 RuntimeError,
-                match=r"Cannot split up terms in sums for MeasurementProcess <class 'pennylane.measurements.var.VarianceMP'>",
+                match=r"Cannot split up terms in sums for MeasurementProcess <class 'pennylane2.measurements.var.VarianceMP'>",
             ):
                 circuit(0.432, 0.123, -0.543)
         else:
@@ -582,12 +582,14 @@ class TestOtherMeasurements:
             return meas_fun(wires=0, **({"all_outcomes": True} if meas_fun is qp.counts else {}))
 
         if capture_mode:
+            f = qjit(circuit, capture=capture_mode)
             with pytest.raises(ValueError, match="finite shots are required"):
-                qjit(circuit, capture=capture_mode)
+                f()
         else:
 
+            f = qjit(circuit, capture=capture_mode)
             with pytest.raises(CompileError, match="cannot work with shots=None"):
-                qjit(circuit, capture=capture_mode)
+                f()
 
     def test_multiple_return_values(self, backend, tol_stochastic, capture_mode):
         """Test multiple return values."""

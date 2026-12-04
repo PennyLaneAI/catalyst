@@ -22,17 +22,18 @@ from collections.abc import Callable
 from itertools import compress
 from typing import TYPE_CHECKING
 
-from pennylane import capture, ops
-from pennylane.ftqc.operations import RotXZX
-from pennylane.measurements import counts, expval, probs, sample, state, var
-from pennylane.operation import Operator
-from pennylane.ops import MidMeasure
-from pennylane.ops import __all__ as ops_all
-from pennylane.ops import measure
+import pennylane2 as qp
+from pennylane2 import capture, ops
+from pennylane2.ftqc.operations import RotXZX
+from pennylane2.measurements import counts, expval, probs, sample, state, var
+from pennylane2.ops import MidMeasure
+from pennylane2.ops import __all__ as ops_all
+from pennylane2.ops import measure
 from xdsl.dialects.builtin import DenseIntOrFPElementsAttr, IntegerAttr, IntegerType
 from xdsl.dialects.scf import ForOp
 from xdsl.dialects.tensor import ExtractOp as TensorExtractOp
 from xdsl.ir import Block, SSAValue
+from xdsl.traits import SymbolTable
 
 from catalyst.compiler import CompileError, _get_catalyst_cli_cmd
 from catalyst.jit import QJIT
@@ -42,9 +43,11 @@ from catalyst.python_interface.dialects.pbc import (
     PPRotationOp,
 )
 from catalyst.python_interface.dialects.quantum import (
+    CtrlOp,
     CustomOp,
     ExtractOp,
     GlobalPhaseOp,
+    MeasurementOp,
     MeasureOp,
     MultiRZOp,
     NamedObsOp,
@@ -55,9 +58,11 @@ from catalyst.python_interface.dialects.quantum import (
 )
 from catalyst.utils.patching import Patcher
 
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
+
 if TYPE_CHECKING:
-    from pennylane.measurements import MeasurementProcess
-    from pennylane.workflow.qnode import QNode
+    from pennylane2.measurements import MeasurementProcess
+    from pennylane2.workflow.qnode import QNode
 
 has_jax = True
 try:
@@ -105,7 +110,8 @@ def get_mlir_module(workflow: QJIT, args, kwargs) -> Module:
 
     if (mlir_module := getattr(workflow, "mlir_module", None)) is not None:
         value_semantics_mlir = _quantum_opt_stderr(
-            '--catalyst-pipeline="pipe(canonicalize;convert-to-value-semantics;canonicalize)"',
+            '--catalyst-pipeline="pipe(canonicalize;convert-to-value-semantics;'
+            'canonicalize;resolve-state-prep-operator)"',
             "--mlir-print-op-generic",
             stdin=str(mlir_module),
         )
@@ -117,7 +123,8 @@ def get_mlir_module(workflow: QJIT, args, kwargs) -> Module:
             mlir_module = workflow.generate_ir()
 
         value_semantics_mlir = _quantum_opt_stderr(
-            '--catalyst-pipeline="pipe(canonicalize;convert-to-value-semantics;canonicalize)"',
+            '--catalyst-pipeline="pipe(canonicalize;convert-to-value-semantics;'
+            'canonicalize;resolve-state-prep-operator)"',
             "--mlir-print-op-generic",
             stdin=str(mlir_module),
         )
@@ -133,7 +140,7 @@ def get_mlir_module(workflow: QJIT, args, kwargs) -> Module:
 from_str_to_PL_gate = {
     name: getattr(ops, name)
     for name in ops_all
-    if inspect.isclass(getattr(ops, name, None)) and issubclass(getattr(ops, name), Operator)
+    if inspect.isclass(getattr(ops, name, None)) and issubclass(getattr(ops, name), LegacyOperator)
 }
 
 from_str_to_PL_gate["RotXZX"] = RotXZX  # Include FTQC gates, not in primary module
@@ -161,7 +168,7 @@ def _resolve(name: str, mapping: dict, kind: str):
         raise NotImplementedError(f"Unsupported {kind}: {name}") from exc
 
 
-def resolve_gate(name: str) -> Operator:
+def resolve_gate(name: str) -> LegacyOperator:
     """Resolve the gate from the name."""
     return _resolve(name, from_str_to_PL_gate, "gate")
 
@@ -206,13 +213,36 @@ def _extract_dense_constant_value(op) -> float | int:
     raise NotImplementedError(f"Unexpected attr type in constant: {type(attr)}")
 
 
-def _apply_adjoint_and_ctrls(qp_op: Operator, xdsl_op) -> Operator:
+def _resolve_control_value(ssa: SSAValue) -> float | int | str:
+    """Resolve a control value passed as a constant kernel argument."""
+    op = ssa.owner
+    if not (
+        isinstance(op, TensorExtractOp)
+        and isinstance(op.tensor.owner, Block)
+        and len(op.indices) == 1
+    ):
+        return resolve_constant_params(ssa)
+
+    tensor = op.tensor
+    func_op = tensor.owner.parent_op()
+    launch_op = next(
+        candidate
+        for candidate in func_op.get_toplevel_object().walk()
+        if candidate.name == "catalyst.launch_kernel"
+        and SymbolTable.lookup_symbol(candidate, candidate.callee) is func_op
+    )
+    tensor = launch_op.operands[tensor.index]
+    values = tensor.owner.properties["value"].get_values()
+    return values[resolve_constant_params(op.indices[0])]
+
+
+def _apply_adjoint_and_ctrls(qp_op: LegacyOperator, xdsl_op) -> LegacyOperator:
     """Apply adjoint and control modifiers to a gate if needed."""
     if xdsl_op.properties.get("adjoint"):
         qp_op = ops.op_math.adjoint(qp_op)
     ctrls = ssa_to_qp_wires(xdsl_op, control=True)
     if ctrls:
-        cvals = ssa_to_qp_params(xdsl_op, control=True)
+        cvals = _extract(xdsl_op, "in_ctrl_values", _resolve_control_value)
         qp_op = ops.op_math.ctrl(qp_op, control=ctrls, control_values=cvals)
     return qp_op
 
@@ -334,11 +364,17 @@ def resolve_constant_wire(ssa: SSAValue) -> float | int | str:
             return resolve_constant_wire(op.operands[0])
 
         case _ if op.name == "stablehlo.add":
-            x, y = (resolve_constant_wire(op.operands[0]), resolve_constant_wire(op.operands[1]))
+            x, y = (
+                resolve_constant_wire(op.operands[0]),
+                resolve_constant_wire(op.operands[1]),
+            )
             return f"({x} + {y})"
 
         case _ if op.name == "stablehlo.subtract":
-            x, y = (resolve_constant_wire(op.operands[0]), resolve_constant_wire(op.operands[1]))
+            x, y = (
+                resolve_constant_wire(op.operands[0]),
+                resolve_constant_wire(op.operands[1]),
+            )
             return f"({x} - {y})"
 
         case _ if op.name == "tensor.from_elements":
@@ -380,6 +416,18 @@ def resolve_constant_wire(ssa: SSAValue) -> float | int | str:
             )
             return resolve_constant_wire(all_qubits[ssa.index])
 
+        case CtrlOp():
+            # A `quantum.ctrl` result threads through from its matching input operand:
+            # out_ctrl_qubits[i] <- in_ctrl_qubits[i], out_work_qubits[k] <- in_work_qubits[k],
+            # and results[j] <- args[j].
+            num_ctrl = len(op.in_ctrl_qubits)
+            num_work = len(op.in_work_qubits)
+            if ssa.index < num_ctrl:
+                return resolve_constant_wire(op.in_ctrl_qubits[ssa.index])
+            if ssa.index < num_ctrl + num_work:
+                return resolve_constant_wire(op.in_work_qubits[ssa.index - num_ctrl])
+            return resolve_constant_wire(op.args[ssa.index - num_ctrl - num_work])
+
         case ExtractOp():
             return dispatch_wires_extract(op)
 
@@ -391,6 +439,8 @@ def resolve_constant_wire(ssa: SSAValue) -> float | int | str:
             # subtract one as the first ssa index is the result,
             # %res, %q0, ... = pbc.ppm [PAULI_WORD] %q0, ...
             return resolve_constant_wire(op.operands[ssa.index - 1])
+        case MeasurementOp():
+            return resolve_constant_wire(op.in_qubits[ssa.index - len(op.mres)])
         case _:
             raise NotImplementedError(f"Cannot resolve wire for op: {op}")
 
@@ -424,14 +474,14 @@ def ssa_to_qp_wires_named(op: NamedObsOp) -> int:
 ############################################################
 
 
-def xdsl_to_qp_op(op) -> Operator:
-    """Convert an xDSL operation into a PennyLane Operator.
+def xdsl_to_qp_op(op) -> LegacyOperator:
+    """Convert an xDSL operation into a PennyLane LegacyOperator.
 
     Args:
         op: The xDSL operation to convert.
 
     Returns:
-        A PennyLane Operator.
+        A PennyLane LegacyOperator.
     """
     # Pause capture *only if active* so we can allow strings (dynamic wires) as allowed wires
     with conditional_pause(capture.pause):
@@ -447,7 +497,9 @@ def xdsl_to_qp_op(op) -> Operator:
                     wires=ssa_to_qp_wires(op),
                 )
             case "quantum.gphase":
-                gate = ops.GlobalPhase(ssa_to_qp_params(op, single=True), wires=ssa_to_qp_wires(op))
+                phi = _extract(op, "angle", resolve_constant_params, single=True)
+                assert phi is not None
+                gate = ops.GlobalPhase(phi)
 
             case "quantum.unitary":
                 gate = ops.qubit.matrix_ops.QubitUnitary(
@@ -484,7 +536,7 @@ def xdsl_to_qp_op(op) -> Operator:
 
 
 def xdsl_to_qp_op_name(op, adjoint_mode: bool) -> str:
-    """Convert an xDSL operation into a string representing a PennyLane Operator.
+    """Convert an xDSL operation into a string representing a PennyLane LegacyOperator.
 
     Args:
         op: The xDSL operation to convert.
@@ -527,14 +579,14 @@ def xdsl_to_qp_op_name(op, adjoint_mode: bool) -> str:
     return gate_name
 
 
-def xdsl_to_qp_measurement(op, *args, **kwargs) -> MeasurementProcess | Operator:
+def xdsl_to_qp_measurement(op, *args, **kwargs) -> MeasurementProcess | LegacyOperator:
     """Convert any xDSL measurement/observable operation to a PennyLane object.
 
     Args:
         op: The xDSL measurement/observable operation to convert.
 
     Returns:
-        A PennyLane MeasurementProcess or Operator.
+        A PennyLane MeasurementProcess or LegacyOperator.
     """
 
     with conditional_pause(capture.pause):

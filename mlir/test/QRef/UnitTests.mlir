@@ -176,23 +176,23 @@ func.func @test_multirz(%q0: !qref.bit, %q1: !qref.bit,
 // -----
 
 func.func @test_pcphase(%q0: !qref.bit, %q1: !qref.bit,
-    %q2: !qref.bit, %q3: !qref.bit, %theta: f64, %dim: f64) {
+    %q2: !qref.bit, %q3: !qref.bit, %theta: f64) {
 
     // Basic
-    qref.pcphase (%theta, %dim) %q0 : !qref.bit
-    qref.pcphase (%theta, %dim) %q0, %q1, %q2 : !qref.bit, !qref.bit, !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0 : !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0, %q1, %q2 : !qref.bit, !qref.bit, !qref.bit
 
     // With adjoint
-    qref.pcphase (%theta, %dim) %q0, %q1 adj : !qref.bit, !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0, %q1 adj : !qref.bit, !qref.bit
 
     // With control
     %true = llvm.mlir.constant (1 : i1) :i1
     %false = llvm.mlir.constant (0 : i1) :i1
-    qref.pcphase (%theta, %dim) %q0 ctrls (%q1) ctrlvals (%true) : !qref.bit ctrls !qref.bit
-    qref.pcphase (%theta, %dim) %q0, %q1 ctrls (%q2, %q3) ctrlvals (%true, %false) : !qref.bit, !qref.bit ctrls !qref.bit, !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0 ctrls (%q1) ctrlvals (%true) : !qref.bit ctrls !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0, %q1 ctrls (%q2, %q3) ctrlvals (%true, %false) : !qref.bit, !qref.bit ctrls !qref.bit, !qref.bit
 
     // With control and adjoint
-    qref.pcphase (%theta, %dim) %q0, %q1 adj ctrls (%q2, %q3) ctrlvals (%true, %false) : !qref.bit, !qref.bit ctrls !qref.bit, !qref.bit
+    qref.pcphase (%theta, dim : 1) %q0, %q1 adj ctrls (%q2, %q3) ctrlvals (%true, %false) : !qref.bit, !qref.bit ctrls !qref.bit, !qref.bit
 
     return
 }
@@ -247,6 +247,22 @@ func.func @test_adjoint_multiple_args(%r: !qref.reg<2>, %q: !qref.bit)
         %q1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
         qref.custom "Hadamard"() %q : !qref.bit
         qref.custom "CNOT"() %q, %q1 : !qref.bit, !qref.bit
+    }
+    return
+}
+
+// -----
+
+func.func @test_ctrl_op(%q0: !qref.bit, %q1: !qref.bit, %r: !qref.reg<2>)
+{
+    %true = llvm.mlir.constant (1 : i1) :i1
+    %false = llvm.mlir.constant (0 : i1) :i1
+    qref.ctrl (%q0, %q1) ctrlvals (%true, %false){
+    ^bb0():
+        %target0 = qref.get %r[0] : !qref.reg<2> -> !qref.bit
+        %target1 = qref.get %r[1] : !qref.reg<2> -> !qref.bit
+        qref.custom "Hadamard"() %target0 : !qref.bit
+        qref.custom "CNOT"() %target0, %target1 : !qref.bit, !qref.bit
     }
     return
 }
@@ -324,4 +340,34 @@ func.func @test_circuit_with_loop(%nqubits: i64) -> tensor<?xf64> {
     %probs = quantum.probs %obs shape %shape : tensor<?xf64>
     qref.dealloc %a : !qref.reg<?>
     return %probs : tensor<?xf64>
+}
+
+// -----
+
+func.func @qubits(%angle: f64, %data: tensor<?xf64>, %q0: !qref.bit, %q1: !qref.bit)
+    -> (i1, tensor<2xf64>) {
+  %m, %data_out = qref.measurement "MeasurePair"(%angle: f64, %data: tensor<?xf64>)
+      qubits(%q0, %q1) static_data = {plane = "XY", reset = true}
+      param_map = {angle = [0], data = [1]} qubit_map = {wires = [0, 1]} {tag = "preserved"}
+      : (i1, tensor<2xf64>)
+  return %m, %data_out : i1, tensor<2xf64>
+}
+
+func.func @register(%reg: !qref.reg<4>, %wires: tensor<?xi64>, %other: tensor<1xi64>)
+    -> tensor<?xi1> {
+  %m = qref.measurement "MeasureMany"()
+      quregs(%reg: !qref.reg<4>) indices(%wires: tensor<?xi64>, %other: tensor<1xi64>)
+      qubit_map = {wires = [0], other = [1]}
+      : (tensor<?xi1>)
+  return %m : tensor<?xi1>
+}
+
+func.func @dynamic_register(%reg: !qref.reg<?>, %wires: tensor<?xi64>) {
+  qref.measurement "Discard"() quregs(%reg: !qref.reg<?>) indices(%wires: tensor<?xi64>) : ()
+  return
+}
+
+func.func @unused_results(%q: !qref.bit) {
+  %m = qref.measurement "Unused"() qubits(%q) : (i1)
+  return
 }

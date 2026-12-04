@@ -35,7 +35,7 @@ include "QRef/IR/QRefTypes.td"
 
 class Memory_Op<string mnemonic, list<Trait> traits = []> : QRef_Op<mnemonic, traits>;
 
-def AllocOp : Memory_Op<"alloc"> {
+def AllocOp : Memory_Op<"alloc", [DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
     let summary = "Allocate n qubits.";
     let description = [{
         This operation represents the allocation of some number of qubits.
@@ -58,7 +58,7 @@ def AllocOp : Memory_Op<"alloc"> {
     let hasVerifier = 1;
 }
 
-def AllocQubitOp : Memory_Op<"alloc_qb"> {
+def AllocQubitOp : Memory_Op<"alloc_qb", [DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
     let summary = "Allocate a single qubit.";
     let description = [{
         This operation represents the allocation of a single qubit.
@@ -157,6 +157,43 @@ def GetOp : Memory_Op<"get", [NoMemoryEffect]> {
     let hasFolder = 1;
 }
 
+def CastOp : Memory_Op<"cast", [Pure]> {
+    let summary = "Cast a register reference between static and dynamic sizes.";
+    let description = [{
+        This operation converts a register reference to an equivalent type with a different
+        static size information, e.g. from `!qref.reg<3>` to `!qref.reg<?>`. The result refers
+        to the same register as the source. The source and result types must be compatible: their
+        sizes are equal, or at least one of them is dynamic.
+
+        Subroutines take registers of dynamic size, so call sites cast registers of static size
+        to `!qref.reg<?>` before passing them. A sized register has no counterpart in value
+        semantics, so the conversion to value semantics folds the casts away.
+
+        Example:
+
+        ```mlir
+        %r = qref.alloc( 3) : !qref.reg<3>
+        %dyn = qref.cast %r : !qref.reg<3> to !qref.reg<?>
+        func.call @subroutine(%dyn) : (!qref.reg<?>) -> ()
+        ```
+    }];
+
+    let arguments = (ins
+        QuregRefType:$source
+    );
+
+    let results = (outs
+        QuregRefType:$result
+    );
+
+    let assemblyFormat = [{
+        $source attr-dict `:` qualified(type($source)) `to` qualified(type($result))
+    }];
+
+    let hasVerifier = 1;
+    let hasFolder = 1;
+}
+
 // -----
 
 class Gate_Op<string mnemonic, list<Trait> traits = []> :
@@ -174,6 +211,17 @@ class Gate_Op<string mnemonic, list<Trait> traits = []> :
             assert(qubits.size() == replacements.size() && "must provide values for all qubits");
             qubits.assign(replacements);
         }
+
+        // Override: ResourceQuantumOpInterface
+        llvm::StringRef getResourceName();
+
+        uint64_t getResourceNumQubits() {
+            return getQubitOperands().size();
+        }
+
+        uint64_t getResourceNumCtrlQubits() { return 0; }
+
+        uint64_t getResourceNumParams() { return 0; }
     }];
 
     let extraClassDeclaration = extraBaseClassDeclaration;
@@ -244,6 +292,28 @@ class UnitaryGate_Op<string mnemonic, list<Trait> traits = []> :
                (*this)->removeAttr("adjoint");
             }
         }
+
+        // Override: ResourceQuantumOpInterface
+        llvm::StringRef getResourceName();
+
+        uint64_t getResourceNumQubits() {
+            return getQubits().size();
+        }
+
+        uint64_t getResourceNumCtrlQubits() {
+            return getCtrlQubits().size();
+        }
+
+        uint64_t getResourceNumParams() {
+            if (auto gate = mlir::dyn_cast<qref::ParametrizedGate>(getOperation())){
+                return gate.getAllParams().size();
+            }
+            return 0;
+        }
+
+        bool getResourceAdjointFlag() {
+            return getAdjointFlag();
+        }
     }];
 
     let extraClassDeclaration = extraBaseClassDeclaration;
@@ -301,7 +371,8 @@ def SetBasisStateOp : Gate_Op<"set_basis_state"> {
 }
 
 
-def CustomOp : UnitaryGate_Op<"custom", [ParametrizedGate, AttrSizedOperandSegments]> {
+def CustomOp : UnitaryGate_Op<"custom", [ParametrizedGate, AttrSizedOperandSegments,
+                                         DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "A generic quantum gate on n qubits with m floating point parameters.";
     let description = [{
         This operation represents a generic quantum gate on an arbitrary number of qubits, with
@@ -330,11 +401,12 @@ def CustomOp : UnitaryGate_Op<"custom", [ParametrizedGate, AttrSizedOperandSegme
         }
     }];
 
-    let hasCanonicalizeMethod = 1;
     let hasVerifier = 1;
 }
 
-def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandSegments]> {
+def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandSegments,
+                                             DeclareOpInterfaceMethods<DecomposableOp,
+                                                ["getExtraData"]>]> {
     let summary = "A generalized quantum operation with arbitrary input signature.";
     let description = [{
         The `qref.operator` is a generic representation for arbitrary quantum operations
@@ -373,7 +445,9 @@ def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandS
                              just forwarded to decomposition functions after the params list.
         * Optional frontend-level metadata:
           * `param_map` — maps frontend argument names to the lowered `params` operand positions
-          * `qubit_map` — maps frontend argument names to lowered qubit/index-array positions
+          * `qubit_map` — maps frontend argument names to lowered qubit/index-array positions.
+            Entries may share positions when composite arguments use the same qubits; each
+            entry retains its argument's wire order and number of wire occurrences.
 
         Examples:
 
@@ -412,7 +486,7 @@ def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandS
     }];
 
     let arguments = (ins
-        StringProp:$op_name,
+        StrAttr:$op_name,
         Variadic<AnyType>:$params,
         Variadic<AnyType>:$forward_args,
 
@@ -429,18 +503,20 @@ def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandS
 
         // additional functionality provided by quantum.operator, being last allows the builder
         // to use default values in the signature, so that these args are truly optional
-        UnitProp:$adjoint,
-        OptionalProp<I64Prop>:$UID,
+        UnitAttr:$adjoint,
+        OptionalAttr<I64Attr>:$UID,
         DefaultValuedOptionalAttr<DictionaryAttr, "{}">:$static_data,
         DefaultValuedOptionalAttr<I64ArrayDictAttr, "{}">:$param_map,
         DefaultValuedOptionalAttr<I64ArrayDictAttr, "{}">:$qubit_map
     );
 
     let extraClassDeclaration = extraBaseClassDeclaration # [{
+        bool requiresNonOverlappingNonCtrlQubitOperands();
+
         mlir::ValueRange getAllParams() {
             // the ODS operands must be next to each other
-            auto [start, lenParams] = getODSOperandIndexAndLength(/*params=*/1);
-            auto [_, lenForwardArgs] = getODSOperandIndexAndLength(/*forward_args=*/2);
+            auto [start, lenParams] = getODSOperandIndexAndLength(/*params=*/0);
+            auto [_, lenForwardArgs] = getODSOperandIndexAndLength(/*forward_args=*/1);
             return getOperands().slice(start, lenParams + lenForwardArgs);
         }
     }];
@@ -481,7 +557,8 @@ def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandS
     ];
 }
 
-def PauliRotOp : UnitaryGate_Op<"paulirot", [ParametrizedGate, AttrSizedOperandSegments]> {
+def PauliRotOp : UnitaryGate_Op<"paulirot", [ParametrizedGate, AttrSizedOperandSegments,
+                                             DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "Apply a Pauli Product Rotation";
     let description = [{
         The `qref.paulirot` operation applies a rotation around a Pauli product
@@ -510,12 +587,22 @@ def PauliRotOp : UnitaryGate_Op<"paulirot", [ParametrizedGate, AttrSizedOperandS
         mlir::ValueRange getAllParams() {
             return getODSOperands(0);  // `angle` is the 0th operand
         }
+
+        std::string getPauliWord() {
+            std::string pauliWord;
+
+            for (mlir::Attribute pauliChar : getPauliProduct()) {
+                pauliWord += cast<mlir::StringAttr>(pauliChar).getValue();
+            }
+            return pauliWord;
+        }
     }];
 
     let hasVerifier = 1;
 }
 
-def GlobalPhaseOp : UnitaryGate_Op<"gphase", [ParametrizedGate, AttrSizedOperandSegments]> {
+def GlobalPhaseOp : UnitaryGate_Op<"gphase", [ParametrizedGate, AttrSizedOperandSegments,
+                                              DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "Global Phase.";
 
     let description = [{
@@ -551,7 +638,8 @@ def GlobalPhaseOp : UnitaryGate_Op<"gphase", [ParametrizedGate, AttrSizedOperand
     }];
 }
 
-def MultiRZOp : UnitaryGate_Op<"multirz", [ParametrizedGate, AttrSizedOperandSegments]> {
+def MultiRZOp : UnitaryGate_Op<"multirz", [ParametrizedGate, AttrSizedOperandSegments,
+                                           DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "Apply an arbitrary multi Z rotation";
     let description = [{
         The `qref.multirz` operation applies an arbitrary multi Z rotation to the state-vector.
@@ -585,10 +673,10 @@ def MultiRZOp : UnitaryGate_Op<"multirz", [ParametrizedGate, AttrSizedOperandSeg
         }
     }];
 
-    let hasCanonicalizeMethod = 1;
 }
 
-def PCPhaseOp : UnitaryGate_Op<"pcphase", [ParametrizedGate, AttrSizedOperandSegments]> {
+def PCPhaseOp : UnitaryGate_Op<"pcphase", [ParametrizedGate, AttrSizedOperandSegments,
+                                           DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "Apply a projector-controlled phase gate";
     let description = [{
         This gate is built from simpler gates like `PhaseShift` and `PauliX` and acts on a group
@@ -604,15 +692,11 @@ def PCPhaseOp : UnitaryGate_Op<"pcphase", [ParametrizedGate, AttrSizedOperandSeg
             to be handled in a special way during the lowering due to its C function being variadic
             on the number of qubits.
 
-        .. note::
-            `dim` is currently captured as a float number for compatibility with
-            runtime and device integration.
-
     }];
 
     let arguments = (ins
         F64:$theta,
-        F64:$dim,
+        I64Attr:$dim,
         Variadic<QubitRefType>:$qubits,
         UnitAttr:$adjoint,
         Variadic<QubitRefType>:$ctrl_qubits,
@@ -620,7 +704,7 @@ def PCPhaseOp : UnitaryGate_Op<"pcphase", [ParametrizedGate, AttrSizedOperandSeg
     );
 
     let assemblyFormat = [{
-        `(` $theta `,` $dim `)` $qubits (`adj` $adjoint^)? attr-dict
+        `(` $theta `,` `dim` `:` $dim `)` $qubits (`adj` $adjoint^)? attr-dict
         ( `ctrls` `(` $ctrl_qubits^ `)` )?
         ( `ctrlvals` `(` $ctrl_values^ `)` )?
         `:` type($qubits) (`ctrls` type($ctrl_qubits)^ )?
@@ -632,10 +716,10 @@ def PCPhaseOp : UnitaryGate_Op<"pcphase", [ParametrizedGate, AttrSizedOperandSeg
         }
     }];
 
-    let hasCanonicalizeMethod = 1;
 }
 
-def QubitUnitaryOp : UnitaryGate_Op<"unitary", [ParametrizedGate, AttrSizedOperandSegments]> {
+def QubitUnitaryOp : UnitaryGate_Op<"unitary", [ParametrizedGate, AttrSizedOperandSegments,
+                                                DeclareOpInterfaceMethods<DecomposableOp>]> {
     let summary = "Apply an arbitrary fixed unitary matrix";
     let description = [{
         The `qref.unitary` operation applies an arbitrary fixed unitary matrix to the
@@ -690,13 +774,44 @@ def AdjointOp : Region_Op<"adjoint", [NoTerminator]> {
     let hasVerifier = 1;
 }
 
+def CtrlOp : Region_Op<"ctrl", [NoTerminator, AttrSizedOperandSegments]> {
+    let summary = "Apply the enclosed operations controlled on the given control qubits.";
+    let description = [{
+        The `qref.ctrl` operation applies the quantum operations in its single-block region
+        conditioned on a set of control qubits. Each `ctrl_values` entry selects whether the
+        matching control qubit activates on the |1> (true) or |0> (false) state.
+
+        Work qubits are optional operands available to controlled operators produced when the
+        region is lowered. They are not controls and do not enter the region body.
+
+        Measurements inside a `qref.ctrl` region are rejected.
+    }];
+
+    let regions = (region SizedRegion<1>:$region);
+
+    let arguments = (ins
+        Variadic<QubitRefType>:$ctrl_qubits,
+        Variadic<I1>:$ctrl_values,
+        Variadic<QubitRefType>:$work_qubits,
+        DefaultValuedAttr<StrAttr, "::catalyst::CTRL_WORK_WIRE_TYPE_BORROWED">:$work_wire_type
+    );
+
+    let assemblyFormat = [{
+        `(` $ctrl_qubits `)` `ctrlvals` `(` $ctrl_values `)`
+        (`work_wires` `(` $work_qubits^ `)`)?
+        attr-dict-with-keyword $region
+    }];
+
+    let hasVerifier = 1;
+}
+
 // -----
 
 // Observable ops are not meaningful on their own: their purpose is to be sent into a measurement
 // Hence they are Pure, i.e. removable if no users
 
 class Observable_Op<string mnemonic, list<Trait> traits = []> :
-        QRef_Op<mnemonic, traits # [Pure]>;
+        QRef_Op<mnemonic, traits # [Pure, Observable]>;
 
 def ComputationalBasisOp : Observable_Op<"compbasis", [AttrSizedOperandSegments]> {
     let summary = "Define a pseudo-observable of the computational basis for use in measurements";
@@ -791,7 +906,90 @@ def HermitianOp : Observable_Op<"hermitian"> {
 
 // -----
 
-def MeasureOp : QRef_Op<"measure"> {
+def MeasurementOp : QRef_Op<"measurement", [
+        MeasurementProcess, AttrSizedOperandSegments,
+        DeclareOpInterfaceMethods<DecomposableOp>,
+        DeclareOpInterfaceMethods<ResourceQuantumOpInterface>]> {
+    let summary = "A generic mid-circuit measurement with classical results.";
+    let description = [{
+        Represents a named measurement with arbitrary classical parameters and
+        compilable static inputs in `static_data`. Parameters and classical
+        results may have any non-quantum type, and either list may be empty.
+
+        Like `qref.operator`, this operation supports explicit qubit references
+        or a register reference with index tensors selecting the measured wires.
+        These modes cannot be mixed, and at least one target qubit or index
+        array is required. The quantum references are updated in place; only
+        classical results are returned, with caller-specified types always
+        written in parentheses. The operation has measurement effects even when
+        its results are unused.
+
+        Optional frontend-level metadata:
+          * `param_map` — maps frontend argument names to the lowered `params` operand positions
+          * `qubit_map` — maps frontend argument names to lowered qubit/index-array positions
+
+        ```mlir
+        %m = qref.measurement "MeasureInBasis"(%angle: f64)
+            qubits(%q) static_data = {plane = "XY"}
+            param_map = {angle = [0]} qubit_map = {wires = [0]} : (i1)
+
+        %bits = qref.measurement "MeasureMany"()
+            quregs(%reg: !qref.reg<?>) indices(%wires: tensor<?xi64>)
+            : (tensor<?xi1>)
+
+        // Note: PPM example shown below is the 1:1 lowering to the corresponding example in PPMeasurementOp.
+        %result = qref.measurement "PauliMeasure"()
+            qubits(%q0, %q1, %q2)
+            static_data = {pauli_word = "XIZ"} : (i1)
+        ```
+
+        An empty classical result list is written `: ()` when targets are
+        present. Measurement names and static data are interpreted by
+        downstream lowering passes. This operation implements
+        `quantum::MeasurementProcess`; terminal result extraction uses the
+        observable-based `quantum::TerminalMeasurement` interface.
+    }];
+
+    let arguments = (ins
+        StrAttr:$op_name,
+        Variadic<AnyType>:$params,
+        Variadic<QubitRefType>:$qubits,
+        Optional<QuregRefType>:$qreg,
+        Variadic<1DTensorOf<[I64]>>:$arr_qubit_indices,
+        DefaultValuedOptionalAttr<DictionaryAttr, "{}">:$static_data,
+        DefaultValuedOptionalAttr<I64ArrayDictAttr, "{}">:$param_map,
+        DefaultValuedOptionalAttr<I64ArrayDictAttr, "{}">:$qubit_map
+    );
+
+    let results = (outs Variadic<AnyType>:$mres);
+
+    let builders = [
+        OpBuilder<(ins
+            "mlir::TypeRange":$mres,
+            "llvm::StringRef":$op_name,
+            "mlir::ValueRange":$params,
+            "mlir::ValueRange":$qubits,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$static_data,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$param_map,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$qubit_map
+        )>,
+        OpBuilder<(ins
+            "mlir::TypeRange":$mres,
+            "llvm::StringRef":$op_name,
+            "mlir::ValueRange":$params,
+            "mlir::Value":$qreg,
+            "mlir::ValueRange":$arr_qubit_indices,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$static_data,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$param_map,
+            CArg<"mlir::DictionaryAttr", "nullptr">:$qubit_map
+        )>
+    ];
+
+    let hasVerifier = 1;
+    let hasCustomAssemblyFormat = 1;
+}
+
+def MeasureOp : QRef_Op<"measure", [DeclareOpInterfaceMethods<ResourceQuantumOpInterface>]> {
     let summary = "A single-qubit projective measurement in the computational basis.";
     let description = [{
         This operation represents a single-qubit computational basis measurement.

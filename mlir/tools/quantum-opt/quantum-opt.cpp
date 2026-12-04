@@ -32,12 +32,14 @@
 
 #include "Catalyst/IR/CatalystDialect.h"
 #include "Catalyst/Transforms/BufferizableOpInterfaceImpl.h"
+#include "Catalyst/Utils/BugReport.h"
 #include "Catalyst/Utils/PrintVersion.h"
 #include "Gradient/IR/GradientDialect.h"
 #include "Gradient/Transforms/BufferizableOpInterfaceImpl.h"
 #include "Ion/IR/IonDialect.h"
 #include "MBQC/IR/MBQCDialect.h"
 #include "Mitigation/IR/MitigationDialect.h"
+#include "PBC/Analysis/PBCDepthAnalysis.h"
 #include "PBC/IR/PBCDialect.h"
 #include "PauliFrame/IR/PauliFrameDialect.h"
 #include "QRef/IR/QRefDialect.h"
@@ -50,15 +52,22 @@
 
 #include "RegisterAllPasses.h"
 
+#include "Executor/IR/ExecutorDialect.h"
+#include "Executor/Transforms/BufferizableOpInterfaceImpl.h"
+#include "Transport/IR/TransportDialect.h"
+#include "Transport/Transforms/BufferizableOpInterfaceImpl.h"
+
 namespace test {
 void registerTestDialect(mlir::DialectRegistry &);
 } // namespace test
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
+    catalyst::configureBugReportMsg();
+
     llvm::cl::AddExtraVersionPrinter(catalyst::printVersion);
     mlir::registerAllPasses();
     catalyst::registerAllPasses();
+    catalyst::pbc::registerPBCResourceAnalysisExtensions();
     mlirRegisterAllStablehloPasses();
     mlir::stablehlo::registerOptimizationPasses();
 
@@ -77,6 +86,8 @@ int main(int argc, char **argv)
     registry.insert<catalyst::pauli_frame::PauliFrameDialect>();
     registry.insert<catalyst::ion::IonDialect>();
     registry.insert<catalyst::rtio::RTIODialect>();
+    registry.insert<catalyst::transport::TransportDialect>();
+    registry.insert<catalyst::executor::ExecutorDialect>();
     registry.insert<catalyst::qecl::QecLogicalDialect>();
     registry.insert<catalyst::qecp::QecPhysicalDialect>();
     registry.insert<mlir::stablehlo::StablehloDialect>();
@@ -85,6 +96,8 @@ int main(int argc, char **argv)
     catalyst::gradient::registerBufferizableOpInterfaceExternalModels(registry);
     catalyst::quantum::registerBufferizableOpInterfaceExternalModels(registry);
     catalyst::qecp::registerBufferizableOpInterfaceExternalModels(registry);
+    catalyst::transport::registerBufferizableOpInterfaceExternalModels(registry);
+    catalyst::executor::registerBufferizableOpInterfaceExternalModels(registry);
 
     return mlir::asMainReturnCode(
         mlir::MlirOptMain(argc, argv, "Quantum optimizer driver\n", registry));

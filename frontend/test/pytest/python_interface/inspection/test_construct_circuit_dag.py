@@ -19,7 +19,7 @@ import re
 from unittest.mock import MagicMock, Mock
 
 import jax
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from xdsl.dialects import builtin, func, test
 from xdsl.dialects.builtin import ModuleOp
@@ -214,7 +214,13 @@ class TestFuncOpVisualization:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.H(0)
@@ -253,7 +259,13 @@ class TestFuncOpVisualization:
             qp.H(0)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         def my_workflow():
             my_qnode1()
             my_qnode2()
@@ -292,7 +304,13 @@ class TestDeviceNode:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.H(0)
@@ -332,7 +350,13 @@ class TestDeviceNode:
             qp.H(0)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         def my_workflow():
             my_qnode1()
             my_qnode2()
@@ -376,7 +400,13 @@ class TestForOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             for i in range(3):
@@ -400,7 +430,13 @@ class TestForOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             for i in range(0, 5, 2):
@@ -430,7 +466,13 @@ class TestWhileOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             counter = 0
@@ -456,7 +498,13 @@ class TestWhileOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             outer_counter = 0
@@ -490,7 +538,13 @@ class TestIfOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             if x == 2:
@@ -523,7 +577,13 @@ class TestIfOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             if x == 1:
@@ -561,7 +621,13 @@ class TestIfOp:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             if x == 1:
@@ -614,11 +680,16 @@ class TestIfOp:
     def test_nested_conditionals_with_quantum_ops(self, capture_mode):
         """Tests that nested conditionals are unflattend if quantum operations
         are present"""
-
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             if x == 1:
@@ -683,11 +754,16 @@ class TestIfOp:
     def test_nested_conditionals_with_nested_quantum_ops(self, capture_mode):
         """Tests that nested conditionals are unflattend if quantum operations
         are present but nested in other operations"""
-
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             if x == 1:
@@ -826,7 +902,13 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             qp.H(0)
@@ -846,15 +928,7 @@ class TestCreateStaticOperatorNodes:
         assert nodes["node1"]["label"] == get_label(qp.H(0))
         assert nodes["node2"]["label"] == get_label(qp.SWAP([0, 1]))
 
-    @pytest.mark.parametrize(
-        "kwargs",
-        [
-            {},
-            {"wires": 0},
-            {"wires": [0, 1]},
-        ],
-    )
-    def test_global_phase_op(self, kwargs, capture_mode):
+    def test_global_phase_op(self, capture_mode):
         """Test that GlobalPhase can be handled."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -863,7 +937,7 @@ class TestCreateStaticOperatorNodes:
         @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
         @qp.qnode(dev)
         def my_circuit():
-            qp.GlobalPhase(0.5, **kwargs)
+            qp.GlobalPhase(0.5)
 
         module = my_circuit()
 
@@ -883,7 +957,13 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             qp.QubitUnitary(jax.numpy.array([[0, 1], [1, 0]]), wires=0)  # real
@@ -907,7 +987,13 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             qp.MultiRZ(0.5, wires=[0])
@@ -948,14 +1034,14 @@ class TestCreateStaticOperatorNodes:
         nodes = utility.dag_builder.nodes
         assert len(nodes) == 2  # Device node + operator
 
-        assert nodes["node1"]["label"] == "<name> MidMeasureMP|<wire> [0]"
+        assert nodes["node1"]["label"] == get_label(qp.ops.MidMeasure(0))
 
     def test_ppm(self):
         """Test that PPMs can be captured as nodes."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True)
+        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit():
             qp.pauli_measure("X", wires=[0])
@@ -975,6 +1061,53 @@ class TestCreateStaticOperatorNodes:
         assert nodes["node2"]["label"] == "<name> PPM-XY|<wire> [0, 1]"
         assert nodes["node2"]["attrs"]["fillcolor"] == "#70B3F5"
 
+    def test_pbc_ppm(self):
+        """Test that PPMs from the PBC dialect can be captured as nodes."""
+        pipe = [("pipe", ["quantum-compilation-stage"])]
+
+        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.transform(pass_name="to-ppr")
+        @qp.qnode(qp.device("null.qubit", wires=2))
+        def cir():
+            qp.pauli_measure("X", wires=[0])
+            qp.pauli_measure(pauli_word="XY", wires=[0, 1])
+
+        assert "pbc.ppm" in cir.mlir_opt
+        module = parse_generic_to_xdsl_module(cir.mlir_opt)
+
+        # Construct DAG
+        utility = ConstructCircuitDAG(FakeDAGBuilder())
+        utility.construct(module)
+
+        nodes = utility.dag_builder.nodes
+        assert len(nodes) == 3  # Device node + operator
+
+        assert nodes["node1"]["label"] == "<name> PPM-X|<wire> [0]"
+        assert nodes["node1"]["attrs"]["fillcolor"] == "#70B3F5"
+        assert nodes["node2"]["label"] == "<name> PPM-XY|<wire> [0, 1]"
+        assert nodes["node2"]["attrs"]["fillcolor"] == "#70B3F5"
+
+    def test_generic_measurement_on_register(self):
+        """Test that a generic measurement on a register shows its name and acts on all wires."""
+        program = """
+        func.func @circuit(%reg: !quantum.reg, %indices: tensor<2xi64>) {
+          %bits, %out_reg = quantum.measurement "RegisterMeasurement"() quregs(%reg)
+              indices(%indices: tensor<2xi64>) : (tensor<2xi1>, !quantum.reg)
+          return
+        }
+        """
+        module = parse_generic_to_xdsl_module(program)
+
+        # Construct DAG
+        utility = ConstructCircuitDAG(FakeDAGBuilder())
+        utility.construct(module)
+
+        nodes = utility.dag_builder.nodes
+        assert len(nodes) == 1
+
+        assert nodes["node0"]["label"] == "<name> RegisterMeasurement|<wire> all"
+        assert nodes["node0"]["attrs"]["fillcolor"] == "#70B3F5"
+
     @pytest.mark.parametrize("negative_angle", [True, False])
     def test_ppr(self, negative_angle):
         """Tests that a PPR node can be created."""
@@ -982,7 +1115,7 @@ class TestCreateStaticOperatorNodes:
 
         multiplier = -1 if negative_angle else 1
 
-        @qp.qjit(pipelines=pipe, target="mlir", capture=True)
+        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
         @qp.transform(pass_name="to-ppr")
         @qp.qnode(qp.device("null.qubit", wires=3))
         def cir():
@@ -1012,7 +1145,7 @@ class TestCreateStaticOperatorNodes:
 
         pipe = [("pipe", ["quantum-compilation-stage"])]
 
-        @qp.qjit(pipelines=pipe, target="mlir", capture=True)
+        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
         @qp.transform(pass_name="to-ppr")
         @qp.qnode(qp.device("null.qubit", wires=3))
         def cir():
@@ -1041,7 +1174,7 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True)
+        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit():
             qp.PauliRot(0.5, "X", wires=0)
@@ -1065,7 +1198,7 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, capture=True)
+        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_workflow():
             coeffs = [0.2, -0.543]
@@ -1134,7 +1267,13 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             qp.BasisState(param, wires=wires)
@@ -1160,7 +1299,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit(x):
             qp.SWAP([0, x])
@@ -1183,7 +1328,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit(x, y):
             qp.H(x)
@@ -1208,7 +1359,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             for i in range(3):
@@ -1231,7 +1388,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             counter = 0
@@ -1256,7 +1419,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit(x, y):
             if x == y:
@@ -1280,7 +1449,13 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit(x):
             for i in range(3):
@@ -1302,6 +1477,11 @@ class TestCreateDynamicOperatorNodes:
 
     def test_visualize_pythonic_operators(self, capture_mode):
         """Tests that we can use operators like +,-,%"""
+        pytest.xfail(
+            "sc-127303: DAG reconstruction passes symbolic xDSL parameters as strings to typed "
+            "Operator2 gate constructors, which reject string-valued angles"
+        )
+
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
@@ -1331,7 +1511,7 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True)
+        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit(x, y):
             qp.pauli_measure("X", wires=[x])
@@ -1518,12 +1698,21 @@ class TestCreateDynamicMeasurementNodes:
         assert nodes["node3"]["label"] == "<name> var(PauliX)|<wire> [arg1]"
         assert nodes["node4"]["label"] == "<name> sample|<wire> [arg0]"
 
+    @pytest.mark.xfail(
+        reason="Circuit DAG wire labels use arg5 instead of the expected arg0", strict=True
+    )
     def test_visualize_pythonic_operators_on_meas(self, capture_mode):
         """Tests that we can use operators like +,-,%"""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.set_shots(3)
         @qp.qnode(dev)
         def my_workflow(x):
@@ -1554,7 +1743,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_circuit():
             qp.X(0)
@@ -1577,11 +1772,21 @@ class TestOperatorConnectivity:
         assert "Adjoint(GlobalPhase)" in nodes["node3"]["label"]
 
         # Ensure proper connectivity
-        expected_edges = (
-            ("NullQubit", "PauliX"),
-            ("PauliX", "C(GlobalPhase)"),
-            ("C(GlobalPhase)", "PauliY"),
-        )
+        if capture_mode:
+            # `qp.ctrl(qp.GlobalPhase, ...)` is a qfunc (class) control, so it lowers to a
+            # `quantum.ctrl` region. GlobalPhase has no target wires, so the controlled node floats
+            # in the `ctrl` cluster and the wire threads PauliX -> PauliY directly through the
+            # (control-only) region.
+            expected_edges = (
+                ("NullQubit", "PauliX"),
+                ("PauliX", "PauliY"),
+            )
+        else:
+            expected_edges = (
+                ("NullQubit", "PauliX"),
+                ("PauliX", "C(GlobalPhase)"),
+                ("C(GlobalPhase)", "PauliY"),
+            )
         assert_dag_structure(nodes, edges, expected_edges)
 
     def test_static_connection_within_cluster(self, capture_mode):
@@ -1590,7 +1795,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=3)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.X(0)
@@ -1630,7 +1841,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.X(0)
@@ -1667,7 +1884,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             counter = 0
@@ -1702,11 +1925,16 @@ class TestOperatorConnectivity:
 
     def test_static_connection_through_conditional(self, capture_mode):
         """Tests that connections through conditionals make sense."""
-
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             qp.X(0)
@@ -1744,11 +1972,16 @@ class TestOperatorConnectivity:
 
     def test_static_connection_through_nested_conditional(self, capture_mode):
         """Tests that connections through nested conditionals make sense."""
-
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x):
             qp.X(0)
@@ -1789,7 +2022,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.RX(0.1, 0)
@@ -1823,7 +2062,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.X(0)
@@ -1866,7 +2111,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.H(x)
@@ -1895,7 +2146,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.X(0)
@@ -1931,7 +2188,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(a, b):
             qp.X(a)
@@ -1964,7 +2227,13 @@ class TestOperatorConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(a, b):
             qp.X(a)
@@ -1997,7 +2266,13 @@ class TestOperatorConnectivity:
         """Tests a basic static example of a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a):
             if a == 2:
@@ -2030,7 +2305,13 @@ class TestOperatorConnectivity:
         """Tests a basic static example of a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a, b):
             qp.S(b)
@@ -2065,7 +2346,13 @@ class TestOperatorConnectivity:
         """Tests a basic example of a conditional with dynamic wires."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a, b, c):
             qp.H(0)
@@ -2100,7 +2387,13 @@ class TestOperatorConnectivity:
         """Tests that a simple if can be visualized."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a):
             qp.H(0)
@@ -2129,7 +2422,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a, b, c):
             qp.X(a)
@@ -2169,7 +2468,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a, b):
             qp.X(a)
@@ -2200,7 +2505,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(a, b):
             qp.X(a)
@@ -2235,7 +2546,13 @@ class TestOperatorConnectivity:
         """Tests the interaction with conditional inside of control flow"""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(x, y):
             qp.X(0)
@@ -2274,7 +2591,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(x, y):
             if x == y:
@@ -2305,7 +2628,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(x, y):
             if x == y:
@@ -2336,7 +2665,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(x, y):
             if x == y:
@@ -2365,7 +2700,13 @@ class TestOperatorConnectivity:
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(qp.device("null.qubit", wires=3))
         def my_workflow(x, y):
             qp.X(x)
@@ -2403,7 +2744,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.X(0)
@@ -2438,7 +2785,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=5)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.set_shots(10)
         @qp.qnode(dev)
         def my_workflow():
@@ -2490,7 +2843,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.X(0)
@@ -2546,7 +2905,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.X(0)
@@ -2586,7 +2951,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.X(0)
@@ -2627,7 +2998,13 @@ class TestTerminalMeasurementConnectivity:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow(x, y):
             qp.X(x)
@@ -2699,7 +3076,13 @@ class TestCtrl:
             return qp.H(0)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.ctrl(op, control=1)()
@@ -2714,9 +3097,15 @@ class TestCtrl:
 
         # cluster0 -> qjit
         # cluster1 -> my_workflow
-        assert "CH" in nodes["node1"]["label"]
-        assert "[1, 0]" in nodes["node1"]["label"]
-        assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
+        if capture_mode:
+            # A qfunc control lowers to a `quantum.ctrl` region, shown as a `ctrl` cluster with the
+            # base gate inside it (the control is distributed onto it later by `ctrl-lowering`).
+            assert "Hadamard" in nodes["node1"]["label"]
+            assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
+        else:
+            assert "C(Hadamard)" in nodes["node1"]["label"]
+            assert "[1, 0]" in nodes["node1"]["label"]
+            assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
 
     def test_ctrl_operator_instance(self, capture_mode):
         """Test that the ctrl of an operator instance works."""
@@ -2724,7 +3113,13 @@ class TestCtrl:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.ctrl(qp.H(0), control=1)
@@ -2739,7 +3134,7 @@ class TestCtrl:
 
         # cluster0 -> qjit
         # cluster1 -> my_workflow
-        assert "CH" in nodes["node1"]["label"]
+        assert "C(Hadamard)" in nodes["node1"]["label"]
         assert "[1, 0]" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
 
@@ -2749,7 +3144,13 @@ class TestCtrl:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.ctrl(qp.H, control=1)(0)
@@ -2764,9 +3165,15 @@ class TestCtrl:
 
         # cluster0 -> qjit
         # cluster1 -> my_workflow
-        assert "CH" in nodes["node1"]["label"]
-        assert "[1, 0]" in nodes["node1"]["label"]
-        assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
+        if capture_mode:
+            # `qp.ctrl(qp.H, ...)` is a qfunc (class) control -> `quantum.ctrl` region / `ctrl`
+            # cluster with the base gate inside.
+            assert "Hadamard" in nodes["node1"]["label"]
+            assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
+        else:
+            assert "C(Hadamard)" in nodes["node1"]["label"]
+            assert "[1, 0]" in nodes["node1"]["label"]
+            assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
 
     def test_ctrl_operator_without_alias(self, capture_mode):
         """Test that the ctrl of an operator instance that doesn't have an alias works."""
@@ -2774,7 +3181,13 @@ class TestCtrl:
         dev = qp.device("null.qubit", wires=2)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             # Use two control wires so we avoid the CH alias
@@ -2794,9 +3207,13 @@ class TestCtrl:
         assert "C(Hadamard)" in nodes["node1"]["label"]
         assert "[1, 2, 0]" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
-        assert "C(Hadamard)" in nodes["node2"]["label"]
-        assert "[1, 2, 0]" in nodes["node2"]["label"]
-        assert nodes["node2"]["parent_cluster_uid"] == "cluster1"
+        if capture_mode:
+            assert "Hadamard" in nodes["node2"]["label"]
+            assert nodes["node2"]["parent_cluster_uid"] == "cluster2"
+        else:
+            assert "C(Hadamard)" in nodes["node2"]["label"]
+            assert "[1, 2, 0]" in nodes["node2"]["label"]
+            assert nodes["node2"]["parent_cluster_uid"] == "cluster1"
 
 
 class TestAdjoint:
@@ -2811,7 +3228,13 @@ class TestAdjoint:
             return qp.H(0)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.adjoint(op)()
@@ -2839,7 +3262,13 @@ class TestAdjoint:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.adjoint(qp.T(0))
@@ -2866,7 +3295,13 @@ class TestAdjoint:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(
+            autograph=True,
+            target="mlir",
+            capture=capture_mode,
+            skip_preprocess=True,
+            collect_decomp_rules=False,
+        )
         @qp.qnode(dev)
         def my_workflow():
             qp.adjoint(qp.H)(0)

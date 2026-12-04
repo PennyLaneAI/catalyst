@@ -20,28 +20,36 @@
 # pylint: disable=expression-not-assigned
 # pylint: disable=too-many-arguments
 # pylint: disable=too-many-lines
+# pylint: disable=no-member # for pnp.pi, sqrt, eye, sort
 
 import copy
 from typing import Callable
 
 import jax.numpy as jnp
-import pennylane as qp
-import pennylane.numpy as pnp
+import pennylane2 as qp
+import pennylane2.numpy as pnp
 import pytest
 from numpy.testing import assert_allclose
-from pennylane import adjoint as PL_adjoint
-from pennylane import cond
-from pennylane import ctrl as PL_ctrl
-from pennylane import for_loop, qjit, while_loop
-from pennylane.operation import DecompositionUndefinedError, Operation, Operator, Wires
-from pennylane.ops.op_math.controlled import Controlled
-from pennylane.tape import QuantumTape
+from pennylane2 import adjoint as PL_adjoint
+from pennylane2 import cond
+from pennylane2 import ctrl as PL_ctrl
+from pennylane2 import for_loop, qjit, while_loop
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.queuing import AnnotatedQueue
+from pennylane2.operation import (
+    DecompositionUndefinedError,
+    Operation,
+    Wires,
+)
+from pennylane2.ops.op_math.controlled import Controlled
 
 from catalyst import adjoint as C_adjoint
 from catalyst import ctrl as C_ctrl
 from catalyst import measure
 from catalyst.api_extensions.quantum_operators import HybridCtrl
 from catalyst.jax_tracer import HybridOpRegion
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 
 def verify_catalyst_ctrl_against_pennylane(
@@ -73,14 +81,7 @@ def verify_catalyst_ctrl_against_pennylane(
         else:
             return quantum_func(*args, ctrl_fn=PL_ctrl)
 
-    capture_enabled = qp.capture.enabled()
-    qp.capture.disable()
-    try:
-        compare = pennylane_workflow(*args)
-    finally:
-        if capture_enabled:
-            qp.capture.enable()
-
+    compare = pennylane_workflow(*args)
     assert_allclose(catalyst_workflow(*args), compare, atol=1e-7)
 
 
@@ -131,6 +132,10 @@ class TestControlled:
 
     def test_adjoint_qctrl_func_simple(self, backend, capture_mode):
         """Test the quantum control distribution over the group of operations"""
+        if backend == "lightning.kokkos":
+            pytest.xfail(
+                "Waiting for a Lightning nightly release with Operator2 adjoint parameters fix"
+            )
 
         def circuit(arg, ctrl_fn, adjoint_fn):
             def _func(theta):
@@ -229,7 +234,13 @@ class TestControlled:
             return qp.state()
 
         verify_catalyst_ctrl_against_pennylane(
-            circuit, qp.device(backend, wires=3), 0.1, 0, 2, 2, capture_mode=capture_mode
+            circuit,
+            qp.device(backend, wires=3),
+            0.1,
+            0,
+            2,
+            2,
+            capture_mode=capture_mode,
         )
 
     def test_qctrl_func_nested(self, backend, capture_mode):
@@ -367,6 +378,7 @@ class TestCatalystOnlyControlled:
         with pytest.raises(ValueError, match="Length of the control_values"):
             qjit(circuit)(0.1)
 
+    @pytest.mark.old_frontend
     def test_qctrl_no_mid_circuit_measurements(self, backend):
         """Test the no-measurements exception"""
 
@@ -380,8 +392,9 @@ class TestCatalystOnlyControlled:
             return qp.state()
 
         with pytest.raises(ValueError, match="Mid-circuit measurements cannot be used"):
-            qjit(circuit)(0.1)
+            qjit(circuit, capture=False)(0.1)
 
+    @pytest.mark.old_frontend
     def test_qctrl_no_end_circuit_measurements(self, backend):
         """Test the no-measurements exception"""
 
@@ -395,12 +408,13 @@ class TestCatalystOnlyControlled:
             return qp.state()
 
         with pytest.raises(ValueError, match="Measurement process cannot be used"):
-            qjit(circuit)(0.1)
+            qjit(circuit, capture=False)(0.1)
 
+    @pytest.mark.old_frontend
     def test_qctrl_wires(self, backend):
         """Test the wires property of HybridCtrl"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=3))
         def circuit(theta):
             def func(theta):
@@ -414,10 +428,11 @@ class TestCatalystOnlyControlled:
         # Without the `wires` property, returns `[-1]`
         assert circuit(0.3) == qp.wires.Wires([1, 0, 2])
 
+    @pytest.mark.old_frontend
     def test_qctrl_wires_arg_fun(self, backend):
         """Test the wires property of HybridCtrl with argument wires"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=4))
         def circuit():
             def func(anc, wires):
@@ -431,10 +446,11 @@ class TestCatalystOnlyControlled:
 
         assert circuit() == qp.wires.Wires([1, 0, 2, 3])
 
+    @pytest.mark.old_frontend
     def test_qctrl_var_wires(self, backend):
         """Test the wires property of HybridCtrl with variable wires"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=4))
         def circuit(anc, wires):
             def func(anc, wires):
@@ -448,10 +464,11 @@ class TestCatalystOnlyControlled:
 
         assert circuit(0, [2, 3]) == qp.wires.Wires([1, 0, 2, 3])
 
+    @pytest.mark.old_frontend
     def test_qctrl_wires_nested(self, backend):
         """Test the wires property of HybridCtrl with nested branches"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=4))
         def circuit(theta, w1, w2, cw1, cw2):
             def _func1():
@@ -469,10 +486,11 @@ class TestCatalystOnlyControlled:
 
         assert circuit(0.1, 0, 1, 2, 3) == qp.wires.Wires([2, 0, 3, 1])
 
+    @pytest.mark.old_frontend
     def test_qctrl_work_wires(self, backend):
         """Test the wires property of HybridCtrl with work-wires"""
 
-        @qjit
+        @qjit(capture=False)
         @qp.qnode(qp.device(backend, wires=5))
         def circuit(theta):
             def _func1():
@@ -519,7 +537,7 @@ class TestCatalystOnlyControlled:
         """Test map wires."""
 
         X = HybridOpRegion(
-            quantum_tape=QuantumTape([qp.X(wires=[1])], []),
+            quantum_tape=QuantumScript([qp.X(wires=[1])], []),
             arg_classical_tracers=[],
             res_classical_tracers=[],
             trace=None,
@@ -529,6 +547,7 @@ class TestCatalystOnlyControlled:
         assert new_qctrl._control_wires == [1]  # pylint: disable=protected-access
         assert new_qctrl.regions[0].quantum_tape.operations[0].wires == Wires([0])
 
+    @pytest.mark.old_frontend
     @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
     def test_qctrl_work_wire_type_operator(self, work_wire_type):
         """Test that work_wire_type is preserved on a Controlled op inside qjit"""
@@ -538,7 +557,7 @@ class TestCatalystOnlyControlled:
         work_wires_add = [7, 8]
         work_wires_ctrl = [9]
 
-        @qjit
+        @qjit(capture=False)
         def func():
             return PL_ctrl(
                 qp.SemiAdder(
@@ -557,7 +576,7 @@ class TestCatalystOnlyControlled:
         assert op.control_wires == Wires([0])
         assert op.work_wires == Wires([9])
 
-        @qjit
+        @qjit(capture=False)
         def func_native():
             return C_ctrl(
                 qp.SemiAdder(
@@ -587,7 +606,10 @@ class TestCatalystOnlyControlled:
             qp.SemiAdder(x_wires=x_wires, y_wires=output, work_wires=work_wires_add)
 
         hybrid_ctrl = C_ctrl(
-            _func, control=c_wire, work_wires=work_wires_ctrl, work_wire_type=work_wire_type
+            _func,
+            control=c_wire,
+            work_wires=work_wires_ctrl,
+            work_wire_type=work_wire_type,
         )()
         assert hybrid_ctrl.work_wire_type == work_wire_type
 
@@ -603,13 +625,13 @@ class TestCatalystOnlyControlled:
             qp.T(wires=0), control=[1, 2], control_values=[False, True], work_wires=3
         )
 
-        assert isinstance(result, type(expected))
         assert result.name == expected.name
-        assert result.base == expected.base
+        assert qp.equal(result.base, expected.base)
         assert result.control_wires == expected.control_wires
-        assert result.control_values == expected.control_values
+        assert result.control_values.tolist() == expected.control_values.tolist()
         assert result.work_wires == expected.work_wires
 
+    @pytest.mark.old_frontend
     def test_control_decomp_trotter(self):
         """Test that the Catalyst control can safelt decompose TrotterProduct."""
 
@@ -625,7 +647,7 @@ class TestCatalystOnlyControlled:
             qp.ControlledSequence(qp.TrotterProduct(H, time=2.4, order=2), control=[1])
             return qp.expval(qp.PauliZ(0))
 
-        assert qp.math.allclose(qjit(circuit)(), circuit())
+        assert qp.math.allclose(qjit(circuit, capture=False)(), circuit())
 
     def test_distribute_controlled_with_adj(self):
         """Test that the distribute_controlled function with a PennyLane Adjoint,
@@ -656,7 +678,7 @@ class TestCatalystOnlyControlled:
 # - remove PL-only tests of the Controlled class
 
 
-class TempOperator(Operator):
+class TempOperator(LegacyOperator):
     """A custom operator."""
 
     num_wires = 1
@@ -770,7 +792,7 @@ class TestControlledProperties:
     """Test the properties of the `catalyst.ctrl` symbolic operator."""
 
     def test_data(self):
-        """Test that the base data can be get and set through HybridCtrl class."""
+        """Test that Controlled data is read-only."""
 
         x = pnp.array(1.234)
 
@@ -779,15 +801,11 @@ class TestControlledProperties:
 
         assert op.data == (x,)
 
-        x_new = (pnp.array(2.3454),)
-        op.data = x_new
-        assert op.data == (x_new,)
-        assert base.data == (x_new,)
-
-        x_new2 = (pnp.array(3.456),)
-        base.data = x_new2
-        assert op.data == (x_new2,)
-        assert op.parameters == [x_new2]
+        with pytest.raises(
+            AttributeError,
+            match="has no setter",
+        ):
+            setattr(op, "data", (pnp.array(2.3454),))
 
     @pytest.mark.parametrize(
         "val, arr", ((4, [1, 0, 0]), (6, [1, 1, 0]), (1, [0, 0, 1]), (5, [1, 0, 1]))
@@ -803,7 +821,7 @@ class TestControlledProperties:
     def test_has_matrix(self, value):
         """Test that `catalyst.ctrl` defers has_matrix to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -813,13 +831,18 @@ class TestControlledProperties:
         assert op.has_matrix is value
 
     @pytest.mark.parametrize(
-        "base", (qp.RX(1.23, 0), qp.Rot(1.2, 2.3, 3.4, 0), qp.QubitUnitary([[0, 1], [1, 0]], 0))
+        "base",
+        (
+            qp.RX(1.23, 0),
+            qp.Rot(1.2, 2.3, 3.4, 0),
+            qp.QubitUnitary([[0, 1], [1, 0]], 0),
+        ),
     )
     def test_ndim_params(self, base):
         """Test that `catalyst.ctrl` defers to base ndim_params"""
 
         op = C_ctrl(base, 1)
-        assert op.ndim_params == base.ndim_params
+        assert op.ndim_params == qp.ctrl(base, 1).ndim_params
 
     @pytest.mark.parametrize("cwires, cvalues", [(0, [0]), ([3, 0, 2], [1, 1, 0])])
     def test_has_decomposition_true_via_control_values(self, cwires, cvalues):
@@ -879,7 +902,7 @@ class TestControlledProperties:
     def test_has_adjoint(self, value):
         """Test that `catalyst.ctrl` defers has_adjoint to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -892,7 +915,7 @@ class TestControlledProperties:
     def test_has_diagonalizing_gates(self, value):
         """Test that `catalyst.ctrl` defers has_diagonalizing_gates to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -905,7 +928,7 @@ class TestControlledProperties:
     def test_is_verified_hermitian(self, value):
         """Test that `catalyst.ctrl` defers `is_verified_hermitian` to base operator."""
 
-        class DummyOp(Operator):
+        class DummyOp(LegacyOperator):
             """DummyOp"""
 
             num_wires = 1
@@ -960,20 +983,18 @@ class TestControlledMiscMethods:
         op = C_ctrl(target, control_wires, control_values=control_values, work_wires=work_wires)
 
         data, metadata = op._flatten()
-        assert data[0] is target
-        assert len(data) == 1
+        dynamic_data, wire_data, hybrid_data = data
+        assert dynamic_data[0].tolist() == list(control_values)
+        assert wire_data == [control_wires, work_wires]
+        assert hybrid_data == [target]
 
-        assert len(metadata) == 4
-        assert metadata[0] == control_wires
-        assert metadata[1] == control_values
-        assert metadata[2] == work_wires
-        assert metadata[3] == work_wire_type
+        assert metadata == (work_wire_type,)
 
         assert hash(metadata)
 
         new_op = type(op)._unflatten(*op._flatten())
         assert qp.equal(op, new_op)
-        assert new_op._name == "C(S)"  # make sure initialization was called
+        assert new_op.name == "C(S)"  # make sure initialization was called
 
     def test_copy(self):
         """Test that a copy of a controlled oeprator can have its parameters updated
@@ -989,10 +1010,12 @@ class TestControlledMiscMethods:
 
         assert copied_op.__class__ is op.__class__
         assert copied_op.control_wires == op.control_wires
-        assert copied_op.control_values == op.control_values
+        assert qp.math.allclose(copied_op.control_values, op.control_values)
         assert copied_op.data == (param1,)
 
-        copied_op.data = (6.54,)
+        copied_op = qp.ops.functions.bind_new_parameters(copied_op, (6.54,))
+
+        assert copied_op.data == (6.54,)
         assert op.data == (param1,)
 
     def test_label(self):
@@ -1000,9 +1023,9 @@ class TestControlledMiscMethods:
         base = qp.U1(1.23, wires=0)
         op = C_ctrl(base, "a")
 
-        assert op.label() == base.label()
-        assert op.label(decimals=2) == base.label(decimals=2)
-        assert op.label(base_label="hi") == base.label(base_label="hi")
+        assert op.label() == "U1"
+        assert op.label(decimals=2) == "U1\n(1.23)"
+        assert op.label(base_label="hi") == "hi"
 
     def test_label_matrix_param(self):
         """Test that the label method simply returns the label of the base and updates the cache."""
@@ -1062,9 +1085,10 @@ class TestControlledMiscMethods:
         assert len(ob) == 1
         assert ob[0].__class__ is base_gen.__class__
 
-        expected = qp.exp(op.generator(), 1j * op.data[0])
+        expected = qp.exp(op.generator(), 1j * op.base.data[0])
         assert qp.math.allclose(
-            expected.matrix(wire_order=["a", "b", "c"]), op.matrix(wire_order=["a", "b", "c"])
+            expected.matrix(wire_order=["a", "b", "c"]),
+            op.matrix(wire_order=["a", "b", "c"]),
         )
 
     def test_diagonalizing_gates(self):
@@ -1141,7 +1165,7 @@ class TestControlledOperationProperties:
         """Test parameter-frequencies against expected values."""
 
         op = C_ctrl(base, (4, 5))
-        assert op.parameter_frequencies == expected
+        assert qp.gradients.parameter_frequencies(op) == expected
 
     def test_parameter_frequencies_no_generator_error(self):
         """An error should be raised if the base doesn't have a generator."""
@@ -1206,7 +1230,7 @@ class TestControlledSimplify:
         assert isinstance(simplified_op.base, qp.Hadamard)
         assert simplified_op.name == final_op.name
         assert simplified_op.wires == final_op.wires
-        assert simplified_op.data == final_op.data
+        qp.assert_equal(simplified_op, final_op)
         assert simplified_op.arithmetic_depth == final_op.arithmetic_depth
 
 
@@ -1215,7 +1239,7 @@ class TestControlledQueuing:
 
     def test_queuing(self):
         """Test that `catalyst.ctrl` is queued upon initialization and updates base metadata."""
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             base = qp.Rot(1.234, 2.345, 3.456, wires=2)
             op = C_ctrl(base, (0, 1))
 
@@ -1226,7 +1250,7 @@ class TestControlledQueuing:
         """Test that base isn't added to queue if its defined outside the recording context."""
 
         base = qp.IsingXX(1.234, wires=(0, 1))
-        with qp.queuing.AnnotatedQueue() as q:
+        with AnnotatedQueue() as q:
             op = C_ctrl(base, ("a", "b"))
 
         assert len(q) == 1
@@ -1395,31 +1419,31 @@ pauli_x_based_op_decomps = [
         qp.PauliX,
         [2],
         [0, 1],
-        qp.Toffoli.compute_decomposition(wires=[0, 1, 2]),
+        [qp.MultiControlledX(wires=[0, 1, 2], work_wires=Wires("aux"))],
     ),
     (
         qp.CNOT,
         [1, 2],
         [0],
-        qp.Toffoli.compute_decomposition(wires=[0, 1, 2]),
+        [qp.MultiControlledX(wires=[0, 1, 2], work_wires=Wires("aux"))],
     ),
     (
         qp.PauliX,
         [3],
         [0, 1, 2],
-        qp.MultiControlledX.compute_decomposition(wires=[0, 1, 2, 3], work_wires=Wires("aux")),
+        [qp.MultiControlledX(wires=[0, 1, 2, 3], work_wires=Wires("aux"))],
     ),
     (
         qp.CNOT,
         [2, 3],
         [0, 1],
-        qp.MultiControlledX.compute_decomposition(wires=[0, 1, 2, 3], work_wires=Wires("aux")),
+        [qp.MultiControlledX(wires=[0, 1, 2, 3], work_wires=Wires("aux"))],
     ),
     (
         qp.Toffoli,
         [1, 2, 3],
         [0],
-        qp.MultiControlledX.compute_decomposition(wires=[0, 1, 2, 3], work_wires=Wires("aux")),
+        [qp.MultiControlledX(wires=[0, 1, 2, 3], work_wires=Wires("aux"))],
     ),
 ]
 
@@ -1433,17 +1457,24 @@ class TestDecomposition:
             (
                 OpWithDecomposition(0.123, wires=[0, 1]),
                 [
-                    qp.CH(wires=[2, 0]),
-                    Controlled(qp.S(wires=1), control_wires=2),
-                    qp.CRX(0.123, wires=[2, 0]),
+                    qp.ctrl(qp.H(0), 2),
+                    qp.ctrl(qp.S(1), 2),
+                    qp.ctrl(qp.RX(0.123, wires=0), 2),
                 ],
             ),
             (
                 qp.IsingXX(0.123, wires=[0, 1]),
+                # IsingXX decomposes via change_op_basis, so the control applies only to the
+                # inner RX once this op is decomposed further: CNOT, CRX, CNOT.
                 [
-                    qp.Toffoli(wires=[2, 0, 1]),
-                    qp.CRX(0.123, wires=[2, 0]),
-                    qp.Toffoli(wires=[2, 0, 1]),
+                    qp.ctrl(
+                        qp.change_op_basis(
+                            qp.CNOT(wires=[0, 1]),
+                            qp.RX(0.123, wires=[0]),
+                            qp.CNOT(wires=[0, 1]),
+                        ),
+                        2,
+                    ),
                 ],
             ),
         ],
@@ -1451,23 +1482,26 @@ class TestDecomposition:
     def test_decomposition(self, target, decomp):
         """Test that we decompose a normal controlled operation"""
         op = C_ctrl(target, 2)
-        assert op.decomposition() == decomp
+        actual = op.decomposition()
+        assert len(actual) == len(decomp)
+        for actual_op, expected_op in zip(actual, decomp):
+            assert qp.equal(actual_op, expected_op)
 
     def test_non_differentiable_one_qubit_special_unitary(self):
-        """Assert that a non-differentiable on qubit special unitary uses the bisect
-        decomposition."""
+        """Assert that a controlled RZ uses the specialized Operator2 decomposition."""
 
         op = C_ctrl(qp.RZ(1.2, wires=0), (1, 2, 3, 4))
         decomp = op.decomposition()
 
-        assert qp.equal(decomp[0], qp.MultiControlledX(wires=(1, 2, 0), work_wires=(3, 4)))
-        assert isinstance(decomp[1], qp.QubitUnitary)
-        assert qp.equal(decomp[2], qp.MultiControlledX(wires=(3, 4, 0), work_wires=(1, 2)))
-        assert isinstance(decomp[3].base, qp.QubitUnitary)
-        assert qp.equal(decomp[4], qp.MultiControlledX(wires=(1, 2, 0), work_wires=(3, 4)))
-        assert isinstance(decomp[5], qp.QubitUnitary)
-        assert qp.equal(decomp[6], qp.MultiControlledX(wires=(3, 4, 0), work_wires=(1, 2)))
-        assert isinstance(decomp[7].base, qp.QubitUnitary)
+        expected = [
+            qp.RZ(0.6, wires=0),
+            qp.MultiControlledX(wires=(1, 2, 3, 4, 0)),
+            qp.RZ(-0.6, wires=0),
+            qp.MultiControlledX(wires=(1, 2, 3, 4, 0)),
+        ]
+        assert all(
+            qp.equal(actual, target) for actual, target in zip(decomp, expected, strict=True)
+        )
 
         decomp_mat = qp.matrix(op.decomposition, wire_order=op.wires)()
         assert qp.math.allclose(op.matrix(), decomp_mat)
@@ -1537,16 +1571,19 @@ class TestDecomposition:
         assert qp.equal(decomp[4], qp.PauliX(2))
 
     @pytest.mark.parametrize(
-        "base_cls, params, base_wires, ctrl_wires, _, expected",
+        "base_cls, params, base_wires, ctrl_wires, custom_ctrl_op, expected",
         custom_ctrl_op_decomps,
     )
     def test_control_on_zero_custom_ops(
-        self, base_cls, params, base_wires, ctrl_wires, _, expected
+        self, base_cls, params, base_wires, ctrl_wires, custom_ctrl_op, expected
     ):
         """Tests that custom ops are not converted when wires are control-on-zero."""
 
         base_op = base_cls(*params, wires=base_wires)
         op = C_ctrl(base_op, control=ctrl_wires, control_values=[False] * len(ctrl_wires))
+
+        if isinstance(base_op, LegacyOperator):
+            expected = [custom_ctrl_op(*params, wires=ctrl_wires + base_wires)]
 
         decomp = op.decomposition()
 

@@ -13,7 +13,7 @@
 # limitations under the License.
 """Unit test module for the iterative cancel inverses transform"""
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst.python_interface.transforms import (
@@ -204,7 +204,7 @@ class TestIterativeCancelInversesIntegration:
         """Test that the IterativeCancelInversesPass works correctly with qjit."""
         dev = qp.device("lightning.qubit", wires=2)
 
-        @qp.qjit(capture=True, target="mlir")
+        @qp.qjit(capture=True, collect_decomp_rules=False, target="mlir")
         @iterative_cancel_inverses_pass
         @qp.qnode(dev)
         def circuit():

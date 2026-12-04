@@ -4,11 +4,17 @@ Installation
 
 Catalyst is officially supported on Linux (x86_64, aarch64) and macOS (arm64)
 platforms, and pre-built binaries are being distributed via the Python Package Index (PyPI) for
-Python versions 3.11 and higher. To install it, simply run the following ``pip`` command:
+Python versions 3.12 and higher. The supported user installation path is through a
+compatible PennyLane release that includes Catalyst and an execution backend:
 
 .. code-block:: console
 
-    pip install pennylane-catalyst
+    pip install pennylane
+
+Beyond Catalyst version 0.15.0, installing ``pennylane-catalyst`` no longer installs PennyLane or
+Lightning, or enforces compatible versions of those packages. A standalone installation does not
+provide access to end-to-end workflows, however the compiler core can be run independently via the
+`CLI <https://docs.pennylane.ai/projects/catalyst/en/stable/catalyst-cli/catalyst-cli.html>`_.
 
 .. warning::
 
@@ -129,7 +135,7 @@ installed and available on the path (depending on the platform):
 - The `Ninja <https://ninja-build.org/>`_, `Make <https://www.gnu.org/software/make/>`_, and
   `CMake <https://cmake.org/download/>`_ (v3.26 or greater, less than v4) build tools.
 
-- `Python <https://www.python.org/>`_ 3.11 or higher for the Python frontend.
+- `Python <https://www.python.org/>`_ 3.12 or higher for the Python frontend.
 
 - The Python package manager ``pip`` must be version 22.3 or higher.
 
@@ -213,6 +219,36 @@ directory:
 
   make all
 
+To reuse LLVM, StableHLO and Enzyme built in another Catalyst checkout, run:
+
+.. code-block:: console
+
+  make worktree CATALYST_MAIN_CHECKOUT_DIR="/path/to/a/catalyst/checkout/with/built/dependencies"
+
+This builds Catalyst's components locally and installs the frontend, while sharing
+the other checkout's dependencies. Setup and subsequent builds check that the LLVM,
+StableHLO and Enzyme versions in both checkouts' ``.dep-versions`` files match.
+Patches and build configuration must also be compatible, with builds in the usual
+``mlir/<submodule>/build`` directories.
+
+The selected checkout's absolute path is saved in the ignored ``.catalyst-worktree``
+file. Later builds, tests and Python sessions reuse it automatically, including
+``make all``, ``make mlir``, ``make dialects`` and ``make runtime``. Explicit
+``MLIR_LIB_DIR`` and ``ENZYME_LIB_DIR`` overrides take precedence. Dependency build,
+clean, reset and packaging targets must be run in the shared checkout.
+
+To change the shared checkout or clear cached build paths, reset and configure again:
+
+.. code-block:: console
+
+  make clean-worktree
+  make worktree CATALYST_MAIN_CHECKOUT_DIR="/path/to/compatible/checkout"
+
+``make clean-worktree`` removes the saved setup and local build outputs, preserving
+dependency builds and the frontend installation. It also works if the saved
+checkout is missing. If shared dependencies move or become incompatible, rebuild
+them at their intended location before configuring the worktree again.
+
 To build each component one by one starting from the runtime, or to build additional backend devices
 beyond ``lightning.qubit``, please follow the instructions below.
 
@@ -239,8 +275,8 @@ MLIR Dialects
 """""""""""""
 
 To build the Catalyst MLIR component, along with the necessary `core MLIR
-<https://mlir.llvm.org/>`_ and `MLIR-HLO
-<https://github.com/tensorflow/mlir-hlo>`_ dependencies, run:
+<https://mlir.llvm.org/>`_ and `StableHLO
+<https://github.com/openxla/stablehlo>`_ dependencies, run:
 
 .. code-block:: console
 
@@ -252,6 +288,26 @@ You can also choose to build the custom Catalyst dialects only, with:
 
   make dialects
 
+Compiler caching across worktrees
+"""""""""""""""""""""""""""""""""
+
+When installed, ``ccache`` is used by the MLIR Makefile, which defaults
+``CCACHE_BASEDIR`` to the checkout root. This normalizes paths so matching
+compilations across worktrees can share cached results. Use the same cache
+directory, relative build layout, compiler, flags and dependency configuration.
+
+Builds through ``mlir/Makefile`` apply the setting automatically and respect existing
+environment or command-line values. For direct CMake or Ninja builds, export it
+from the checkout root:
+
+.. code-block:: console
+
+  export CCACHE_BASEDIR="$PWD"
+  cmake --build mlir/build
+
+Use ``ccache --show-stats`` to inspect cache usage. Cache hits speed up compilation;
+linking and tests still run normally.
+
 Frontend
 """"""""
 
@@ -260,6 +316,23 @@ To install the ``pennylane-catalyst`` Python package (the compiler frontend) in 
 .. code-block:: console
 
   make frontend
+
+This installs the Catalyst checkout together with the PennyLane and Lightning versions
+in ``.dep-versions``. These pins are development and CI dependencies, not published
+Catalyst requirements. Update them when new frontend or backend functionality is needed,
+and keep ``doc/requirements.txt`` in sync. Keep compatible pins for release testing too.
+
+To update the pinned PennyLane and Lightning dependencies without reinstalling Catalyst, run
+``make install-pl-deps`` in an environment where Catalyst is already installed. This keeps the
+installed Catalyst version, including an editable installation. Incompatible pins cause an error.
+
+``make frontend`` continues to install these dependencies and replaces any existing PennyLane
+installation with the pinned package. If you develop PennyLane from a local checkout, reinstall
+it afterward with ``python -m pip install --no-deps -e /path/to/pennylane``.
+
+Wheel builds and CI install Catalyst first, then run ``make install-pl-deps``. This installs
+the pinned PennyLane and Lightning dependencies while keeping the installed Catalyst version.
+Incompatible pins cause an error instead of replacing the Catalyst build under test.
 
 Variables
 ^^^^^^^^^
@@ -499,14 +572,16 @@ To exit the Python virtual environment, type:
 Special Considerations
 ^^^^^^^^^^^^^^^^^^^^^^
 
-Catalyst dev wheels are tied to fixed versions of PennyLane and Lightning, which are installed
-together as a bundle. If you want to use different versions of Pennylane or Lightning, reinstall the
-desired versions after having run the script:
+The setup script explicitly installs the PennyLane and Lightning versions pinned in
+``.dep-versions`` of your starting checkout. Catalyst wheels no longer install these packages
+automatically. Update the pins before running the script if your branch needs different versions.
+
+To update the dependencies after setup while keeping the installed Catalyst, update the pins
+and run:
 
 .. code-block:: console
 
-  python -m pip install pennylane==0.*.*
-  python -m pip install pennylane-lightning==0.*.*
+  make install-pl-deps
 
 If you require the Catalyst repository with all its submodules, clone it this way:
 

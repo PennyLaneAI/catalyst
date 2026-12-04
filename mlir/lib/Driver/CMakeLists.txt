@@ -63,6 +63,7 @@ set(LIBS
     MLIRQuantum
     quantum-transforms
     MLIRPBC
+    PBCAnalysis
     pbc-transforms
     MLIRGradient
     gradient-transforms
@@ -76,6 +77,10 @@ set(LIBS
     ion-transforms
     MLIRRTIO
     rtio-transforms
+    MLIRTransport
+    transport-transforms
+    MLIRExecutor
+    executor-transforms
     MLIRCatalystTest
     ${ENZYME_LIB}
     fmt::fmt

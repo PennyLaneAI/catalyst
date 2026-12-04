@@ -53,78 +53,16 @@ with open(os.path.join("frontend", "catalyst", "_revision.py"), "w", encoding="u
 
 
 def parse_dep_versions():
-    """Parse the version strings of the Catalyst package dependencies based on the values found in
-    the .dep-versions file.
-
-    Search patterns must be added manually; this function will not automatically parse patterns like
-
-        <package>=x.y.z
-
-    Example
-    -------
-
-    If the .dep-versions file is
-
-        jax=0.4.28
-        pennylane=0.40.0
-        # lightning=0.40.0
-
-    The version strings for jax and pennylane will be returned, but the version string for lightning
-    is omitted because it has been commented out:
-
-        >>> parse_dep_version()
-        {"jax": "0.4.28", "pennylane": "0.40.0"}
-
-    Returns:
-        dict: Dictionary of dependency versions
-    """
-    results = {}
-    pattern_jax = re.compile(r"^jax=(\S+)", re.MULTILINE)
-    pattern_pl = re.compile(r"^pennylane=(\S+)", re.MULTILINE)
-    pattern_lq = re.compile(r"^lightning=(\S+)", re.MULTILINE)
-
+    """Read the JAX runtime dependency version from .dep-versions."""
     with open(".dep-versions", encoding="utf-8") as fin:
-        lines = fin.read()
-
-        match_jax = pattern_jax.search(lines)
-        match_pl = pattern_pl.search(lines)
-        match_lq = pattern_lq.search(lines)
-
-        if match_jax is not None:
-            results["jax"] = match_jax.group(1)
-
-        if match_pl is not None:
-            results["pennylane"] = match_pl.group(1)
-
-        if match_lq is not None:
-            results["lightning"] = match_lq.group(1)
-
-    return results
+        match = re.search(r"^jax=(\S+)", fin.read(), re.MULTILINE)
+    return {"jax": match.group(1)} if match is not None else {}
 
 
 dep_versions = parse_dep_versions()
 jax_version = dep_versions.get("jax")
-pl_version = dep_versions.get("pennylane")
-lq_version = dep_versions.get("lightning")
-
-pl_min_release = "0.45.0"
-lq_min_release = pl_min_release
-
-if pl_version is not None:
-    pennylane_dep = f"pennylane=={pl_version}"  # use TestPyPI wheels, git is not allowed on PyPI
-else:
-    pennylane_dep = f"pennylane>={pl_min_release}"
-if lq_version is not None:
-    lightning_dep = f"pennylane-lightning=={lq_version}"  # use TestPyPI wheels to avoid rebuild
-    kokkos_dep = f"pennylane-lightning-kokkos=={lq_version}"
-else:
-    lightning_dep = f"pennylane-lightning>={lq_min_release}"
-    kokkos_dep = ""
 
 requirements = [
-    pennylane_dep,
-    lightning_dep,
-    kokkos_dep,
     f"jax=={jax_version}",
     f"jaxlib=={jax_version}",
     "numpy>2.0.0",
@@ -135,24 +73,18 @@ requirements = [
 ]
 
 entry_points = {
-    "pennylane.plugins": [
+    "pennylane2.plugins": [
         "oqc.cloud = catalyst.third_party.oqc:OQCDevice",
-        "softwareq.qpp = catalyst.third_party.cuda:SoftwareQQPP",
-        "nvidia.custatevec = catalyst.third_party.cuda:NvidiaCuStateVec",
-        "nvidia.cutensornet = catalyst.third_party.cuda:NvidiaCuTensorNet",
     ],
-    "pennylane.compilers": [
+    "pennylane2.compilers": [
         "catalyst.context = catalyst.tracing.contexts:EvaluationContext",
         "catalyst.ops = catalyst.api_extensions",
         "catalyst.qjit = catalyst:qjit",
-        "cuda_quantum.context = catalyst.tracing.contexts:EvaluationContext",
-        "cuda_quantum.ops = catalyst.api_extensions",
-        "cuda_quantum.qjit = catalyst.third_party.cuda:cudaqjit",
     ],
     "xdsl.universe": [
         "catalyst-xdsl-universe = catalyst.python_interface.xdsl_universe:CATALYST_XDSL_UNIVERSE"
     ],
-    "pennylane.transforms": [
+    "pennylane2.transforms": [
         "to_ppr = catalyst.passes:to_ppr",
         "merge_ppr_ppm = catalyst.passes:merge_ppr_ppm",
         "commute_ppr = catalyst.passes:commute_ppr",
@@ -164,8 +96,11 @@ entry_points = {
         "disentangle_cnot = catalyst.passes:disentangle_cnot",
         "parity_synth = catalyst.passes:parity_synth",
     ],
-    "pennylane.drawer": [
+    "pennylane2.drawer": [
         "draw_graph = catalyst:draw_graph",
+    ],
+    "console_scripts": [
+        "catalyst = catalyst_cli_shim:main",
     ],
 }
 
@@ -177,7 +112,6 @@ classifiers = [
     "Operating System :: POSIX",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -385,31 +319,27 @@ ext_modules = [
 
 options = {"bdist_wheel": {"py_limited_api": "cp312"}} if sys.hexversion >= 0x030C0000 else {}
 # For any compiler packages seeking to be registered in PennyLane, it is imperative that they
-# expose the entry_points metadata under the designated group name `pennylane.compilers`, with
+# expose the entry_points metadata under the designated group name `pennylane2.compilers`, with
 # the following entry points:
 # - `context`: Path to the compilation evaluation context manager.
 # - `ops`: Path to the compiler operations module.
 # - `qjit`: Path to the JIT compiler decorator provided by the compiler.
 
-# Install the `catalyst` binary into the user's Python environment so it is accessible on the PATH.
-# Does not work with editable installs. Requires the Catalyst mlir module to be built.
-if os.path.exists("frontend/bin/catalyst"):
-    catalyst_cli = ["frontend/bin/catalyst"]
-elif os.path.exists("mlir/build/bin/catalyst"):
-    catalyst_cli = ["mlir/build/bin/catalyst"]
-else:
-    catalyst_cli = []
-
 setup(
     classifiers=classifiers,
     name="pennylane_catalyst",
     version=version,
-    python_requires=">=3.11",
+    python_requires=">=3.12",
     entry_points=entry_points,
     install_requires=requirements,
     packages=find_namespace_packages(
         where="frontend",
-        include=["catalyst", "catalyst.*", "mlir_quantum"],
+        include=[
+            "catalyst",
+            "catalyst.*",
+            "mlir_quantum",
+            "mlir_quantum.*",
+        ],
         exclude=[
             "catalyst.third_party.oqc.*",
             "catalyst.third_party.oqd.*",
@@ -417,10 +347,8 @@ setup(
         ],
     ),
     package_dir={"": "frontend"},
+    py_modules=["catalyst_cli_shim"],
     include_package_data=True,
-    data_files=[
-        ("bin", catalyst_cli),
-    ],
     ext_modules=ext_modules,
     cmdclass=cmdclass,
     **description,

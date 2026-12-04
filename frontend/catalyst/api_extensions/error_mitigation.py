@@ -24,7 +24,7 @@ from typing import Callable, Sequence
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.tree_util import tree_flatten
 from pennylane.measurements import MeasurementProcess
 
@@ -55,6 +55,32 @@ def _check_is_odd_positive(numbers_list):
             raise ValueError(msg)
 
 
+def _check_is_real_ge_one(numbers_list):
+    for n in numbers_list:
+        if not isinstance(n, (int, float)):
+            msg = f"Found non-numeric {n} in scale_factors {numbers_list}.\n"
+            msg += "local-random folding requires real scale_factors >= 1"
+            raise TypeError(msg)
+        if n < 1:
+            msg = f"Found {n} < 1 in scale_factors {numbers_list}.\n"
+            msg += "local-random folding requires real scale_factors >= 1"
+            raise ValueError(msg)
+
+
+def _check_scale_factors(scale_factors, folding):
+    """Validate scale_factors against the folding method.
+
+    ``local-random`` accepts any real scale factor >= 1 (the fractional part is
+    realized at run time as a probabilistic extra fold). All other folding
+    methods scale the circuit by an exact integer factor and therefore still
+    require odd positive integers.
+    """
+    if folding == "local-random":
+        _check_is_real_ge_one(scale_factors)
+    else:
+        _check_is_odd_positive(scale_factors)
+
+
 ## API ##
 def mitigate_with_zne(
     fn=None, *, scale_factors, extrapolate=None, extrapolate_kwargs=None, folding="global"
@@ -72,16 +98,26 @@ def mitigate_with_zne(
 
     Args:
         fn (qp.QNode): the circuit to be mitigated.
-        scale_factors (list[int]): the range of noise scale factors used.
+        scale_factors (list[int] | list[float]): the range of noise scale factors used. Must be
+            odd positive integers for ``global``/``local-all`` folding. ``local-random`` folding
+            additionally accepts non-integer real scale factors >= 1.
         extrapolate (Callable): A qjit-compatible function taking two sequences as arguments (scale
             factors, and results), and returning a float by performing a fitting procedure.
             By default, perfect polynomial fitting :func:`~.polynomial_extrapolate` will be used,
-            the :func:`~.exponential_extrapolate` function from PennyLane may also be used.
+            the :func:`~.exponential_extrapolate` function may also be used.
         extrapolate_kwargs (dict[str, Any]): Keyword arguments to be passed to the extrapolation
             function.
         folding (str): Unitary folding technique to be used to scale the circuit. Possible values:
             - global: the global unitary of the input circuit is folded
             - local-all: per-gate folding sequences replace original gates in-place in the circuit
+            - local-random: reproduces Mitiq's ``fold_gates_at_random``. Every gate is folded
+              ``base = floor((scale_factor-1)/2)`` times, and then exactly
+              ``k = round(((scale_factor-1)/2 - base) * n)`` of the ``n`` gates are folded once
+              more, chosen uniformly at random *without replacement* (using the runtime PRNG,
+              reproducible when ``qjit(seed=...)`` is set). Odd-integer scale factors give
+              ``k == 0``, reducing to ``local-all`` and scaling the gate count exactly by
+              ``scale_factor``; non-integer scale factors (also accepted here) scale it
+              approximately by ``scale_factor``.
 
     Returns:
         Callable: A callable object that computes the mitigated of the wrapped :class:`~.QNode`
@@ -93,7 +129,7 @@ def mitigate_with_zne(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, for_loop, mitigate_with_zne
 
         # replace "noisy.device" with your noisy device
@@ -125,11 +161,11 @@ def mitigate_with_zne(
     :class:`~.QNode` individually.
 
     Exponential extrapolation can also be performed via the
-    :func:`~.exponential_extrapolate` function from PennyLane:
+    :func:`~.exponential_extrapolate` function:
 
     .. code-block:: python
 
-        from pennylane.noise import exponential_extrapolate
+        from catalyst import exponential_extrapolate
 
         dev = qp.device("lightning.qubit", wires=2)
 
@@ -162,7 +198,7 @@ def mitigate_with_zne(
     elif extrapolate_kwargs is not None:
         extrapolate = functools.partial(extrapolate, **extrapolate_kwargs)
 
-    _check_is_odd_positive(scale_factors)
+    _check_scale_factors(scale_factors, folding)
 
     return ZNECallable(fn, scale_factors, extrapolate, folding)
 
@@ -360,9 +396,6 @@ class ZNECallable(CatalystCallable):
             folding = Folding(self.folding)
         except ValueError as e:
             raise ValueError(f"Folding type must be one of {list(map(str, Folding))}") from e
-        # TODO: remove the following check once #755 is completed
-        if folding == Folding.RANDOM:
-            raise NotImplementedError(f"Folding type {folding.value} is being developed")
 
         # Certain callables, like QNodes, may introduce additional wrappers during tracing.
         # Make sure to grab the top-level callable object in the traced function.
@@ -376,7 +409,13 @@ class ZNECallable(CatalystCallable):
             callable_fn
         ), "expected callable set as param on the first operation in zne target"
 
-        fold_numbers = (jnp.asarray(self.scale_factors, dtype=int) - 1) // 2
+        # Number of per-gate folds is (scale_factor - 1) / 2, always passed as floats.
+        # Scale factor validation guarantees integral values for the integer folding
+        # methods. For ``local-random`` the fractional remainder survives to the
+        # runtime, where it becomes the probability of an extra fold per gate
+        # (matching the ``scale_factor * n`` gate count Mitiq targets for fractional
+        # factors).
+        fold_numbers = (jnp.asarray(self.scale_factors, dtype=float) - 1) / 2
         fold_results = zne_p.bind(
             *args_data, fold_numbers, folding=folding, jaxpr=jaxpr, fn=callable_fn
         )
@@ -529,7 +568,97 @@ class RemCallable(CatalystCallable):
 
 def polynomial_extrapolation(degree):
     """utility to generate polynomial fitting functions of arbitrary degree"""
-    return functools.partial(qp.noise.poly_extrapolate, order=degree)
+    return functools.partial(polynomial_extrapolate, order=degree)
+
+
+def _polyfit(x, y, order):
+    """Brute force implementation of a polynomial fit, compatible with all interfaces
+    supported by PennyLane."""
+    x = qp.math.convert_like(x, y[0])
+    x = qp.math.cast_like(x, y[0])
+    X = qp.math.vander(x, order + 1)
+    y = qp.math.stack(y)
+
+    # scale X to improve condition number and solve
+    scale = qp.math.sum(qp.math.sqrt(X * X), axis=0)
+    X = X / scale
+
+    # Compute coeffs:
+    # This part is typically done using a lstq solver, do it with the penrose inverse by hand:
+    # i.e. coeffs = (X.T @ X)**-1 X.T @ y see https://en.wikipedia.org/wiki/Polynomial_regression
+    c = qp.math.linalg.pinv(qp.math.transpose(X) @ X)
+    c = c @ qp.math.transpose(X)
+    c = qp.math.tensordot(c, y, axes=1)
+    c = qp.math.transpose(qp.math.transpose(c) / scale)
+    return c
+
+
+def polynomial_extrapolate(x, y, order):
+    r"""Extrapolator to :math:`f(0)` for polynomial fit.
+
+    The polynomial is defined as ``f(x) = p[0] * x**deg + p[1] * x**(deg-1) + ... + p[deg]``
+    such that ``deg = order + 1``.
+
+    Args:
+        x (Array): Data in x
+        y (Array): Data in y = f(x)
+        order (int): Order of the polynomial fit
+
+    Returns:
+        float: Extrapolated value at f(0).
+
+    .. seealso:: :func:`~.exponential_extrapolate`, :func:`~.mitigate_with_zne`
+
+    **Example:**
+
+    >>> x = jnp.linspace(1, 10, 5)
+    >>> y = x**2 + x + 1
+    >>> polynomial_extrapolate(x, y, 2)
+    Array(1., dtype=float64)
+    """
+    coeff = _polyfit(x, y, order)
+    return coeff[-1]
+
+
+def exponential_extrapolate(x, y, asymptote=None, eps=1.0e-6):
+    r"""Extrapolate to the zero-noise limit using an exponential model (:math:`Ae^{Bx} + C`). This
+    is done by linearizing the data using a logarithm, whereupon a linear fit is performed. Once
+    the model parameters are found, they are transformed back to exponential parameters.
+
+    Args:
+        x (Array): Data in x axis.
+        y (Array): Data in y axis such that :math:`y = f(x)`.
+        asymptote (float): Infinite noise limit expected for your circuit of interest (:math:`C`
+            in the equation above). Defaults to 0 in the case an asymptote is not supplied.
+        eps (float): Epsilon to regularize :math:`\log(y - C)` when the argument is to close to
+            zero or negative.
+
+    Returns:
+        float: Extrapolated value at f(0).
+
+    .. seealso:: :func:`~.polynomial_extrapolate`, :func:`~.mitigate_with_zne`
+
+    **Example:**
+
+    >>> x = jnp.linspace(1, 10, 5)
+    >>> y = jnp.exp(-x)
+    >>> exponential_extrapolate(x, y)
+    Array(1., dtype=float64)
+    """
+    y = qp.math.stack(y)
+    slope, y_intercept = _polyfit(x, y, 1)
+    if asymptote is None:
+        sign = qp.math.sign(-slope)
+        asymptote = 0.0
+    else:
+        sign = qp.math.sign(-(asymptote - y_intercept))
+
+    y_shifted = sign * (y - asymptote)
+    y_shifted = qp.math.where(y_shifted < eps, eps, y_shifted)
+    y_scaled = qp.math.log(y_shifted)
+
+    zne_unscaled = polynomial_extrapolate(x, y_scaled, 1)
+    return sign * qp.math.exp(zne_unscaled) + asymptote
 
 
 ## PRIVATE ##

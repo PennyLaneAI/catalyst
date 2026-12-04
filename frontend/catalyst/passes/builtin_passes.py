@@ -20,12 +20,17 @@ import os
 from pathlib import Path
 from typing import Iterable
 
-import pennylane as qp
-from pennylane.decomposition.utils import to_name
+import pennylane2 as qp
+from pennylane2.decomposition import DecompositionRule
+from pennylane2.decomposition.utils import to_name
 
 from catalyst.compiler import _options_to_cli_flags, _quantum_opt
 from catalyst.utils.exceptions import CompileError
-from catalyst.utils.runtime_environment import BYTECODE_FILE_PATH, get_lib_path, get_libpython_path
+from catalyst.utils.runtime_environment import (
+    PRECOMPILED_BYTECODE_PATH,
+    get_lib_path,
+    get_libpython_path,
+)
 
 # pylint: disable=line-too-long, too-many-lines
 
@@ -41,19 +46,19 @@ def cancel_inverses_setup_inputs():
     The full list of supported gates are as follows:
 
     One-bit Gates:
-    :class:`qp.Hadamard <pennylane.Hadamard>`,
-    :class:`qp.PauliX <pennylane.PauliX>`,
-    :class:`qp.PauliY <pennylane.PauliY>`,
-    :class:`qp.PauliZ <pennylane.PauliZ>`
+    :class:`qp.Hadamard <pennylane2.Hadamard>`,
+    :class:`qp.PauliX <pennylane2.PauliX>`,
+    :class:`qp.PauliY <pennylane2.PauliY>`,
+    :class:`qp.PauliZ <pennylane2.PauliZ>`
 
     Two-bit Gates:
-    :class:`qp.CNOT <pennylane.CNOT>`,
-    :class:`qp.CY <pennylane.CY>`,
-    :class:`qp.CZ <pennylane.CZ>`,
-    :class:`qp.SWAP <pennylane.SWAP>`
+    :class:`qp.CNOT <pennylane2.CNOT>`,
+    :class:`qp.CY <pennylane2.CY>`,
+    :class:`qp.CZ <pennylane2.CZ>`,
+    :class:`qp.SWAP <pennylane2.SWAP>`
 
     Three-bit Gates:
-    :class:`qp.Toffoli <pennylane.Toffoli>`
+    :class:`qp.Toffoli <pennylane2.Toffoli>`
 
     .. note::
 
@@ -72,13 +77,13 @@ def cancel_inverses_setup_inputs():
         fn (QNode): the QNode to apply the cancel inverses compiler pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit
         from catalyst.debug import get_compilation_stage
         from catalyst.passes import cancel_inverses
@@ -169,10 +174,10 @@ def diagonalize_measurements_setup_inputs(
             eigenvalues and wires rather than observables. Defaults to ``False``.
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. note::
-        Unlike the PennyLane tape transform, :func:`pennylane.transforms.diagonalize_measurements`,
+        Unlike the PennyLane tape transform, :func:`pennylane2.transforms.diagonalize_measurements`,
         the QNode itself will not be changed or transformed by applying this decorator.
 
         Unlike the PennyLane tape transform, ``supported_base_obs`` here only accepts a tuple of supported
@@ -190,7 +195,7 @@ def diagonalize_measurements_setup_inputs(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit
         from catalyst.passes import diagonalize_measurements
 
@@ -214,7 +219,7 @@ def diagonalize_measurements_setup_inputs(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit
         from catalyst.passes import diagonalize_measurements
 
@@ -239,8 +244,8 @@ def diagonalize_measurements_setup_inputs(
 
     .. code-block:: python
 
-        import pennylane as qp
-        from pennylane.exceptions import CompileError
+        import pennylane2 as qp
+        from pennylane2.exceptions import CompileError
         from catalyst import qjit
         from catalyst.passes import diagonalize_measurements
 
@@ -264,7 +269,8 @@ def diagonalize_measurements_setup_inputs(
 
 
 diagonalize_measurements = qp.transform(
-    pass_name="diagonalize-final-measurements", setup_inputs=diagonalize_measurements_setup_inputs
+    pass_name="diagonalize-final-measurements",
+    setup_inputs=diagonalize_measurements_setup_inputs,
 )
 
 
@@ -284,7 +290,7 @@ def disentangle_cnot_setup_inputs():
         fn (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
@@ -293,7 +299,7 @@ def disentangle_cnot_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         dev = qp.device("lightning.qubit", wires=2)
 
@@ -348,7 +354,7 @@ def disentangle_swap_setup_inputs():
         fn (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
@@ -357,7 +363,7 @@ def disentangle_swap_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         dev = qp.device("lightning.qubit", wires=2)
 
@@ -404,17 +410,17 @@ def merge_rotations_setup_inputs():
 
     The full list of supported gates are as follows:
 
-    :class:`qp.RX <pennylane.RX>`,
-    :class:`qp.CRX <pennylane.CRX>`,
-    :class:`qp.RY <pennylane.RY>`,
-    :class:`qp.CRY <pennylane.CRY>`,
-    :class:`qp.RZ <pennylane.RZ>`,
-    :class:`qp.CRZ <pennylane.CRZ>`,
-    :class:`qp.PhaseShift <pennylane.PhaseShift>`,
-    :class:`qp.ControlledPhaseShift <pennylane.ControlledPhaseShift>`,
-    :class:`qp.Rot <pennylane.Rot>`,
-    :class:`qp.CRot <pennylane.CRot>`,
-    :class:`qp.MultiRZ <pennylane.MultiRZ>`.
+    :class:`qp.RX <pennylane2.RX>`,
+    :class:`qp.CRX <pennylane2.CRX>`,
+    :class:`qp.RY <pennylane2.RY>`,
+    :class:`qp.CRY <pennylane2.CRY>`,
+    :class:`qp.RZ <pennylane2.RZ>`,
+    :class:`qp.CRZ <pennylane2.CRZ>`,
+    :class:`qp.PhaseShift <pennylane2.PhaseShift>`,
+    :class:`qp.ControlledPhaseShift <pennylane2.ControlledPhaseShift>`,
+    :class:`qp.Rot <pennylane2.Rot>`,
+    :class:`qp.CRot <pennylane2.CRot>`,
+    :class:`qp.MultiRZ <pennylane2.MultiRZ>`.
 
     .. note::
 
@@ -433,11 +439,11 @@ def merge_rotations_setup_inputs():
         fn (QNode): the QNode to apply the merge rotations compiler pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
-    In this example the three :class:`qp.RX <pennylane.RX>` will be merged in a single
+    In this example the three :class:`qp.RX <pennylane2.RX>` will be merged in a single
     one with the sum of angles as parameter.
 
     .. code-block:: python
@@ -489,7 +495,7 @@ def parity_synth_setup_inputs():
         fn (QNode): QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     This pass walks over the input circuit and aggregates all ``CNOT`` and ``RZ`` operators
     into a subcircuit that describes a phase polyonomial. Other gates form the boundaries of
@@ -514,7 +520,7 @@ def parity_synth_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         dev = qp.device("lightning.qubit", wires=2)
 
@@ -569,7 +575,7 @@ def decompose_lowering_setup_inputs():  # pragma: no cover
         fn (QNode): the QNode to apply the decompose-lowering compiler pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
         // TODO: add example here
@@ -610,14 +616,14 @@ def ions_decomposition_setup_inputs():  # pragma: nocover
         fn (QNode): the QNode to apply the ions-decomposition pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
     .. code-block:: python
 
-        import pennylane as qp
-        from pennylane.devices import NullQubit
+        import pennylane2 as qp
+        from pennylane2.devices import NullQubit
 
         import catalyst
         from catalyst import qjit
@@ -655,13 +661,13 @@ def ions_decomposition_setup_inputs():  # pragma: nocover
         %out_qubits_5 = quantum.custom "RY"(%cst_0) %out_qubits_4 : !quantum.bit
         %out_qubits_6:2 = quantum.custom "MS"(%cst_0) %out_qubits_5, %2 : !quantum.bit, !quantum.bit
         %out_qubits_7 = quantum.custom "RX"(%cst_2) %out_qubits_6#0 : !quantum.bit
-        %out_qubits_8 = quantum.custom "RY"(%cst_2) %out_qubits_6#1 : !quantum.bit
+        %out_qubits_8 = quantum.custom "RX"(%cst_2) %out_qubits_6#1 : !quantum.bit
         %out_qubits_9 = quantum.custom "RY"(%cst_2) %out_qubits_7 : !quantum.bit
-        %3 = quantum.namedobs %out_qubits_8[ PauliY] : !quantum.obs
+        %3 = quantum.namedobs %out_qubits_9[ PauliY] : !quantum.obs
         %4 = quantum.expval %3 : f64
         %from_elements = tensor.from_elements %4 : tensor<f64>
-        %5 = quantum.insert %0[ 0], %out_qubits_8 : !quantum.reg, !quantum.bit
-        %6 = quantum.insert %5[ 1], %out_qubits_9 : !quantum.reg, !quantum.bit
+        %5 = quantum.insert %0[ 0], %out_qubits_9 : !quantum.reg, !quantum.bit
+        %6 = quantum.insert %5[ 1], %out_qubits_8 : !quantum.reg, !quantum.bit
         quantum.dealloc %6 : !quantum.reg
         quantum.device_release
         return %from_elements : tensor<f64>
@@ -699,7 +705,7 @@ def ions_decomposition_setup_inputs():  # pragma: nocover
         %out_qubits_5 = quantum.custom "RY"(%cst_0) %out_qubits_4 : !quantum.bit
         %out_qubits_6:2 = quantum.custom "MS"(%cst_0) %out_qubits_5, %2 : !quantum.bit, !quantum.bit
         %out_qubits_7 = quantum.custom "RX"(%cst_2) %out_qubits_6#0 : !quantum.bit
-        %out_qubits_8 = quantum.custom "RY"(%cst_2) %out_qubits_6#1 : !quantum.bit
+        %out_qubits_8 = quantum.custom "RX"(%cst_2) %out_qubits_6#1 : !quantum.bit
         %out_qubits_9 = quantum.custom "RY"(%cst_2) %out_qubits_7 : !quantum.bit
     """
     return (), {}
@@ -718,7 +724,7 @@ def combine_global_phases_setup_inputs():
         qnode (QNode): the QNode to apply the compiler pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
@@ -726,7 +732,7 @@ def combine_global_phases_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         import catalyst
         from catalyst import qjit, for_loop
         from catalyst.passes import combine_global_phases
@@ -739,20 +745,20 @@ def combine_global_phases_setup_inputs():
         @combine_global_phases
         @qp.qnode(dev)
         def circuit(n):
-            qp.GlobalPhase(0.1, wires = n-1)
+            qp.GlobalPhase(0.1)
             qp.X(n-1)
-            qp.GlobalPhase(0.1, wires = n-2)
+            qp.GlobalPhase(0.1)
             qp.H(n-2)
 
             @qp.for_loop(0, n)
             def loop(i):
-                qp.GlobalPhase(0.1967, wires=i)
-                qp.GlobalPhase(0.7691, wires=i)
+                qp.GlobalPhase(0.1967)
+                qp.GlobalPhase(0.7691)
 
             loop()
 
-            qp.GlobalPhase(0.1, wires=n-3)
-            qp.GlobalPhase(0.1, wires=0)
+            qp.GlobalPhase(0.1)
+            qp.GlobalPhase(0.1)
 
             return qp.expval(qp.Z(0))
 
@@ -814,7 +820,7 @@ combine_global_phases = qp.transform(
 )
 
 
-def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False):
+def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"):
     r"""A quantum compilation pass to discretize
     single-qubit RZ and PhaseShift gates into the Clifford+T basis or the PPR basis using the Ross-Selinger Gridsynth algorithm.
     Reference: https://arxiv.org/abs/1403.2975
@@ -824,18 +830,72 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False):
 
         The actual discretization is only performed during execution time.
 
+    .. note::
+
+        Controlled ``RZ`` and ``PhaseShift`` gates are not supported, and the pass raises an error
+        if it encounters them. Decompose them into single-qubit rotations first, for example with
+        :func:`~.passes.graph_decomposition`.
+
     Args:
         qnode (QNode): the QNode to apply the gridsynth compiler pass to
-        epsilon (float): The maximum permissible operator norm error per rotation gate. Defaults to ``1e-4``.
-        ppr_basis (bool): If true, decompose directly to Pauli Product Rotations (PPRs) in PBC dialect. Defaults to ``False``
+        epsilon (float): The accuracy per rotation gate. Defaults to ``1e-4``. Values down to
+            ``1e-15`` are supported. With ``"deterministic"``, each rotation has operator norm
+            error at most ``epsilon``, and therefore diamond norm error at most ``2 * epsilon``.
+            With ``"mixed"`` and ``"mixed-fallback"``, the channel averaged over samples has
+            diamond norm error at most ``2 * epsilon``.
+        ppr_basis (bool): If true, decompose directly to Pauli Product Rotations (PPRs) in the PBC
+            dialect, with one :math:`\pi/8` PPR per T gate.
+        method (str): The synthesis method. ``"deterministic"`` (default) applies a single
+            Ross-Selinger gate sequence per rotation. ``"mixed"`` applies, per execution, one of
+            two twirled sequences that under- and over-rotate the target, which roughly
+            halves the T-count at the same accuracy. This is the mixed diagonal approximation of
+            Kliuchnikov et al., Section 3.4 (Proposition 3.13), in
+            `arXiv:2203.10064 <https://arxiv.org/abs/2203.10064>`__. ``"mixed-fallback"`` is the
+            mixed fallback approximation of Section 3.5 (Proposition 3.18), which roughly halves
+            the T-count of ``"mixed"`` at the cost of one temporary ancilla qubit per rotation.
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. note::
 
-        The circuit generated from this pass with ``ppr_basis=True`` are currently only executable on the
-        ``lightning.qubit`` device with program  enabled.
+        The circuits generated from this pass with ``ppr_basis=True`` are executable on devices
+        that support ``PauliRot``, and ``PauliMeasure`` for ``method="mixed-fallback"``, such as
+        ``lightning.qubit``, ``lightning.kokkos``, and ``lightning.gpu``.
+
+    .. note::
+
+        With ``ppr_basis=True``, the Clifford gates of each Clifford+T sequence are moved past its
+        T gates. Each T gate thereby becomes a :math:`\pi/8` PPR
+        :math:`\exp(\mp i\frac{\pi}{8}P)` about a Pauli :math:`P \in \{X, Y, Z\}`, so a sequence
+        has as many :math:`\pi/8` PPRs as its Clifford+T counterpart has T gates, and neighboring
+        :math:`\pi/8` PPRs rotate about different Paulis. The signs of the :math:`\pi/8` PPRs are
+        chosen such that no Clifford gates remain, except in short sequences with few T gates,
+        which may end with up to two :math:`\pi/4` or :math:`\pi/2` PPRs.
+        About a third of the :math:`\pi/8` PPRs become :math:`Y`-basis PPRs in this process.
+
+    .. note::
+
+        With ``method="mixed"``, each rotation applies the under- or the over-rotating sequence,
+        conjugated as :math:`\sigma U \sigma^\dagger` with :math:`\sigma` drawn uniformly from
+        :math:`\{I, S, Z, S^\dagger\}`. This gives eight possible sequences
+        per rotation. The twirl leaves the target rotation unchanged, since it commutes with
+        :math:`\sigma`.
+
+        With ``method="mixed"`` or ``method="mixed-fallback"``, the accuracy guarantee holds on
+        average over samples, and each sampled sequence has an error of order
+        :math:`\sqrt{\epsilon}`. By default, and with ``mcm_method="single-branch-statistics"``,
+        a call samples one sequence per rotation, and one ancilla measurement outcome for
+        ``"mixed-fallback"``, shared by all its shots. With ``mcm_method="one-shot"``, every shot
+        samples its own. Samples are drawn from the runtime random number generator seeded by the
+        ``seed`` argument of :func:`~.qjit`, so with a fixed seed every call uses the same gate
+        sequences.
+
+    .. note::
+
+        With ``method="mixed-fallback"``, each rotation uses a temporary ancilla qubit and a
+        mid-circuit measurement, as :func:`pennylane2.transforms.ppr_to_ppm` does. Resource
+        estimates count every allocation, so they report one additional wire per rotation.
 
     **Example**
 
@@ -844,7 +904,7 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False):
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit
         from catalyst.passes import gridsynth
 
@@ -867,7 +927,7 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False):
         func.func private @rs_decomposition_get_phase(f64, f64, i1) -> f64
         func.func private @rs_decomposition_get_gates(memref<?xindex>, f64, f64, i1)
         func.func private @rs_decomposition_get_size(f64, f64, i1) -> index
-        func.func private @__catalyst_decompose_RZ_0(%arg0: !quantum.bit, %arg1: f64) -> (!quantum.bit, f64) {
+        func.func private @__catalyst_decompose_RZ_0(%arg0: !quantum.bit, %arg1: f64) -> !quantum.bit {
             . . .
             %2 = scf.for %arg2 = %c0 to %0 step %c1 iter_args(%arg3 = %arg0) -> (!quantum.bit) {
                 %3 = memref.load %alloc[%arg2] : memref<?xindex>
@@ -893,14 +953,18 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False):
 
         func.func public @circuit_0(%arg0: tensor<f64>) -> tensor<f64> attributes {diff_method = "adjoint", llvm.linkage = #llvm.linkage<internal>, qnode} {
             . . .
-            %2:2 = call @__catalyst_decompose_RZ_0(%1, %extracted) : (!quantum.bit, f64) -> (!quantum.bit, f64)
+            %2 = call @__catalyst_decompose_RZ_0(%1, %extracted) : (!quantum.bit, f64) -> !quantum.bit
             . . .
         }
 
 
 
     """
-    return (), {"epsilon": epsilon, "ppr_basis": ppr_basis}
+    if method not in ("deterministic", "mixed", "mixed-fallback"):
+        raise ValueError(
+            f"method must be 'deterministic', 'mixed' or 'mixed-fallback'. Got {method!r}."
+        )
+    return (), {"epsilon": epsilon, "ppr_basis": ppr_basis, "method": method}
 
 
 gridsynth = qp.transform(pass_name="gridsynth", setup_inputs=gridsynth_setup_inputs)
@@ -913,8 +977,8 @@ def to_ppr_setup_inputs():
     .. note::
 
         This transform requires decorating the workflow with :func:`@qjit <~.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
     Pauli gates are converted to :math:`\exp(-{iP\tfrac{\pi}{2}})`, Clifford gates to
     :math:`\exp(-{iP\tfrac{\pi}{4}})`, and non-Clifford gates to
@@ -931,6 +995,7 @@ def to_ppr_setup_inputs():
     ``qp.Y``,
     ``qp.Z``,
     ``qp.CNOT``,
+    ``qp.CZ``,
     ``qp.RX``,
     ``qp.RY``,
     ``qp.RZ``,
@@ -939,6 +1004,9 @@ def to_ppr_setup_inputs():
     ``qp.IsingZZ``,
     ``qp.MultiRZ``,
     ``qp.PauliRot``,
+    ``qp.PPR_2``,
+    ``qp.PPR_4``,
+    ``qp.PPR_8``,
     and adjoint versions thereof, as well as
     ``qp.measure`` and
     ``qp.pauli_measure``.
@@ -947,17 +1015,21 @@ def to_ppr_setup_inputs():
         fn (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.commute_ppr`, :func:`pennylane.transforms.merge_ppr_ppm`,
-        :func:`pennylane.transforms.ppr_to_ppm`, :func:`pennylane.transforms.ppm_compilation`,
-        :func:`pennylane.transforms.reduce_t_depth`, :func:`pennylane.transforms.decompose_arbitrary_ppr`
+        :func:`pennylane2.transforms.commute_ppr`, :func:`pennylane2.transforms.merge_ppr_ppm`,
+        :func:`pennylane2.transforms.ppr_to_ppm`, :func:`pennylane2.transforms.ppm_compilation`,
+        :func:`pennylane2.transforms.reduce_t_depth`, :func:`pennylane2.transforms.decompose_arbitrary_ppr`
 
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
         capture is enabled with ``@qjit(capture=True)``.
+
+        Note that the angle convention of ``qp.PauliRot`` differs from Catalyst's angle convention
+        for PPRs by a factor of two, whereas ``qp.PPR_2``, ``qp.PPR_4`` and ``qp.PPR_8`` follow
+        Catalyst's convention.
 
     **Example**
 
@@ -965,7 +1037,7 @@ def to_ppr_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.to_ppr
@@ -1000,7 +1072,7 @@ def to_ppr_setup_inputs():
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
     qubits it acts on, or the length of the Pauli word). ``PPM-w<int>`` follows the same convention.
-    Note that the mid-circuit measurement (:func:`pennylane.measure`) in the circuit has been
+    Note that the mid-circuit measurement (:func:`pennylane2.measure`) in the circuit has been
     converted to a Pauli product measurement (PPM), as well.
     """
     return (), {}
@@ -1016,12 +1088,11 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently not executable on any
-        backend. This pass is only for Pauli-based-computation analysis with the ``null.qubit``
-        device and potential future execution when a suitable backend is available.
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
-        Lastly, the :func:`pennylane.transforms.to_ppr` transform must be applied before
+        Lastly, the :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``commute_ppr``.
 
     For more information on PPRs, check out the
@@ -1035,12 +1106,12 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
             performed. Note that the default ``max_pauli_size=0`` indicates no limit.
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.to_ppr`, :func:`pennylane.transforms.merge_ppr_ppm`,
-        :func:`pennylane.transforms.ppr_to_ppm`, :func:`pennylane.transforms.ppm_compilation`,
-        :func:`pennylane.transforms.reduce_t_depth`, :func:`pennylane.transforms.decompose_arbitrary_ppr`
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.merge_ppr_ppm`,
+        :func:`pennylane2.transforms.ppr_to_ppm`, :func:`pennylane2.transforms.ppm_compilation`,
+        :func:`pennylane2.transforms.reduce_t_depth`, :func:`pennylane2.transforms.decompose_arbitrary_ppr`
 
     .. note::
 
@@ -1053,8 +1124,7 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
 
     .. code-block:: python
 
-        import pennylane as qp
-        import jax.numpy as jnp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.commute_ppr(max_pauli_size=2)
@@ -1063,17 +1133,17 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
         def circuit():
 
             # equivalent to a Hadamard gate
-            qp.PauliRot(jnp.pi / 2, pauli_word="Z", wires=0)
-            qp.PauliRot(jnp.pi / 2, pauli_word="X", wires=0)
-            qp.PauliRot(jnp.pi / 2, pauli_word="Z", wires=0)
+            qp.PPR_4(1, pauli_word="Z", wires=0)
+            qp.PPR_4(1, pauli_word="X", wires=0)
+            qp.PPR_4(1, pauli_word="Z", wires=0)
 
             # equivalent to a CNOT gate
-            qp.PauliRot(jnp.pi / 2, pauli_word="ZX", wires=[0, 1])
-            qp.PauliRot(-jnp.pi / 2, pauli_word="Z", wires=0)
-            qp.PauliRot(-jnp.pi / 2, pauli_word="X", wires=1)
+            qp.PPR_4(1, pauli_word="ZX", wires=[0, 1])
+            qp.PPR_4(-1, pauli_word="Z", wires=0)
+            qp.PPR_4(-1, pauli_word="X", wires=1)
 
             # equivalent to a T gate
-            qp.PauliRot(jnp.pi / 4, pauli_word="Z", wires=0)
+            qp.PPR_8(1, pauli_word="Z", wires=0)
 
             return qp.expval(qp.Z(0))
 
@@ -1095,9 +1165,8 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
     - expval(PauliZ): 1
     Depth: Not computed
 
-    In the example above, the Clifford PPRs (:class:`~.PauliRot` instances with an angle of rotation
-    of :math:`\tfrac{\pi}{2}`) will be commuted past the non-Clifford PPR (:class:`~.PauliRot`
-    instances with an angle of rotation of :math:`\tfrac{\pi}{4}`). In the above output,
+    In the example above, the Clifford PPRs (:class:`~.PPR_4` instances) will be commuted past the
+    non-Clifford PPR (:class:`~.PPR_8` instance). In the above output,
     ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where ``theta`` is the PPR
     angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of qubits it acts on,
     or the length of the Pauli word).
@@ -1118,15 +1187,15 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
         Secondly, the ``merge_ppr_ppm`` transform does not currently affect terminal measurements.
         So, for accurate results, it is recommended to return nothing (i.e., a blank ``return``
         statement) from the QNode.
 
-        Lastly, the :func:`pennylane.transforms.to_ppr` transform must be applied before
+        Lastly, the :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``merge_ppr_ppm``.
 
     For more information on PPRs and PPMs, check out
@@ -1140,12 +1209,12 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
             default value is ``0`` (no limit).
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.to_ppr`, :func:`pennylane.transforms.commute_ppr`,
-        :func:`pennylane.transforms.ppr_to_ppm`, :func:`pennylane.transforms.ppm_compilation`,
-        :func:`pennylane.transforms.reduce_t_depth`, :func:`pennylane.transforms.decompose_arbitrary_ppr`
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.commute_ppr`,
+        :func:`pennylane2.transforms.ppr_to_ppm`, :func:`pennylane2.transforms.ppm_compilation`,
+        :func:`pennylane2.transforms.reduce_t_depth`, :func:`pennylane2.transforms.decompose_arbitrary_ppr`
 
     .. note::
 
@@ -1158,16 +1227,15 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
 
     .. code-block:: python
 
-        import pennylane as qp
-        import jax.numpy as jnp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.merge_ppr_ppm(max_pauli_size=2)
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
-            qp.PauliRot(jnp.pi / 2, pauli_word="Z", wires=0)
-            qp.PauliRot(jnp.pi / 2, pauli_word="X", wires=1)
+            qp.PPR_4(1, pauli_word="Z", wires=0)
+            qp.PPR_4(1, pauli_word="X", wires=1)
 
             ppm = qp.pauli_measure(pauli_word="ZX", wires=[0, 1])
 
@@ -1206,11 +1274,11 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
-        Lastly, the :func:`pennylane.transforms.to_ppr` transform must be applied before
+        Lastly, the :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``ppr_to_ppm``.
 
     This pass is used to decompose both non-Clifford and Clifford PPRs into PPMs. The non-Clifford
@@ -1239,12 +1307,12 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
             ``False``.
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.to_ppr`, :func:`pennylane.transforms.commute_ppr`,
-        :func:`pennylane.transforms.merge_ppr_ppm`, :func:`pennylane.transforms.ppm_compilation`,
-        :func:`pennylane.transforms.reduce_t_depth`, :func:`pennylane.transforms.decompose_arbitrary_ppr`
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.commute_ppr`,
+        :func:`pennylane2.transforms.merge_ppr_ppm`, :func:`pennylane2.transforms.ppm_compilation`,
+        :func:`pennylane2.transforms.reduce_t_depth`, :func:`pennylane2.transforms.decompose_arbitrary_ppr`
 
     .. note::
 
@@ -1257,9 +1325,8 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         from functools import partial
-        import jax.numpy as jnp
 
         @qp.qjit(capture=True)
         @qp.transforms.ppr_to_ppm
@@ -1267,17 +1334,17 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
         @qp.qnode(qp.device("null.qubit", wires=2))
         def circuit():
             # equivalent to a Hadamard gate
-            qp.PauliRot(jnp.pi / 2, pauli_word="Z", wires=0)
-            qp.PauliRot(jnp.pi / 2, pauli_word="X", wires=0)
-            qp.PauliRot(jnp.pi / 2, pauli_word="Z", wires=0)
+            qp.PPR_4(1, pauli_word="Z", wires=0)
+            qp.PPR_4(1, pauli_word="X", wires=0)
+            qp.PPR_4(1, pauli_word="Z", wires=0)
 
             # equivalent to a CNOT gate
-            qp.PauliRot(jnp.pi / 2, pauli_word="ZX", wires=[0, 1])
-            qp.PauliRot(-jnp.pi / 2, pauli_word="Z", wires=[0])
-            qp.PauliRot(-jnp.pi / 2, pauli_word="X", wires=[1])
+            qp.PPR_4(1, pauli_word="ZX", wires=[0, 1])
+            qp.PPR_4(-1, pauli_word="Z", wires=[0])
+            qp.PPR_4(-1, pauli_word="X", wires=[1])
 
             # equivalent to a T gate
-            qp.PauliRot(jnp.pi / 4, pauli_word="Z", wires=0)
+            qp.PPR_8(1, pauli_word="Z", wires=0)
 
             return qp.expval(qp.Z(0))
 
@@ -1308,7 +1375,10 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
     (:math:`P(\tfrac{\pi}{2}) = \exp(-iP\tfrac{\pi}{2}) = P`). Pauli operators can be commuted to
     the end of the circuit and absorbed into terminal measurements.
     """
-    return (), {"decompose_method": decompose_method, "avoid_y_measure": avoid_y_measure}
+    return (), {
+        "decompose_method": decompose_method,
+        "avoid_y_measure": avoid_y_measure,
+    }
 
 
 ppr_to_ppm = qp.transform(pass_name="ppr-to-ppm", setup_inputs=ppr_to_ppm_setup_inputs)
@@ -1322,20 +1392,20 @@ def ppm_compilation_setup_inputs(
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
     This pass combines multiple sub-passes:
 
-    - :func:`pennylane.transforms.to_ppr` : Converts gates into Pauli Product Rotations (PPRs)
-    - :func:`pennylane.transforms.commute_ppr` : Commutes PPRs past non-Clifford PPRs
-    - :func:`pennylane.transforms.merge_ppr_ppm` : Merges PPRs into Pauli Product Measurements (PPMs)
-    - :func:`pennylane.transforms.ppr_to_ppm` : Decomposes PPRs into PPMs
+    - :func:`pennylane2.transforms.to_ppr` : Converts gates into Pauli Product Rotations (PPRs)
+    - :func:`pennylane2.transforms.commute_ppr` : Commutes PPRs past non-Clifford PPRs
+    - :func:`pennylane2.transforms.merge_ppr_ppm` : Merges PPRs into Pauli Product Measurements (PPMs)
+    - :func:`pennylane2.transforms.ppr_to_ppm` : Decomposes PPRs into PPMs
 
     The ``avoid_y_measure`` and ``decompose_method`` arguments are passed to the
-    :func:`pennylane.transforms.ppr_to_ppm` pass. The ``max_pauli_size`` argument is passed to the
-    :func:`pennylane.transforms.commute_ppr` and :func:`pennylane.transforms.merge_ppr_ppm` passes.
+    :func:`pennylane2.transforms.ppr_to_ppm` pass. The ``max_pauli_size`` argument is passed to the
+    :func:`pennylane2.transforms.commute_ppr` and :func:`pennylane2.transforms.merge_ppr_ppm` passes.
 
     For more information on PPRs and PPMs, check out
     the `Compilation Hub <https://pennylane.ai/compilation/pauli-based-computation>`_.
@@ -1362,7 +1432,7 @@ def ppm_compilation_setup_inputs(
             Defaults to 0 (no limit).
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. note::
 
@@ -1375,7 +1445,7 @@ def ppm_compilation_setup_inputs(
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.ppm_compilation(decompose_method="clifford-corrected", max_pauli_size=2)
@@ -1431,102 +1501,6 @@ ppm_compilation = qp.transform(
 )
 
 
-def ppm_specs(fn, only_disjoint_qubit: bool = False):
-    r"""This function returns following Pauli product rotation (PPR) and Pauli product measurement (PPM)
-    specs in a dictionary:
-
-    - Pi/4 PPR (count the number of clifford PPRs)
-    - Pi/8 PPR (count the number of non-clifford PPRs)
-    - Pi/2 PPR (count the number of classical PPRs)
-    - Max weight for pi/8 PPRs
-    - Max weight for pi/4 PPRs
-    - Max weight for pi/2 PPRs
-    - Number of logical qubits
-    - Number of PPMs
-    - ``depth``: number of PBC layers
-    - ``depth_type``: ``0`` if commuting ops on overlapping qubits may share a layer;
-      ``1`` if only ops with disjoint qubit support may share a layer
-
-    .. note::
-
-        It is recommended to use :func:`pennylane.specs` instead of ``ppm_specs`` to retrieve
-        resource counts of PPR-PPM workflows.
-
-    When there is control flow, this function can count the above statistics inside for loops with
-    a statically known number of iterations. For all other cases, including dynamically sized for
-    loops, and any conditionals and while loops, this pass exits with failure.
-
-    Args:
-        fn (QJIT): qjit-decorated function for which ``ppm_specs`` need to be printed.
-        only_disjoint_qubit (bool): If ``True``, depth is computed using disjoint-qubit layering
-            (``depth_type`` 1). If ``False`` (default), commuting ops on overlapping qubits may
-            share a layer (``depth_type`` 0). Passed to the ``ppm-specs`` MLIR pass as
-            ``disjoint-qubit``.
-
-    Returns:
-        dict: A Python dictionary containing PPM specs of all functions in ``fn``.
-
-    **Example**
-
-    .. code-block:: python
-
-        import pennylane as qp
-        import catalyst
-        from catalyst.passes import ppm_specs, to_ppr
-
-        @qp.qjit(target="mlir")
-        @to_ppr
-        @qp.qnode(qp.device("lightning.qubit", wires=2))
-        def f():
-            qp.H(0)
-            qp.S(1)
-            qp.T(0)
-            qp.CNOT(wires=[0, 1])
-            return qp.expval(qp.Z(0))
-
-        print(ppm_specs(f))
-        print(ppm_specs(f, only_disjoint_qubit=True))
-
-    Example output:
-
-    .. code-block:: pycon
-
-        {'f_0': {'depth': 4, 'depth_type': 0, 'logical_qubits': 2, 'max_weight_pi4': 2,
-                 'max_weight_pi8': 1, 'pi4_ppr': 7, 'pi8_ppr': 1}}
-        {'f_0': {'depth': 7, 'depth_type': 1, 'logical_qubits': 2, 'max_weight_pi4': 2,
-                 'max_weight_pi8': 1, 'pi4_ppr': 7, 'pi8_ppr': 1}}
-    """
-
-    if fn.mlir_module is not None:
-        # aot mode: e.g: setting target="mlir", pipeline="..."
-        new_options = copy.copy(fn.compile_options)
-        if new_options.pipelines is None:
-            new_options.pipelines = [
-                (name, list(passes)) for name, passes in new_options.get_pipelines()
-            ]
-
-        # add ppm-spec pass at the end to existing pipeline
-        _, pass_list = new_options.pipelines[0]  # first pipeline runs the user passes
-        # check if ppm-specs is already in the pass list
-        ppm_specs_pass = "ppm-specs{disjoint-qubit=true}" if only_disjoint_qubit else "ppm-specs"
-        pass_list[:] = [p for p in pass_list if not p.startswith("ppm-specs")] + [ppm_specs_pass]
-
-        new_options = _options_to_cli_flags(new_options)
-        # redirect output to devnull to avoid printing the MLIR
-        raw_result = _quantum_opt(*new_options, "-o", os.devnull, stdin=str(fn.mlir_module))
-
-        try:
-            return json.loads(raw_result)  # validate before returning
-        except (json.JSONDecodeError, ValueError) as e:  # pragma: nocover
-            raise CompileError(
-                "Invalid json format encountered in ppm_specs. "
-                f"Expected valid JSON but got {raw_result}"
-            ) from e
-
-    else:
-        raise NotImplementedError("PPM passes only support AOT (Ahead-Of-Time) compilation mode.")
-
-
 def reduce_t_depth_setup_inputs():
     r"""A quantum compilation pass that reduces the depth and count of non-Clifford Pauli product
     rotation (PPR, :math:`P(\theta) = \exp(-iP\theta)`) operators (e.g., ``T`` gates) by commuting
@@ -1536,23 +1510,23 @@ def reduce_t_depth_setup_inputs():
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
-        Lastly, the :func:`pennylane.transforms.to_ppr` transform must be applied before
+        Lastly, the :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``reduce_t_depth``.
 
     Args:
         qnode (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.to_ppr`, :func:`pennylane.transforms.commute_ppr`,
-        :func:`pennylane.transforms.merge_ppr_ppm`, :func:`pennylane.transforms.ppr_to_ppm`,
-        :func:`pennylane.transforms.ppm_compilation`, :func:`pennylane.transforms.decompose_arbitrary_ppr`
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.commute_ppr`,
+        :func:`pennylane2.transforms.merge_ppr_ppm`, :func:`pennylane2.transforms.ppr_to_ppm`,
+        :func:`pennylane2.transforms.ppm_compilation`, :func:`pennylane2.transforms.decompose_arbitrary_ppr`
 
     .. note::
 
@@ -1561,8 +1535,8 @@ def reduce_t_depth_setup_inputs():
 
     **Example**
 
-    In the example below, after performing the :func:`pennylane.transforms.to_ppr` and
-    :func:`pennylane.transforms.merge_ppr_ppm` passes, the circuit contains a depth of four of
+    In the example below, after performing the :func:`pennylane2.transforms.to_ppr` and
+    :func:`pennylane2.transforms.merge_ppr_ppm` passes, the circuit contains a depth of four of
     non-Clifford PPRs. Subsequently applying the ``reduce_t_depth`` pass will move PPRs around via
     commutation, resulting in a circuit with a smaller PPR depth.
 
@@ -1573,19 +1547,18 @@ def reduce_t_depth_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
-        import jax.numpy as jnp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.reduce_t_depth
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("null.qubit", wires=4))
         def circuit():
-            qp.PauliRot(jnp.pi / 4, pauli_word="Z", wires=1)
-            qp.PauliRot(-jnp.pi / 4, pauli_word="XYZ", wires=[0, 2, 3])
-            qp.PauliRot(-jnp.pi / 2, pauli_word="XYZY", wires=[0, 1, 2, 3])
-            qp.PauliRot(jnp.pi / 4, pauli_word="XZX", wires=[0, 1, 3])
-            qp.PauliRot(-jnp.pi / 4, pauli_word="XZY", wires=[0, 1, 2])
+            qp.PPR_8(1, pauli_word="Z", wires=1)
+            qp.PPR_8(-1, pauli_word="XYZ", wires=[0, 2, 3])
+            qp.PPR_4(-1, pauli_word="XYZY", wires=[0, 1, 2, 3])
+            qp.PPR_8(1, pauli_word="XZX", wires=[0, 1, 3])
+            qp.PPR_8(-1, pauli_word="XZY", wires=[0, 1, 2])
 
             return qp.expval(qp.Z(0))
 
@@ -1652,7 +1625,7 @@ def ppr_to_mbqc_setup_inputs():
         fn (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     **Example**
 
@@ -1662,7 +1635,7 @@ def ppr_to_mbqc_setup_inputs():
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
         import catalyst
 
         p = [("my_pipe", ["quantum-compilation-stage"])]
@@ -1722,23 +1695,23 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane.qjit>`. In
-        addition, the circuits generated by this pass are currently executable on
-        ``lightning.qubit`` or ``null.qubit`` (for mock-execution).
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`. In
+        addition, the circuits generated by this pass are executable on ``lightning.qubit``,
+        ``lightning.kokkos``, ``lightning.gpu``, or ``null.qubit`` (for mock-execution).
 
-        Lastly, the :func:`pennylane.transforms.to_ppr` transform must be applied before
+        Lastly, the :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``decompose_arbitrary_ppr``.
 
     Args:
         qnode (QNode): the QNode to apply the pass to
 
     Returns:
-        :class:`QNode <pennylane.QNode>`
+        :class:`QNode <pennylane2.QNode>`
 
     .. seealso::
-        :func:`pennylane.transforms.to_ppr`, :func:`pennylane.transforms.commute_ppr`,
-        :func:`pennylane.transforms.merge_ppr_ppm`, :func:`pennylane.transforms.ppr_to_ppm`,
-        :func:`pennylane.transforms.ppm_compilation`, :func:`pennylane.transforms.reduce_t_depth`
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.commute_ppr`,
+        :func:`pennylane2.transforms.merge_ppr_ppm`, :func:`pennylane2.transforms.ppr_to_ppm`,
+        :func:`pennylane2.transforms.ppm_compilation`, :func:`pennylane2.transforms.reduce_t_depth`
 
     .. note::
 
@@ -1754,7 +1727,7 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
 
     .. code-block:: python
 
-        import pennylane as qp
+        import pennylane2 as qp
 
         @qp.qjit(capture=True)
         @qp.transforms.decompose_arbitrary_ppr
@@ -1793,18 +1766,19 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
 
 
 decompose_arbitrary_ppr = qp.transform(
-    pass_name="decompose-arbitrary-ppr", setup_inputs=decompose_arbitrary_ppr_setup_inputs
+    pass_name="decompose-arbitrary-ppr",
+    setup_inputs=decompose_arbitrary_ppr_setup_inputs,
 )
 
 
 def graph_decomposition_setup_inputs(
     gate_set: Iterable[type | str] | dict[type | str, float],
-    fixed_decomps: dict | None = None,
-    alt_decomps: dict | None = None,
-    bytecode_rules: str | None = None,
-    _builtin_rule_path: str = BYTECODE_FILE_PATH,
+    fixed_decomps: dict[str, DecompositionRule | str] | None = None,
+    exclude_decomps: dict[str, list[str] | tuple[str, ...]] | None = None,
+    bytecode_rules: str = PRECOMPILED_BYTECODE_PATH,
     libQPD_path: Path | None = None,
     libpython_path: Path | None = None,
+    verbose: bool = False,
 ):  # pylint: disable=unused-argument, too-many-arguments, too-many-positional-arguments
     R"""
     Specify that the ``-graph-decomposition`` MLIR compiler pass for applying the graph-based
@@ -1815,6 +1789,9 @@ def graph_decomposition_setup_inputs(
     allows multiple decomposition rules to be defined for a quantum operation,
     and the graph solver will determine the optimal decomposition rules to apply,
     minimizing the overall gate count or the cost according to user-specified weights.
+
+    The same options are also used by the ``-resource-estimate`` MLIR compiler analysis pass for
+    the graph-based resource estimation.
 
     .. note::
 
@@ -1834,7 +1811,14 @@ def graph_decomposition_setup_inputs(
         fixed_decomps (dict | None): map operators to specific decomposition rules that will be applied if the
                                      operators need to be decomposed (i.e. when they're not
                                      in the target gate set).
-       alt_decomps (dict | None): map operators to lists of decomposition rules that the graph system will consider as alternative rules for operators.
+        exclude_decomps (dict | None): map operators to lists of decomposition rules to exclude
+            from this pass's graph. Rules may be given as names or callables. Excluded rules are
+            still lowered by the frontend and remain available to subsequent passes. Exclusions
+            also apply to rules selected by ``fixed_decomps``.
+        bytecode_rules (str): path to the bytecode file containing decomposition rules.
+            Defaults to the built-in decomposition rules.
+        verbose (bool): if ``True``, the pass prints the decomposition rule the solver chose for
+            each operator, along with its cost and the resulting gate counts, to stderr. ``False`` by default.
 
     Returns:
         ~.QNode:
@@ -1843,8 +1827,8 @@ def graph_decomposition_setup_inputs(
 
     .. code-block:: python
 
-        import pennylane as qp
-        import pennylane.numpy as np
+        import pennylane2 as qp
+        import pennylane2.numpy as np
 
         from catalyst import qjit
         from catalyst.jax_primitives import decomposition_rule
@@ -1872,8 +1856,7 @@ def graph_decomposition_setup_inputs(
         @merge_rotations
         @graph_decomposition(
             gate_set={qp.RX, qp.RY},
-            fixed_decomps={qp.PauliX: x_to_rx, qp.PauliY: y_to_ry},
-            alt_decomps={qp.H: [h_to_rx_ry]},
+            fixed_decomps={qp.PauliX: x_to_rx, qp.PauliY: y_to_ry, qp.H: h_to_rx_ry},
         )
         @cancel_inverses
         @qp.qnode(qp.device("lightning.qubit", wires=2))
@@ -1901,38 +1884,60 @@ def graph_decomposition_setup_inputs(
     else:
         gate_set = {to_name(op): float(cost) for op, cost in gate_set.items()}
 
-    options: dict[str, dict | tuple | str] = {
+    options: dict[str, object] = {
         "gate_set": gate_set,
-        "bytecode_rules": _builtin_rule_path,
+        "bytecode_rules": bytecode_rules,
         "libQPD_path": str(
             libQPD_path if libQPD_path else get_lib_path("catalyst", "CATALYST_LIB_DIR")
         ),
         "libpython_path": str(libpython_path if libpython_path else get_libpython_path()),
     }
 
-    if fixed_decomps:
+    def rule_ref_name(rule):
+        # A rule reference may be a name string, or a PennyLane ``DecompositionRule``
+        # (returned by ``@register_resources``, which has no ``__name__``).
+        if isinstance(rule, str):
+            return rule
+        if isinstance(rule, DecompositionRule):
+            return rule.name
+        return rule.__name__
+
+    if fixed_decomps is not None:
+        for op, rule in fixed_decomps.items():
+            assert isinstance(
+                rule, (str, DecompositionRule)
+            ), f"Fixed decomposition rules must be names (strings) or DecompositionRules, got {type(rule)}"
+
+            if rule_ref_name(rule) not in qp.list_decomps(op):
+                raise ValueError(f"Rule {rule_ref_name(rule)} not found for operator {op}")
+
         options |= {
             "fixed_decomps": {
-                to_name(op): (rule if isinstance(rule, str) else rule.__name__)
-                for op, rule in fixed_decomps.items()
+                to_name(op): rule_ref_name(rule) for op, rule in fixed_decomps.items()
             }
         }
 
-    if alt_decomps:
+    if exclude_decomps is not None:
+        assert all(isinstance(val, (list, tuple)) for val in exclude_decomps.values())
         options |= {
-            "alt_decomps": {
-                to_name(op): tuple(
-                    (rule if isinstance(rule, str) else rule.__name__) for rule in rules
-                )
-                for op, rules in alt_decomps.items()
+            "exclude_decomps": {
+                to_name(op): tuple(rule_ref_name(rule) for rule in rules)
+                for op, rules in exclude_decomps.items()
             }
         }
+
+    if verbose:
+        options |= {"verbose": True}
 
     return (), options
 
 
 graph_decomposition = qp.transform(
     pass_name="graph-decomposition", setup_inputs=graph_decomposition_setup_inputs
+)
+
+resource_estimate = qp.transform(
+    pass_name="resource-estimate", setup_inputs=graph_decomposition_setup_inputs
 )
 
 __all__ = [

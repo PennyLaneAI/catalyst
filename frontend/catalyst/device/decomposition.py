@@ -23,11 +23,13 @@ from functools import partial
 from typing import Union
 
 import jax
-import pennylane as qp
-from pennylane import transform
-from pennylane.devices.capabilities import DeviceCapabilities
-from pennylane.devices.preprocess import decompose
-from pennylane.measurements import (
+import pennylane2 as qp
+from pennylane2 import transform
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.devices.capabilities import DeviceCapabilities
+from pennylane2.devices.preprocess import decompose
+from pennylane2.logging import debug_logger
+from pennylane2.measurements import (
     CountsMP,
     ExpectationMP,
     MidMeasureMP,
@@ -35,7 +37,7 @@ from pennylane.measurements import (
     SampleMP,
     VarianceMP,
 )
-from pennylane.transforms.decompose import _resolve_gate_set
+from pennylane2.transforms.decompose import _resolve_gate_set
 
 from catalyst.api_extensions import HybridCtrl
 from catalyst.device.op_support import (
@@ -46,27 +48,49 @@ from catalyst.device.op_support import (
     is_supported,
 )
 from catalyst.jax_tracer import HybridOpRegion, has_nested_tapes
-from catalyst.logging import debug_logger
 from catalyst.tracing.contexts import EvaluationContext
 from catalyst.utils.exceptions import CompileError
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
 
-def check_alternative_support(op, capabilities: DeviceCapabilities):
+def check_alternative_support(
+    op, capabilities: DeviceCapabilities, grad_method: Union[str, None] = None
+):
     """Verify that aliased operations aren't supported via alternative definitions."""
 
     if isinstance(op, qp.ops.Controlled) and type(op) is not qp.ops.ControlledOp:
-        # "Cast" away the specialized class for gates like Toffoli, ControlledQubitUnitary, etc.
         supported = capabilities.operations.get(op.base.name)
         if supported and supported.controllable:
+            if isinstance(op, qp.ops.Controlled2):
+                # ``Controlled`` treats ``Controlled2`` as a virtual subclass for compatibility.
+                # Preserve a named Operator2 gate when differentiation requires its decomposition.
+                if not is_differentiable(op, capabilities, grad_method):
+                    return None
+
+                # Normalize the specialized gate to a generic control without crossing back into
+                # the legacy operator hierarchy. ``qp.ctrl`` is the public construction API, but
+                # it deliberately dispatches this back to the specialized gate we are replacing.
+                return [
+                    qp.ops.ControlledOp2(
+                        op.base,
+                        op.control_wires,
+                        op.control_values,
+                        op.work_wires,
+                        op.work_wire_type,
+                    )
+                ]
+
+            # "Cast" away legacy specialized classes such as CRX and ControlledQubitUnitary.
             return [qp.ops.Controlled(op.base, op.control_wires, op.control_values, op.work_wires)]
 
     return None
 
 
-def catalyst_decomposer(op, capabilities: DeviceCapabilities):
+def catalyst_decomposer(op, capabilities: DeviceCapabilities, grad_method: Union[str, None] = None):
     """A decomposer for catalyst, to be passed to the decompose transform. Takes an operator and
     returns the default decomposition, unless the operator should decompose to a QubitUnitary.
     Raises a CompileError for MidMeasureMP"""
@@ -74,7 +98,7 @@ def catalyst_decomposer(op, capabilities: DeviceCapabilities):
     if isinstance(op, MidMeasureMP):
         raise CompileError("Must use 'measure' from Catalyst instead of PennyLane.")
 
-    alternative_decomp = check_alternative_support(op, capabilities)
+    alternative_decomp = check_alternative_support(op, capabilities, grad_method)
     if alternative_decomp is not None:
         return alternative_decomp
 
@@ -91,7 +115,7 @@ def catalyst_decomposer(op, capabilities: DeviceCapabilities):
 @transform
 @debug_logger
 def catalyst_decompose(
-    tape: qp.tape.QuantumTape,
+    tape: QuantumScript,
     capabilities: DeviceCapabilities,
     grad_method: str = None,
     target_gates=None,
@@ -118,9 +142,6 @@ def catalyst_decompose(
     # only supports qp.StatePrep and qp.BasisState. A default strategy for handling any PennyLane
     # operator of type qp.StatePrepBase will be needed before this conditional can be removed.
     skip_initial_state_prep = False
-    if len(tape) > 0 and type(tape[0]) in (qp.StatePrep, qp.BasisState):
-        if grad_method is None or not is_active(tape[0]):
-            skip_initial_state_prep = capabilities.initial_state_prep
 
     if capabilities is None:
         if grad_method is not None:
@@ -131,6 +152,10 @@ def catalyst_decompose(
         target_gates, stopping_condition = _resolve_gate_set(target_gates, None)
         decomposer = None
     else:
+        if len(tape) > 0 and type(tape[0]) in (qp.StatePrep, qp.BasisState):
+            if grad_method is None or not is_active(tape[0]):
+                skip_initial_state_prep = capabilities.initial_state_prep
+
         if target_gates is not None:
             raise ValueError(
                 "target_gates are not taken into account in catalyst_decompose if device "
@@ -140,7 +165,9 @@ def catalyst_decompose(
         def stopping_condition(op):
             return catalyst_acceptance(op, capabilities, grad_method)
 
-        decomposer = partial(catalyst_decomposer, capabilities=capabilities)
+        decomposer = partial(
+            catalyst_decomposer, capabilities=capabilities, grad_method=grad_method
+        )
 
     decompose_kwargs = {
         "num_work_wires": num_work_wires,
@@ -164,7 +191,7 @@ def catalyst_decompose(
         if has_nested_tapes(op):
             op = _decompose_nested_tapes(op, capabilities, **decompose_kwargs)
         new_ops.append(op)
-    tape = qp.tape.QuantumScript(new_ops, tape.measurements, shots=tape.shots)
+    tape = QuantumScript(new_ops, tape.measurements, shots=tape.shots)
 
     return (tape,), lambda x: x[0]
 
@@ -212,12 +239,12 @@ def decompose_ops_to_unitary(tape, convert_to_matrix_ops):
     r"""Quantum transform that decomposes operations to unitary given a list of operations name.
 
     Args:
-        tape (QNode or QuantumTape or Callable): A quantum circuit.
+        tape (QNode or QuantumScript or Callable): A quantum circuit.
         convert_to_matrix_ops (list[str]): The list of operation names to be converted to unitary.
 
     Returns:
-        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumTape], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane.transform>`.
+        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
+        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
     """
     new_operations = []
 
@@ -236,7 +263,7 @@ def decompose_ops_to_unitary(tape, convert_to_matrix_ops):
 
     def null_postprocessing(results):
         """A postprocesing function returned by a transform that only converts the batch of results
-        into a result for a single ``QuantumTape``.
+        into a result for a single ``QuantumScript``.
         """
         return results[0]
 
@@ -244,7 +271,7 @@ def decompose_ops_to_unitary(tape, convert_to_matrix_ops):
 
 
 def catalyst_acceptance(
-    op: qp.operation.Operator, capabilities: DeviceCapabilities, grad_method: Union[str, None]
+    op: LegacyOperator, capabilities: DeviceCapabilities, grad_method: Union[str, None]
 ) -> Union[str, None]:
     """Check whether an Operator is supported and returns the name of the operation or None."""
 
@@ -259,7 +286,7 @@ def catalyst_acceptance(
     # There are cases where a custom controlled gate, e.g., CH, is supported, but its
     # base, i.e., H, is not labeled controllable. In this case, we don't want to use
     # this branch to check the support for this operation.
-    elif type(op) is qp.ops.ControlledOp:
+    elif type(op) in (qp.ops.ControlledOp, qp.ops.ControlledOp2):
         match = catalyst_acceptance(op.base, capabilities, grad_method)
         if match and is_controllable(op.base, capabilities):
             return match
@@ -277,13 +304,13 @@ def measurements_from_counts(tape, device_wires):
     functions for each original measurement.
 
     Args:
-        tape (QNode or QuantumTape or Callable): A quantum circuit.
+        tape (QNode or QuantumScript or Callable): A quantum circuit.
         device_wires (Wires): the wires from the device, for assessing what wires to use
             when a measurement applies to all wires.
 
     Returns:
-        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumTape], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane.transform>`.
+        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
+        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
 
     .. note::
 
@@ -350,11 +377,11 @@ def measurements_from_samples(tape, device_wires):
     functions for each original measurement.
 
     Args:
-        tape (QNode or QuantumTape or Callable): A quantum circuit.
+        tape (QNode or QuantumScript or Callable): A quantum circuit.
 
     Returns:
-        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumTape], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane.transform>`.
+        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
+        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
 
     .. note::
 
@@ -407,7 +434,7 @@ def _diagonalize_measurements(tape, device_wires):
     diagonalization and readout in the measurement basis.
 
     Args:
-        tape (QuantumTape): A quantum circuit.
+        tape (QuantumScript): A quantum circuit.
 
     Returns:
         new_operations (list): The original operations, plus the diagonalizing gates for the circuit

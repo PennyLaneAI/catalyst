@@ -12,6 +12,10 @@ on:
       lightning:
         required: true
         type: string
+      runner:
+        required: false
+        type: string
+        default: blacksmith-2vcpu-ubuntu-2404
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -30,7 +34,7 @@ jobs:
   check-config:
     name: Build Configuration
     needs: [constants]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
 
     steps:
     - name: Checkout Catalyst repo
@@ -38,8 +42,11 @@ jobs:
       with:
         fetch-depth: 0
     - if: ${{ inputs.catalyst == 'stable' }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        git checkout $(git tag -l 'v*' | sort -V | tail -1)
+        git checkout "$(gh release list --repo ${{ github.repository }} \
+            --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')"
     - if: ${{ inputs.catalyst == 'release-candidate' }}
       run: |
         # For rc, we install all packages from TestPyPI.
@@ -65,7 +72,10 @@ jobs:
       run: |
         python3 --version | grep ${{ needs.constants.outputs.primary_python_version }}
         python3 -m pip install -r requirements.txt
-        pip install amazon-braket-pennylane-plugin
+        # Temporary: only Classic Catalyst can use the Braket plugin.
+        if [ '${{ inputs.catalyst }}' != 'latest' ]; then
+          python3 -m pip install pennylane pennylane-lightning amazon-braket-pennylane-plugin
+        fi
         echo "AWS_DEFAULT_REGION=us-east-1" >> $GITHUB_ENV
 
     - name: Upperbound 'pytest' when testing with stable Catalyst
@@ -129,6 +139,7 @@ jobs:
     - name: Install Catalyst (stable)
       if: ${{ inputs.catalyst == 'stable' }}
       run: |
+        sudo apt-get update
         sudo apt-get install -y graphviz
         pip install pennylane-catalyst
 
@@ -164,9 +175,9 @@ jobs:
     - name: Install Catalyst (release-candidate)
       if: ${{ inputs.catalyst == 'release-candidate' }}
       run: |
-        # This is the first for the three rc installs
-        # Thus this one shouldn't have no-deps: it needs to pull in all PL dependencies
-        # And also this one needs to be --extra-index-url because it needs to see regular PyPI
+        # Install Catalyst's runtime dependencies from PyPI or TestPyPI.
+        # The matrix installs PennyLane and Lightning separately.
+        sudo apt-get update
         sudo apt-get install -y graphviz
         pip install --extra-index-url https://test.pypi.org/simple/ pennylane-catalyst'>=0.15.0rc0,<=0.15.0'
 
@@ -212,12 +223,18 @@ jobs:
         pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane'>=0.45.0rc0,<=0.45.0'
 
     - name: Run Frontend Tests
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         make pytest
 
     - name: Run Frontend Tests (Kokkos)
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
-        make pytest TEST_BACKEND="lightning.kokkos" XDSL_TESTS=OFF
+        # Select tests parametrized by the backend fixture.
+        python3 -m pytest frontend/test/pytest --tb=native --backend="lightning.kokkos" -n auto -m "not xdsl" -k "lightning.kokkos"
+        python3 -m pytest frontend/test/async_tests --tb=native --backend="lightning.kokkos" -k "lightning.kokkos"
 
     - name: Run Frontend Tests (Braket)
       run: |

@@ -28,6 +28,7 @@ from .gate_ops import (
 from .measurement_ops import (
     CountsOp,
     ExpvalOp,
+    MeasurementOp,
     MeasureOp,
     ProbsOp,
     SampleOp,
@@ -37,6 +38,7 @@ from .measurement_ops import (
 )
 from .miscellaneous_ops import (
     AdjointOp,
+    CtrlOp,
     DeviceInitOp,
     DeviceReleaseOp,
     FinalizeOp,
@@ -78,6 +80,7 @@ __all__ = [
     "TensorOp",
     "MCMObsOp",
     # Mid-circuit measurements
+    "MeasurementOp",
     "MeasureOp",
     # Terminal measurements
     "CountsOp",
@@ -95,6 +98,7 @@ __all__ = [
     "InsertOp",
     # Miscellaneous
     "AdjointOp",
+    "CtrlOp",
     "DeviceInitOp",
     "DeviceReleaseOp",
     "FinalizeOp",

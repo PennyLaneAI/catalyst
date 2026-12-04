@@ -16,8 +16,9 @@
 #define QUANTUM_INTERFACES
 
 include "mlir/IR/OpBase.td"
+include "Catalyst/Analysis/ResourceInterfaces.td"
 
-def QuantumOperation : OpInterface<"QuantumOperation"> {
+def QuantumOperation : OpInterface<"QuantumOperation", [ResourceQuantumOpInterface]> {
     let description = [{
         This interface provides a generic way to interact with instructions that are
         considered quantum logic gates. These are characterized by operating on zero
@@ -179,13 +180,93 @@ def DifferentiableGate : OpInterface<"DifferentiableGate", [ParametrizedGate]> {
     ];
 }
 
+def DecomposableOp : OpInterface<"DecomposableOp"> {
+    let description = [{
+        This interface provides a generic way to query decomposition data from a quantum operation.
+        An operation must implement this interface in order to compatible with the `graph-decomposition` pass.
+        Note that implementing this interface does not guarantee that an operation will decomposed successfully, only that it will be registered with the graph.
+    }];
+
+    let cppNamespace = "::catalyst::quantum";
+
+    let methods = [
+        InterfaceMethod<
+            "Return true if this op can carry modifiers for graph IDs and lowering.",
+            "bool", "isModifiable", (ins), [{}],
+            /*defaultImplementation=*/[{
+                return mlir::isa<::catalyst::quantum::QuantumGate>($_op.getOperation());
+            }]
+        >,
+        InterfaceMethod<
+            "Return the name of the corresponding frontend operator (i.e. the rule supplier).", "std::string", "getOperatorName"
+        >,
+        InterfaceMethod<
+            "Return the frontend parameter names with the types of their dynamic data, in operand order.",
+            "::catalyst::quantum::DynamicShape", "getDynamicShape"
+        >,
+        InterfaceMethod<
+            "Return the frontend wire argument names with their number of wires (excluding control wires). "
+            "OperatorOp follows qubit_map order.",
+            "::catalyst::quantum::WireLens", "getWireLens"
+        >,
+        InterfaceMethod<
+            "Return a map of frontend parameter name to static data values.",
+            "mlir::DictionaryAttr", "getStaticData"
+        >,
+        InterfaceMethod<
+            "Return a string representation of any additional data an operator may need to provide"
+            " for uniqueness (ex. UID), or emptystring if not applicable.",
+            "std::string", "getExtraData", (ins), [{}], [{ return ""; }]
+        >,
+        InterfaceMethod<
+            "Return the operation's ID for use with the graph. "
+            "This should be computed by the following convention:\n"
+            "```\n"
+            "name + {map params to list of types} + {map wire args to number of wires} + {static data} + [extra data]\n"
+            "```\n"
+            "Note that extra data is currently specific to `OperatorOp`s, and should only appear when present."
+            "Each of these maps should be sorted lexicographically by key."
+            "The static data map is spelled by MLIR's attribute printer, which the frontend also "
+            "depends on identical id generation."
+            "In general, this should be computed by the default here and not overridden.",
+            "std::string", "getGraphOpId", (ins), [{}], [{ return ::catalyst::quantum::defaultGetGraphOpId($_op.getOperation()); }]
+        >,
+        InterfaceMethod<
+            "Obtains the operation's ID in the same format as getGraphOpId, but with modifiers applied. "
+            "the actual modifiers attributes of the operation are disregarded, and the ID is computed based on the base operator id and explicit modifiers.",
+            "std::string", "getGraphOpIdExplicitModifiers",
+            (ins "bool":$is_adjoint, "unsigned":$num_control_qubits,
+                 "unsigned":$num_work_wires, "bool":$is_borrowed), [{}],
+            [{ return ::catalyst::quantum::defaultGetGraphOpIdExplicitModifiers(
+                   $_op.getOperation(), is_adjoint, num_control_qubits, num_work_wires, is_borrowed); }]
+        >
+    ];
+}
+
+def Observable : OpInterface<"Observable"> {
+    let cppNamespace = "::catalyst::quantum";
+}
+
 def MeasurementProcess : OpInterface<"MeasurementProcess"> {
     let description = [{
-        This interface provides a generic way to interact with quantum measurement processes.
-        These are instructions that represent some information extraction procedure on the
-        underlying statevector. On simulators, they may be implemented by direct manipulation
-        of the statevector, but on hardware they typically turn into procedures over the quantum
-        program as a whole, usually requiring many executions of the same circuit.
+        Identifies quantum measurement processes, including mid-circuit measurements
+        and terminal result extraction. This marker interface does not require an
+        observable or impose a common operand or result layout.
+    }];
+
+    let cppNamespace = "::catalyst::quantum";
+}
+
+def TerminalMeasurement : OpInterface<"TerminalMeasurement", [MeasurementProcess]> {
+    let description = [{
+        Identifies terminal circuit-result extraction, such as samples, counts,
+        expectation values, variances, probabilities, and simulator state queries.
+        These operations consume an observable and return classical results or write
+        them to buffers, without returning updated quantum state.
+
+        Terminal describes the operation's role, not its literal position in a block.
+        Its observable may also represent earlier mid-circuit measurement outcomes.
+        On hardware, extracting these results may require many circuit executions.
     }];
 
     let cppNamespace = "::catalyst::quantum";

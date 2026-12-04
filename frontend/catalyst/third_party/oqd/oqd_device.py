@@ -20,11 +20,12 @@ This module defines the classes that represent an Open Quantum Design (OQD)
 trapped-ion quantum computer device.
 """
 
-from typing import Optional
 import platform
+from typing import Optional
 
-from pennylane import CompilePipeline
-from pennylane.devices import Device, ExecutionConfig
+from pennylane2 import CompilePipeline
+from pennylane2.devices import Device, ExecutionConfig
+
 from catalyst.compiler import get_lib_path
 
 BACKENDS = ["default"]
@@ -126,6 +127,13 @@ class OQDDevice(Device):
         )
 
         return "oqd", lib_path
+
+    @staticmethod
+    def get_runtime_artifacts():
+        """Returns the OQD runtime library exporting the calls emitted by the OQD passes."""
+        system_extension = ".dylib" if platform.system() == "Darwin" else ".so"
+        lib_path = get_lib_path("oqd_runtime", "OQD_LIB_DIR") + "/librt_OQD_capi" + system_extension
+        return (lib_path,)
 
     def __init__(
         self,

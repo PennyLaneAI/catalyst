@@ -14,16 +14,17 @@
 
 """IR tests for ZNE feature."""
 
+# old_frontend: tests ZNE targeting the legacy one-shot wrapper.
 # RUN: %PYTHON %s | FileCheck %s
 
-import pennylane as qp
+import pennylane2 as qp
 
 from catalyst import mitigate_with_zne, qjit
 
 # pylint: disable=line-too-long
 
 
-@qjit(target="mlir")
+@qjit(target="mlir", capture=False)
 def mcm_method_with_zne():
     """Test that the dynamic_one_shot works with ZNE."""
     dev = qp.device("lightning.qubit", wires=1)
@@ -37,7 +38,7 @@ def mcm_method_with_zne():
 
 
 # CHECK: func.func public @jit_mcm_method_with_zne() -> tensor<f64>
-# CHECK: mitigation.zne @one_shot_wrapper() folding( global) numFolds(%2 : tensor<2xi64>) : () -> tensor<2xf64>
+# CHECK: mitigation.zne @one_shot_wrapper() folding( global) numFolds({{%.+}} : tensor<2xf64>) : () -> tensor<2xf64>
 
 # CHECK: func.func private @one_shot_wrapper() -> tensor<f64>
 # CHECK: scf.for

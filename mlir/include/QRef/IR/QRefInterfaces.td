@@ -16,8 +16,9 @@
 #define QREF_INTERFACES
 
 include "mlir/IR/OpBase.td"
+include "Catalyst/Analysis/ResourceInterfaces.td"
 
-def QuantumOperation : OpInterface<"QuantumOperation"> {
+def QuantumOperation : OpInterface<"QuantumOperation", [ResourceQuantumOpInterface]> {
     let description = [{
         A base class for all quantum operations that can be considered actions on qubits.
         The actions do not have to be unitary. For example, the SetState operations also falls
@@ -78,11 +79,16 @@ def QuantumGate : OpInterface<"QuantumGate", [QuantumOperation]> {
         InterfaceMethod<
             "Set adjoint flag.",
             "void", "setAdjointFlag", (ins "bool":$adjoint)
+        >,
+        InterfaceMethod<
+            "Return true if non-control qubit operands must not overlap.",
+            "bool", "requiresNonOverlappingNonCtrlQubitOperands", (ins), [{}],
+            [{ return true; }]
         >
     ];
 
     let verify = [{
-        auto gate = mlir::cast<ConcreteOp>($_op);
+        auto gate = mlir::cast<::catalyst::qref::QuantumGate>($_op);
 
         if (gate.getCtrlValueOperands().size() != gate.getCtrlQubitOperands().size()) {
             return $_op->emitError() <<
@@ -94,7 +100,14 @@ def QuantumGate : OpInterface<"QuantumGate", [QuantumOperation]> {
         }
 
         llvm::SmallPtrSet<mlir::Value, 4> seenQubits;
-        for (mlir::Value qubit : gate.getQubitOperands()) {
+        for (mlir::Value qubit : gate.getNonCtrlQubitOperands()) {
+            if (!seenQubits.insert(qubit).second &&
+                gate.requiresNonOverlappingNonCtrlQubitOperands()) {
+                return $_op->emitError() <<
+                    "all qubits on a quantum gate must be distinct (including controls)";
+            }
+        }
+        for (mlir::Value qubit : gate.getCtrlQubitOperands()) {
             if (!seenQubits.insert(qubit).second) {
                 return $_op->emitError() <<
                     "all qubits on a quantum gate must be distinct (including controls)";
@@ -136,5 +149,66 @@ def ParametrizedGate : OpInterface<"ParametrizedGate", [QuantumGate]> {
     ];
 }
 
+def DecomposableOp : OpInterface<"DecomposableOp"> {
+    let description = [{
+        This interface provides a generic way to query decomposition data from a quantum operation.
+        An operation must implement this interface in order to compatible with the `graph-decomposition` pass.
+        Note that implementing this interface does not guarantee that an operation will decomposed successfully, only that it will be registered with the graph.
+    }];
+
+    let cppNamespace = "::catalyst::qref";
+
+    let methods = [
+        InterfaceMethod<
+            "Return true if this op can carry modifiers for graph IDs and lowering.",
+            "bool", "isModifiable", (ins), [{}],
+            /*defaultImplementation=*/[{
+                return mlir::isa<::catalyst::qref::QuantumGate>($_op.getOperation());
+            }]
+        >,
+        InterfaceMethod<
+            "Return the name of the corresponding frontend operator (i.e. the rule supplier).", "std::string", "getOperatorName"
+        >,
+        InterfaceMethod<
+            "Return the frontend parameter names with the types of their dynamic data, in operand order.",
+            "::catalyst::qref::DynamicShape", "getDynamicShape"
+        >,
+        InterfaceMethod<
+            "Return the frontend wire argument names with their number of wires (excluding control wires). "
+            "OperatorOp follows qubit_map order.",
+            "::catalyst::qref::WireLens", "getWireLens"
+        >,
+        InterfaceMethod<
+            "Return a map of frontend parameter name to static data values.",
+            "mlir::DictionaryAttr", "getStaticData"
+        >,
+        InterfaceMethod<
+            "Return a string representation of any additional data an operator may need to provide"
+            " for uniqueness (ex. UID), or emptystring if not applicable.",
+            "std::string", "getExtraData", (ins), [{}], [{ return ""; }]
+        >,
+        InterfaceMethod<
+            "Return the operation's ID for use with the graph. "
+            "This should be computed by the following convention:\n"
+            "```\n"
+            "name + {map params to list of types} + {map wire args to number of wires} + {static data} + [extra data]\n"
+            "```\n"
+            "Note that extra data is currently specific to `OperatorOp`s, and should only appear when present."
+            "Each of these maps should be sorted lexicographically by key."
+            "In general, this should be computed by the default here and not overridden.",
+            "std::string", "getGraphOpId", (ins), [{}], [{ return ::catalyst::qref::defaultGetGraphOpId($_op.getOperation()); }]
+        >
+    ];
+}
+
+// re-used from quantum dialect
+def MeasurementProcess : Interface<"MeasurementProcess">,
+                         OpInterfaceTrait<"MeasurementProcess"> {
+    let cppNamespace = "::catalyst::quantum";
+}
+
+def Observable : OpInterface<"Observable"> {
+    let cppNamespace = "::catalyst::qref";
+}
 
 #endif // QREF_INTERFACES

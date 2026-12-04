@@ -16,7 +16,7 @@
 
 from dataclasses import dataclass
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst import grad, qjit
@@ -164,11 +164,38 @@ class TestStaticArguments:
         captured = capsys.readouterr()
         assert captured.out.strip() == "Inside QNode: 0.5"
 
+    @pytest.mark.parametrize("static_kwargs", [{"static_argnums": 1}, {"static_argnames": "c"}])
+    def test_static_argnums_propagated_to_qnode(self, static_kwargs):
+        """Test that qjit static_argnums and static_argnames are set on the user function of a
+        directly wrapped QNode, and that the argument stays static when executing."""
+
+        @qp.qnode(qp.device("lightning.qubit", wires=1))
+        def circuit(x, c):
+            assert isinstance(c, int)
+            assert not qp.math.is_tracer(c)
+            if c == 0:
+                qp.RX(x, 0)
+            else:
+                qp.RY(x, 0)
+            return qp.expval(qp.PauliX(0))
+
+        compiled = qjit(circuit, **static_kwargs)
+
+        assert tuple(compiled.user_function.static_argnums) == (1,)
+        assert compiled.original_function is circuit
+        assert tuple(circuit.static_argnums) == ()
+
+        assert qp.math.allclose(compiled(0.5, 0), 0.0)
+        assert qp.math.allclose(compiled(0.5, 1), qp.math.sin(0.5))
+        # only x is a runtime argument of the compiled program
+        assert "@jit_circuit(%arg0: tensor<f64>) ->" in compiled.mlir
+
+    @pytest.mark.old_frontend
     def test_qnode_nested_with_static_arguments(self, capsys):
         """Test if QJIT static arguments pass through QNode correctly."""
         dev = qp.device("lightning.qubit", wires=1)
 
-        @qjit(static_argnums=(1,))
+        @qjit(static_argnums=(1,), capture=False)
         @qp.qnode(dev)
         def circuit(x, c):
             print("Inside QNode:", c)
@@ -176,7 +203,7 @@ class TestStaticArguments:
             qp.RX(x, 0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(static_argnums=(1,))
+        @qjit(static_argnums=(1,), capture=False)
         def wrapper(x, c):
             return circuit(x, c)
 
@@ -184,11 +211,12 @@ class TestStaticArguments:
         captured = capsys.readouterr()
         assert captured.out.strip() == "Inside QNode: 0.5"
 
+    @pytest.mark.old_frontend
     def test_qnode_switch_params(self, capsys):
         """Test if QJIT static arguments pass through QNode correctly when params are switched."""
         dev = qp.device("lightning.qubit", wires=1)
 
-        @qjit(static_argnums=(0,))
+        @qjit(static_argnums=(0,), capture=False)
         @qp.qnode(dev)
         def circuit(c, x):
             print("Inside QNode:", c)
@@ -196,7 +224,7 @@ class TestStaticArguments:
             qp.RX(x, 0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(static_argnums=(1,))
+        @qjit(static_argnums=(1,), capture=False)
         def wrapper(x, c):
             return circuit(c, x)
 
@@ -204,16 +232,17 @@ class TestStaticArguments:
         captured = capsys.readouterr()
         assert captured.out.strip() == "Inside QNode: 0.5"
 
+    @pytest.mark.old_frontend
     def test_qnode_nested_not_qnode(self, capsys):
         """Test if QJIT static arguments pass through nested Qjit calls with no QNodes."""
         dev = qp.device("lightning.qubit", wires=1)
 
-        @qjit(static_argnums=(0,))
+        @qjit(static_argnums=(0,), capture=False)
         def circuit(c, x):
             print("Inside QNode:", c)
             return x * c
 
-        @qjit(static_argnums=(1,))
+        @qjit(static_argnums=(1,), capture=False)
         def wrapper(x, c):
             return circuit(c, x)
 
@@ -272,6 +301,16 @@ class TestStaticArguments:
             return
 
         assert set(f.compile_options.static_argnums) == {1}
+
+    def test_static_argnames_recompile_on_new_value(self):
+        """Test that a new value of an argument in static_argnames triggers recompilation."""
+
+        @qjit(static_argnames="c")
+        def f(x, c):
+            return x + c
+
+        assert f(1.0, 0) == 1.0
+        assert f(1.0, 5) == 6.0
 
     def test_static_argnames_with_decorator(self):
         # pylint: disable=unused-argument, function-redefined

@@ -60,17 +60,24 @@ void handleMeasureInBasis(IRRewriter &builder, mbqc::MeasureInBasisOp vMeasureIn
                           QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
 void handlePPM(IRRewriter &builder, pbc::PPMeasurementOp vPPMOp, QubitValueTracker &tracker,
                SmallVector<Operation *> &erasureWorklist);
-// void handleCall(IRRewriter &builder, func::CallOp callOp, QubitValueTracker &tracker);
+void handlePPR(IRRewriter &builder, pbc::PPRotationOp vPPROp, QubitValueTracker &tracker,
+               SmallVector<Operation *> &erasureWorklist);
+void handleSelectPPM(IRRewriter &builder, pbc::SelectPPMeasurementOp vSelPPMOp,
+                     QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
+void handleCall(IRRewriter &builder, func::CallOp callOp, QubitValueTracker &tracker,
+                SmallVector<Operation *> &erasureWorklist);
 void handleCompbasis(IRRewriter &builder, quantum::ComputationalBasisOp vCompbasisOp,
-                     QubitValueTracker &tracker);
+                     QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
 void handleNamedObs(IRRewriter &builder, quantum::NamedObsOp vNamedObsOp,
-                    QubitValueTracker &tracker);
+                    QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
 void handleHermitian(IRRewriter &builder, quantum::HermitianOp vHermitianOp,
-                     QubitValueTracker &tracker);
+                     QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
 void handleGraphStatePrep(IRRewriter &builder, mbqc::GraphStatePrepOp vGraphStatePrepOp,
                           QubitValueTracker &tracker, SmallVector<Operation *> &erasureWorklist);
 void handleAdjoint(IRRewriter &builder, quantum::AdjointOp vAdjointOp, QubitValueTracker &tracker,
                    SmallVector<Operation *> &erasureWorklist);
+void handleCtrl(IRRewriter &builder, quantum::CtrlOp vCtrlOp, QubitValueTracker &tracker,
+                SmallVector<Operation *> &erasureWorklist);
 void handleIf(IRRewriter &builder, scf::IfOp ifOp, QubitValueTracker &tracker,
               SmallVector<Operation *> &erasureWorklist);
 void handleSwitch(IRRewriter &builder, scf::IndexSwitchOp switchOp, QubitValueTracker &tracker,
@@ -79,8 +86,7 @@ void handleFor(IRRewriter &builder, scf::ForOp forOp, QubitValueTracker &tracker
                SmallVector<Operation *> &erasureWorklist);
 void handleWhile(IRRewriter &builder, scf::WhileOp whileOp, QubitValueTracker &tracker,
                  SmallVector<Operation *> &erasureWorklist);
-// void handleSubroutine(IRRewriter &builder, func::FuncOp f,
-//                       const SetVector<Value> &rValuesUsedBySubroutine);
+void handleSubroutine(IRRewriter &builder, func::FuncOp subroutine);
 
 // Main driver
 std::optional<SmallVector<Operation *>> handleRegion(IRRewriter &builder, Region &r,
