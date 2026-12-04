@@ -426,6 +426,8 @@ jobs:
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Linux Arm
     runs-on: blacksmith-32vcpu-ubuntu-2404-arm
+    env:
+      PYTEST_ADDOPTS: --dist=worksteal
 
     steps:
     - name: Checkout Catalyst repo
