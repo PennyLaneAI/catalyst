@@ -661,7 +661,7 @@ module {
 
     ASSERT_EQ(op.getOperatorName(), "PauliMeasure");
     ASSERT_FALSE(op.isModifiable());
-    ASSERT_EQ(op.getExtraData(), "");
+    ASSERT_FALSE(op.getSignatureUID().has_value());
 
     ASSERT_TRUE(op.getDynamicShape().empty());
 
@@ -735,7 +735,7 @@ func.func @testfunc(%wires : tensor<2xi64>) {
 
     ASSERT_EQ(op.getOperatorName(), "MeasureQreg");
     ASSERT_FALSE(op.isModifiable());
-    ASSERT_EQ(op.getExtraData(), "");
+    ASSERT_FALSE(op.getSignatureUID().has_value());
 
     catalyst::qref::WireLens expectedWires = {{"wires", 2}};
     ASSERT_EQ(op.getWireLens(), expectedWires);

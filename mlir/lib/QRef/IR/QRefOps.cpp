@@ -1229,9 +1229,7 @@ WireLens OperatorOp::getWireLens() {
                                    static_cast<bool>(getQreg()));
 }
 
-std::string OperatorOp::getExtraData() {
-    return getUID().has_value() ? std::to_string(getUID().value()) : "";
-}
+std::optional<uint64_t> OperatorOp::getSignatureUID() { return getUID(); }
 
 // MeasurementOp
 

@@ -183,20 +183,19 @@ def DecomposableOp : OpInterface<"DecomposableOp"> {
             "mlir::DictionaryAttr", "getStaticData"
         >,
         InterfaceMethod<
-            "Return a string representation of any additional data an operator may need to provide"
-            " for uniqueness (ex. UID), or emptystring if not applicable.",
-            "std::string", "getExtraData", (ins), [{}], [{ return ""; }]
+            "Return the unique ID that summarizes the operator's non-lowerable arguments, if any.",
+            "std::optional<uint64_t>", "getSignatureUID", (ins), [{}], [{ return std::nullopt; }]
         >,
         InterfaceMethod<
-            "Return the operation's ID for use with the graph. "
-            "This should be computed by the following convention:\n"
-            "```\n"
-            "name + {map params to list of types} + {map wire args to number of wires} + {static data} + [extra data]\n"
-            "```\n"
-            "Note that extra data is currently specific to `OperatorOp`s, and should only appear when present."
-            "Each of these maps should be sorted lexicographically by key."
+            "Return the operator signature of this operation, with its own modifiers. "
             "In general, this should be computed by the default here and not overridden.",
-            "std::string", "getGraphOpId", (ins), [{}], [{ return ::catalyst::qref::defaultGetGraphOpId($_op.getOperation()); }]
+            "::catalyst::quantum::OpSignatureAttr", "getSignature", (ins), [{}],
+            [{ return ::catalyst::qref::defaultGetSignature($_op.getOperation()); }]
+        >,
+        InterfaceMethod<
+            "Return the operation's ID for use with the graph, printed from its signature.",
+            "std::string", "getGraphOpId", (ins), [{}],
+            [{ return $_op.getSignature().getGraphOpId(); }]
         >
     ];
 }

@@ -14,7 +14,39 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "llvm/ADT/SmallVector.h"
 #include "mlir/IR/Attributes.h"
+#include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/Types.h"
+
+namespace catalyst {
+namespace quantum {
+
+/// The dynamic parameter arguments of an operator with their types, in operand order.
+using DynamicShape = llvm::SmallVector<std::pair<std::string, llvm::SmallVector<mlir::Type>>>;
+
+/// Named wire-group lengths, excluding control wires.
+using WireLens = llvm::SmallVector<std::pair<std::string, size_t>>;
+
+/// The modifiers applied to an operator. The type of the work wires is only meaningful when there
+/// are work wires.
+struct OpModifiers {
+    bool adjoint = false;
+    unsigned numCtrls = 0;
+    unsigned numWorkWires = 0;
+    bool borrowedWorkWires = false;
+
+    bool operator==(const OpModifiers &) const = default;
+};
+
+} // namespace quantum
+} // namespace catalyst
 
 #include "Quantum/IR/QuantumEnums.h.inc"
 #define GET_ATTRDEF_CLASSES

@@ -571,7 +571,7 @@ def CustomOp : UnitaryGate_Op<"custom", [DifferentiableGate, NoMemoryEffect,
 def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, NoMemoryEffect,
                                              AttrSizedOperandSegments, AttrSizedResultSegments,
                                              DeclareOpInterfaceMethods<DecomposableOp,
-                                                ["getExtraData"]>]> {
+                                                ["getSignatureUID"]>]> {
     let summary = "A generalized quantum operation with arbitrary input signature.";
     let description = [{
         The `quantum.operator` is a generic representation for arbitrary quantum operations
