@@ -1259,6 +1259,7 @@ llvm::StringRef PCPhaseOp::getResourceName() { return "PCPhase"; }
 llvm::StringRef QubitUnitaryOp::getResourceName() { return "QubitUnitary"; }
 
 llvm::StringRef MeasurementOp::getResourceName() { return getOpName(); }
+quantum::OpSignatureAttr MeasurementOp::getResourceSignature() { return getSignature(); }
 // Note: getResourceNumQubits for MeasurementOp does not consider QReg mode.
 // This is currently consistent with behavior of OperatorOp, and must be updated together if the
 // behavior is to be modifed.

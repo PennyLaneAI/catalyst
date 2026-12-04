@@ -375,6 +375,11 @@ class UnitaryGate_Op<string mnemonic, list<Trait> traits = []> :
             return getAdjointFlag();
         }
 
+        // Every unitary gate is a frontend operator.
+        ::catalyst::quantum::OpSignatureAttr getResourceSignature() {
+            return getSignature();
+        }
+
     }];
 
     let extraClassDeclaration = extraBaseClassDeclaration;
@@ -1256,7 +1261,7 @@ class Measurement_Op<string mnemonic, list<Trait> traits = []> :
 def MeasurementOp : Quantum_Op<"measurement", [
         MeasurementProcess, AttrSizedOperandSegments, AttrSizedResultSegments,
         DeclareOpInterfaceMethods<DecomposableOp>,
-        DeclareOpInterfaceMethods<ResourceQuantumOpInterface>]> {
+        DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceSignature"]>]> {
     let summary = "A generic mid-circuit measurement with classical results.";
     let description = [{
         Represents a named measurement with arbitrary classical parameters and

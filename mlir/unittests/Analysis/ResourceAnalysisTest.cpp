@@ -19,10 +19,12 @@
 #include "gtest/gtest.h"
 #include "llvm/ADT/SmallVector.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/IR/Builders.h"
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/Parser/Parser.h"
 #include "mlir/Support/TypeID.h"
 
+#include "PBC/IR/PBCDialect.h"
 #include "Quantum/IR/QuantumDialect.h"
 
 using namespace mlir;
@@ -199,5 +201,40 @@ TEST(ResourceAnalysis, MutualRecursionKeepsExternalModifiersAndNonrecursiveCalls
         }
     }
     EXPECT_EQ(warnings, 2u);
+}
+
+TEST(ResourceAnalysis, DetailedOperationsAreCountedBySignature) {
+    MLIRContext context;
+    context.loadDialect<func::FuncDialect, quantum::QuantumDialect, pbc::PBCDialect>();
+    auto module = parseSourceString<ModuleOp>(R"mlir(
+        func.func @entry(%q0: !quantum.bit, %q1: !quantum.bit) attributes {quantum.node} {
+            %h = quantum.custom "Hadamard"() %q0 : !quantum.bit
+            %m, %a = quantum.measure %h : i1, !quantum.bit
+            %p:2 = pbc.ppr ["X", "Z"](4) %a, %q1 : !quantum.bit, !quantum.bit
+            %r:2 = pbc.ppr ["X", "Z"](4) %p#0, %p#1 : !quantum.bit, !quantum.bit
+            return
+        }
+    )mlir",
+                                              &context);
+    ASSERT_TRUE(module);
+
+    ResourceAnalysis analysis(*module, {}, /*collectDetailedOperations=*/true);
+    const auto *flat = analysis.getFlattenedResource("entry");
+    ASSERT_NE(flat, nullptr);
+
+    Builder builder(&context);
+    auto hadamard = quantum::OpSignatureAttr::get(&context, "Hadamard", {}, {{"wires", 1}});
+    auto measure = quantum::OpSignatureAttr::get(&context, "MidCircuitMeasure", {}, {{"wires", 1}});
+    auto ppr = quantum::OpSignatureAttr::get(
+        &context, "PPR-pi/4", {}, {{"wires", 2}},
+        builder.getDictionaryAttr(builder.getNamedAttr("pauli_word", builder.getStringAttr("XZ"))));
+    EXPECT_EQ(flat->detailedOperations.size(), 3u);
+    EXPECT_EQ(flat->detailedOperations.lookup(hadamard), 1);
+    EXPECT_EQ(flat->detailedOperations.lookup(measure), 1);
+    EXPECT_EQ(flat->detailedOperations.lookup(ppr), 2);
+
+    // Only decomposable operations are registered with the decomposition graph.
+    EXPECT_EQ(flat->observedSignatures.size(), 1u);
+    EXPECT_TRUE(flat->observedSignatures.contains(hadamard));
 }
 } // namespace

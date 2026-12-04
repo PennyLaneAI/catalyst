@@ -72,7 +72,10 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
     }
 
     mergeStringMap(measurements, other.measurements, method);
-    mergeStringMap(detailedOperations, other.detailedOperations, method);
+    for (const auto &[signature, count] : other.detailedOperations) {
+        auto &slot = detailedOperations[signature];
+        slot = applyMerge(slot, count, method);
+    }
 
     observedSignatures.insert_range(other.observedSignatures);
     for (const auto &[ctx, name] : other.modifierContexts) {
@@ -120,7 +123,7 @@ void ResourceResult::multiplyBy(double scalar) {
     }
 
     for (auto &entry : detailedOperations) {
-        entry.getValue() *= scalar;
+        entry.second *= scalar;
     }
 
     for (auto &entry : classicalInstructions) {
@@ -238,8 +241,8 @@ llvm::json::Object ResourceResult::toJson() const {
 
     // Detail operations
     llvm::json::Object detailedOperationsObject;
-    for (const auto &entry : detailedOperations) {
-        detailedOperationsObject[entry.getKey()] = countToJson(entry.getValue());
+    for (const auto &[signature, count] : detailedOperations) {
+        detailedOperationsObject[signature.getGraphOpId()] = countToJson(count);
     }
     if (collectDetailedOperations) {
         funcObj["quantum_operations_detailed"] = std::move(detailedOperationsObject);
@@ -271,25 +274,17 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
 
     SmallVector<NamedAttribute> entries;
     // operations, in graph op id order
-    llvm::StringMap<quantum::OpSignatureAttr> signatures;
-    for (quantum::OpSignatureAttr signature : result.observedSignatures) {
-        signatures[signature.getGraphOpId()] = signature;
+    SmallVector<std::pair<std::string, Attribute>> opsByGraphOpId;
+    for (const auto &[signature, count] : result.detailedOperations) {
+        auto countAttr =
+            IntegerAttr::get(IntegerType::get(ctx, 64), static_cast<int64_t>(std::llround(count)));
+        opsByGraphOpId.emplace_back(signature.getGraphOpId(),
+                                    ArrayAttr::get(ctx, {signature, countAttr}));
     }
-    SmallVector<StringRef> opIds;
-    for (const auto &opEntry : result.detailedOperations) {
-        opIds.push_back(opEntry.getKey());
-    }
-    llvm::sort(opIds);
+    llvm::sort(opsByGraphOpId, llvm::less_first());
     SmallVector<Attribute> opsEntries;
-    for (StringRef opId : opIds) {
-        // Operations that are not decomposable have no signature yet, only a name.
-        quantum::OpSignatureAttr signature = signatures.lookup(opId);
-        if (!signature) {
-            signature = quantum::OpSignatureAttr::get(ctx, opId, {}, {});
-        }
-        int64_t count = static_cast<int64_t>(std::llround(result.detailedOperations.lookup(opId)));
-        opsEntries.push_back(
-            ArrayAttr::get(ctx, {signature, IntegerAttr::get(IntegerType::get(ctx, 64), count)}));
+    for (const auto &entry : opsByGraphOpId) {
+        opsEntries.push_back(entry.second);
     }
     entries.push_back(
         NamedAttribute(StringAttr::get(ctx, "operations"), ArrayAttr::get(ctx, opsEntries)));

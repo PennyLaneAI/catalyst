@@ -122,18 +122,14 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         estimate.hasDynLoop = result.hasDynLoop;
         estimate.autoQubitManagement = result.autoQubitManagement;
 
-        // Decomposable gates are keyed by their graph op id (GOID).
-        for (const auto &opEntry : result.detailedOperations) {
+        for (const auto &[signature, scale] : result.detailedOperations) {
             OperatorNode operatorNode;
-            std::string goid = opEntry.getKey().str();
-            double scale = opEntry.getValue();
-            operatorNode.id = goid;
+            operatorNode.id = signature.getGraphOpId();
 
             auto graphOp = solution.find(operatorNode);
             if (graphOp == solution.end()) {
-                // this case should not happen, because the graph should be complete
                 // Not a graph operator (e.g. a mid-circuit measurement): count the op itself.
-                estimate.operations[goid][{-1, -1}] += scale;
+                estimate.operations[signature.getModifiedName()][{-1, -1}] += scale;
                 continue;
             }
             for (const auto &[basisOp, count] : graphOp->second.basisCounts) {

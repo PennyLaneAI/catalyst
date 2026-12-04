@@ -20,7 +20,8 @@ include "mlir/IR/OpBase.td"
 // Dialect-agnostic interfaces used by ResourceAnalysis. Dialects opt in by
 // implementing these interfaces so the analysis does not hard-code op names.
 // Each interface maps to one ResourceResult field:
-//   ResourceQuantumOpInterface      -> operations[name][{numQubits, numParams}]
+//   ResourceQuantumOpInterface      -> operations[name][{numQubits, numParams}], and
+//                                      detailedOperations[signature]
 //   ResourceAllocQubitOpInterface   -> num_alloc_qubits
 //   ResourceMeasurementOpInterface  -> measurements[name]
 
@@ -42,6 +43,10 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
     accumulates them into `ResourceResult::operations` keyed by
     `(name, numQubits, numParams)`. Region-level adjoint wrapping is handled
     by the analysis; ops only expose their own adjoint flag when present.
+
+    Each op also has an operator signature, its identity. When detailed operations
+    are collected, the analysis counts them by signature in
+    `ResourceResult::detailedOperations`.
   }];
 
   let cppNamespace = "::catalyst";
@@ -49,11 +54,6 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
     InterfaceMethod<
         "Return the resource display name for this op (without Adjoint(...) wrapping).",
         "llvm::StringRef", "getResourceName", (ins), /*methodBody*/[{}]
-    >,
-    InterfaceMethod<
-        "Return the resource display name for this op (with detailed information).",
-        "llvm::StringRef", "getResourceDetailedName", (ins), /*methodBody*/[{}],
-        /*default=*/[{ return $_op.getResourceName(); }]
     >,
     InterfaceMethod<
         "Return the number of target qubits this op acts on (excluding controls).",
@@ -71,6 +71,30 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
         "Return whether this op's own adjoint attribute is set (e.g. unit attr `adj`).",
         "bool", "getResourceAdjointFlag", (ins), /*methodBody*/[{}],
         /*default=*/[{ return false; }]
+    >,
+    InterfaceMethod<
+        "Return the static data that tells this op apart from others of the same name "
+        "(e.g. a Pauli word).",
+        "mlir::DictionaryAttr", "getResourceStaticData", (ins), /*methodBody*/[{}],
+        /*default=*/[{ return mlir::DictionaryAttr::get($_op->getContext()); }]
+    >,
+    InterfaceMethod<
+        "Return the operator signature of this op, with its own modifiers. By default, the "
+        "signature is the resource name, the target qubits as one wire argument, and the static "
+        "data. Ops of a frontend operator return that operator's signature.",
+        "::catalyst::quantum::OpSignatureAttr", "getResourceSignature", (ins), /*methodBody*/[{}],
+        /*default=*/[{
+            ::catalyst::quantum::WireLens wires;
+            if (uint64_t numQubits = $_op.getResourceNumQubits()) {
+                wires.emplace_back("wires", numQubits);
+            }
+            ::catalyst::quantum::OpModifiers modifiers;
+            modifiers.adjoint = $_op.getResourceAdjointFlag();
+            modifiers.numCtrls = $_op.getResourceNumCtrlQubits();
+            return ::catalyst::quantum::OpSignatureAttr::get(
+                $_op->getContext(), $_op.getResourceName(), {}, wires,
+                $_op.getResourceStaticData(), std::nullopt, modifiers);
+        }]
     >,
   ];
 }

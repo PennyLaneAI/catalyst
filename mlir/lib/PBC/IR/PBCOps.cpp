@@ -303,97 +303,67 @@ llvm::StringRef RefPPRotationOp::getResourceName() { return getPPRResourceName(*
 llvm::StringRef RefPPMeasurementOp::getResourceName() { return "PPM"; }
 llvm::StringRef RefSelectPPMeasurementOp::getResourceName() { return "PPM"; }
 
-std::string getDetailedStateName(LogicalInitKind initState) {
-    switch (initState) {
-    case LogicalInitKind::zero:
-        return "|0)";
-    case LogicalInitKind::one:
-        return "|1)";
-    case LogicalInitKind::plus:
-        return "|+)";
-    case LogicalInitKind::minus:
-        return "|-)";
-    case LogicalInitKind::plus_i:
-        return "|+i)";
-    case LogicalInitKind::minus_i:
-        return "|-i)";
-    case LogicalInitKind::magic:
-        return "|M)";
-    case LogicalInitKind::magic_conj:
-        return "|M†)";
-    }
-    return "";
-}
-
-static std::string getPauliProductString(ArrayAttr pauliProduct) {
-    std::string result;
+static std::string getPauliWord(ArrayAttr pauliProduct) {
+    std::string word;
     for (Attribute attr : pauliProduct) {
-        if (!result.empty()) {
-            result += ',';
-        }
-        result += cast<StringAttr>(attr).getValue();
+        word += cast<StringAttr>(attr).getValue();
     }
-    return result;
+    return word;
 }
 
-static llvm::StringRef getInitStateResourceDetailedName(MLIRContext *ctx, llvm::StringRef baseName,
-                                                        LogicalInitKind initState) {
-    return StringAttr::get(ctx, std::string(baseName) + "[" + getDetailedStateName(initState) + "]")
-        .getValue();
+static DictionaryAttr getInitStateStaticData(MLIRContext *ctx, LogicalInitKind initState) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(builder.getNamedAttr(
+        "init_state", builder.getStringAttr(stringifyLogicalInitKind(initState))));
 }
 
-static llvm::StringRef getPauliProductResourceDetailedName(MLIRContext *ctx,
-                                                           llvm::StringRef baseName,
-                                                           ArrayAttr pauliProduct) {
-    return StringAttr::get(ctx,
-                           std::string(baseName) + "[" + getPauliProductString(pauliProduct) + "]")
-        .getValue();
+static DictionaryAttr getPauliProductStaticData(MLIRContext *ctx, ArrayAttr pauliProduct) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(
+        builder.getNamedAttr("pauli_word", builder.getStringAttr(getPauliWord(pauliProduct))));
 }
 
-static llvm::StringRef getSelectPauliProductResourceDetailedName(MLIRContext *ctx,
-                                                                 llvm::StringRef baseName,
-                                                                 ArrayAttr pauliProduct0,
-                                                                 ArrayAttr pauliProduct1) {
-    return StringAttr::get(ctx, std::string(baseName) + "[" + getPauliProductString(pauliProduct0) +
-                                    ":" + getPauliProductString(pauliProduct1) + "]")
-        .getValue();
+static DictionaryAttr getSelectPauliProductStaticData(MLIRContext *ctx, ArrayAttr pauliProduct0,
+                                                      ArrayAttr pauliProduct1) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(
+        {builder.getNamedAttr("pauli_word_0", builder.getStringAttr(getPauliWord(pauliProduct0))),
+         builder.getNamedAttr("pauli_word_1", builder.getStringAttr(getPauliWord(pauliProduct1)))});
 }
 
-llvm::StringRef PrepareStateOp::getResourceDetailedName() {
-    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+DictionaryAttr PrepareStateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
 }
-llvm::StringRef FabricateOp::getResourceDetailedName() {
-    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+DictionaryAttr FabricateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
 }
-llvm::StringRef PPRotationOp::getResourceDetailedName() {
-    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+DictionaryAttr PPRotationOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
 }
-llvm::StringRef PPRotationArbitraryOp::getResourceDetailedName() {
-    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+DictionaryAttr PPRotationArbitraryOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
 }
-llvm::StringRef PPMeasurementOp::getResourceDetailedName() {
-    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+DictionaryAttr PPMeasurementOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
 }
-llvm::StringRef SelectPPMeasurementOp::getResourceDetailedName() {
-    return getSelectPauliProductResourceDetailedName(getContext(), getResourceName(),
-                                                     getPauliProduct_0(), getPauliProduct_1());
+DictionaryAttr SelectPPMeasurementOp::getResourceStaticData() {
+    return getSelectPauliProductStaticData(getContext(), getPauliProduct_0(), getPauliProduct_1());
 }
 
-llvm::StringRef RefPrepareStateOp::getResourceDetailedName() {
-    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+DictionaryAttr RefPrepareStateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
 }
-llvm::StringRef RefFabricateOp::getResourceDetailedName() {
-    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+DictionaryAttr RefFabricateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
 }
-llvm::StringRef RefPPRotationOp::getResourceDetailedName() {
-    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+DictionaryAttr RefPPRotationOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
 }
-llvm::StringRef RefPPMeasurementOp::getResourceDetailedName() {
-    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+DictionaryAttr RefPPMeasurementOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
 }
-llvm::StringRef RefSelectPPMeasurementOp::getResourceDetailedName() {
-    return getSelectPauliProductResourceDetailedName(getContext(), getResourceName(),
-                                                     getPauliProduct_0(), getPauliProduct_1());
+DictionaryAttr RefSelectPPMeasurementOp::getResourceStaticData() {
+    return getSelectPauliProductStaticData(getContext(), getPauliProduct_0(), getPauliProduct_1());
 }
 
 // TODO: Once PBC's interface is improved, we can remove these implementation

@@ -699,27 +699,24 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &result,
                                                 bool isAdjoint, unsigned numControlQubits,
                                                 unsigned numWorkWires, bool isBorrowed) const {
-    if (auto inst = dyn_cast<quantum::DecomposableOp>(op)) {
-        quantum::OpSignatureAttr signature = inst.getSignature();
-        quantum::OpModifiers own = signature.getModifiers();
-
-        // Combine the modifiers of the enclosing regions with the operation's own.
-        auto [adj, nCtrl] =
-            composeModifiers({isAdjoint, numControlQubits}, {own.adjoint, own.numCtrls});
-        auto [finalWorkWires, finalBorrowed] = composeWorkWires(
-            numWorkWires, isBorrowed, own.numWorkWires,
-            own.borrowedWorkWires ? CTRL_WORK_WIRE_TYPE_BORROWED : CTRL_WORK_WIRE_TYPE_ZEROED);
-
-        signature = signature.withModifiers({adj, nCtrl, finalWorkWires, finalBorrowed});
-        result.detailedOperations[signature.getGraphOpId()] += 1;
-        result.observedSignatures.insert(signature);
+    auto inst = dyn_cast<ResourceQuantumOpInterface>(op);
+    if (!inst) {
         return;
     }
+    quantum::OpSignatureAttr signature = inst.getResourceSignature();
+    quantum::OpModifiers own = signature.getModifiers();
 
-    if (auto inst = dyn_cast<ResourceQuantumOpInterface>(op)) {
-        std::string opID = inst.getResourceDetailedName().str();
-        result.detailedOperations[opID] += 1;
-        return;
+    // Combine the modifiers of the enclosing regions with the operation's own.
+    auto [adj, nCtrl] =
+        composeModifiers({isAdjoint, numControlQubits}, {own.adjoint, own.numCtrls});
+    auto [finalWorkWires, finalBorrowed] = composeWorkWires(
+        numWorkWires, isBorrowed, own.numWorkWires,
+        own.borrowedWorkWires ? CTRL_WORK_WIRE_TYPE_BORROWED : CTRL_WORK_WIRE_TYPE_ZEROED);
+
+    signature = signature.withModifiers({adj, nCtrl, finalWorkWires, finalBorrowed});
+    result.detailedOperations[signature] += 1;
+    if (isa<quantum::DecomposableOp>(op)) {
+        result.observedSignatures.insert(signature);
     }
 }
 
@@ -740,8 +737,8 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
             innerDst[sizeEntry.first] += sizeEntry.second * count;
         }
     }
-    for (const auto &opEntry : source.detailedOperations) {
-        dest.detailedOperations[opEntry.getKey()] += opEntry.getValue() * count;
+    for (const auto &[signature, opCount] : source.detailedOperations) {
+        dest.detailedOperations[signature] += opCount * count;
     }
     dest.observedSignatures.insert_range(source.observedSignatures);
     for (const auto &m : source.measurements) {

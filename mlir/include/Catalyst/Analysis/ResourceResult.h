@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
@@ -47,12 +48,13 @@ struct ResourceResult {
     // name -> ((numWires, numParams) -> count)
     llvm::StringMap<llvm::DenseMap<std::pair<int, int>, double>> operations;
 
-    // Per-GOID resource counts
-    llvm::StringMap<double> detailedOperations;
+    // quantum, qref, pbc, mbqc operations counted by signature, with the modifiers of their
+    // context, when `collectDetailedOperations` is enabled
+    llvm::MapVector<quantum::OpSignatureAttr, double> detailedOperations;
 
-    // Signatures of the decomposable operations observed under this result, with the modifiers
-    // of their context, when `collectDetailedOperations` is enabled. Accounts for dynamic-trip
-    // loops.
+    // Signatures of the decomposable operations observed under this result, when
+    // `collectDetailedOperations` is enabled. These are the operations registered with the
+    // decomposition graph. Accounts for dynamic-trip loops.
     llvm::SetVector<quantum::OpSignatureAttr> observedSignatures;
 
     // Modifier region contexts under which this (real) function should be
