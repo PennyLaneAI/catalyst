@@ -62,7 +62,6 @@ def test_on_demand_adjoint_id_routes_to_adjoint_rules():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -75,8 +74,8 @@ def test_on_demand_adjoint_id_routes_to_adjoint_rules():
         print(out)
 
     # CHECK: module {
-    # CHECK-DAG: func.func private @__builtin_adj_rule{{(_[0-9]+)?}}{{.*}}"SingleParam{{.*}}target_gate = "Adjoint(NoParams){}{reg:2}{}"
-    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}"Adjoint(SingleParam{{.*}}target_gate = "Adjoint(NoParams){}{reg:2}{}"
+    # CHECK-DAG: func.func private @__builtin_adj_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
+    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}, adjoint>{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
     # CHECK: qref.adjoint
 
 

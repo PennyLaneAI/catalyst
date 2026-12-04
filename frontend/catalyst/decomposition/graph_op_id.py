@@ -16,6 +16,8 @@
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 import pennylane2 as qp
@@ -42,11 +44,8 @@ _SPECIAL_LOWERINGS = {}
 CTRL_WORK_WIRES = "ctrl_work_wires"
 CTRL_WORK_WIRE_TYPE = "ctrl_work_wire_type"
 
-_ID_GROUPS = re.compile(
-    r"(?P<name>[^{]*)(?P<dynamic>\{[^{}]*\})\{(?P<wires>[^{}]*)\}(?P<static>\{.*\})"
-    r"(?P<uid>\[-?\d+\])?",
-    re.DOTALL,
-)
+# Names a signature prints without quotes: integers without leading zeros, and identifiers.
+_BARE_NAME = re.compile(r"0|[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _is_measurement_op(op_cls):
@@ -108,76 +107,117 @@ def format_dynamic_params_for_id(dynamic_shape):
     )
 
 
-def build_graph_op_id(
-    operator_name: str,
-    dynamic_shape: Mapping[str, Sequence[str]],
-    wire_lens: Mapping[str, int],
-    static_data: Mapping[str, Any],
-    *,
-    modifiers: ModifierState = ModifierState(),
-    uid: int | None = None,
-) -> SerializedGraphOpID:
-    """Build a canonical frontend GraphOpID from its identity components.
+@dataclass(frozen=True)
+class OpSignature:
+    """An abstract operator instance, the frontend form of the compiler's ``#quantum.op_signature``.
 
-    Work wires available to the controls are spelled as a ``ctrl_work_wires`` wire-group entry
-    together with a ``ctrl_work_wire_type`` static-data entry. Without work wires neither appears,
-    so such an id is unchanged.
+    Decomposition rules carry signatures as their ``target_gate`` and in their ``resources``. The
+    graph op id is printed from the signature, as the compiler prints it from the attribute.
+
+    Attributes:
+        name: the operator's name, without modifiers
+        params: parameter names with their MLIR types, in operand order
+        wires: wire argument names with their lengths, in name order
+        static: the static data, printed as an MLIR dictionary
+        uid: the UID of the hybrid arguments, if the operator has any
+        modifiers: the adjoint, the controls and the work wires available to the controls
     """
-    if modifiers.num_work_wires:
-        wire_lens = {**wire_lens, CTRL_WORK_WIRES: modifiers.num_work_wires}
-        static_data = {**static_data, CTRL_WORK_WIRE_TYPE: modifiers.work_wire_type}
 
-    name = modifiers.wrap_name(operator_name)
+    name: str
+    params: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    wires: tuple[tuple[str, int], ...] = ()
+    static: str = "{}"
+    uid: int | None = None
+    modifiers: ModifierState = ModifierState()
 
-    dynamic_id = format_dynamic_params_for_id(dict(sorted(dynamic_shape.items())))
-    wire_id = "{" + ",".join(f"{key}:{value}" for key, value in sorted(wire_lens.items())) + "}"
-    static_id = format_static_data_dict_for_id(dict(sorted(static_data.items())))
-    uid_id = f"[{uid}]" if uid is not None else ""
-    return SerializedGraphOpID(name + dynamic_id + wire_id + static_id + uid_id)
+    @classmethod
+    def build(
+        cls,
+        name: str,
+        dynamic_shape: Mapping[str, Sequence[str]] | None = None,
+        wire_lens: Mapping[str, int] | None = None,
+        static_data: Mapping[str, Any] | None = None,
+        *,
+        uid: int | None = None,
+        modifiers: ModifierState = ModifierState(),
+    ) -> "OpSignature":
+        """Build a signature from an operator's components, with its parameters in operand order."""
+        return cls(
+            name,
+            tuple((param, tuple(types)) for param, types in (dynamic_shape or {}).items()),
+            tuple(sorted((wire_lens or {}).items())),
+            format_static_data_dict_for_id(dict(sorted((static_data or {}).items()))),
+            uid,
+            modifiers,
+        )
+
+    @property
+    def base(self) -> "OpSignature":
+        """The signature of the unmodified operator."""
+        return replace(self, modifiers=ModifierState())
+
+    def with_modifiers(self, modifiers: ModifierState) -> "OpSignature":
+        """Return the signature of the operator under ``modifiers``, in place of its own."""
+        return replace(self, modifiers=modifiers)
+
+    @cached_property
+    def graph_op_id(self) -> SerializedGraphOpID:
+        """The graph op id, with the modified name and every group sorted by name.
+
+        Work wires available to the controls are spelled as a ``ctrl_work_wires`` wire-group entry
+        together with a ``ctrl_work_wire_type`` static-data entry. Without work wires neither
+        appears.
+        """
+        wire_lens = dict(self.wires)
+        static_id = self.static
+        if self.modifiers.num_work_wires:
+            wire_lens[CTRL_WORK_WIRES] = self.modifiers.num_work_wires
+            with mlir_build_context():
+                static = ir.DictAttr(ir.Attribute.parse(self.static))
+                entries = {static[i].name: static[i].attr for i in range(len(static))}
+                entries[CTRL_WORK_WIRE_TYPE] = ir.StringAttr.get(self.modifiers.work_wire_type)
+                static_id = str(ir.DictAttr.get(entries))
+
+        dynamic_id = format_dynamic_params_for_id(dict(sorted(self.params)))
+        wire_id = "{" + ",".join(f"{key}:{value}" for key, value in sorted(wire_lens.items())) + "}"
+        uid_id = f"[{self.uid}]" if self.uid is not None else ""
+        name = self.modifiers.wrap_name(self.name)
+        return name + dynamic_id + wire_id + static_id + uid_id
+
+    def __str__(self) -> str:
+        """The ``#quantum.op_signature`` attribute, as the compiler prints it."""
+        with mlir_build_context():
+            fields = [str(ir.StringAttr.get(self.name))]
+            if self.params:
+                params = ", ".join(
+                    f"{_print_name(param)}: "
+                    + (types[0] if len(types) == 1 else "(" + ", ".join(types) + ")")
+                    for param, types in self.params
+                )
+                fields.append(f"params = [{params}]")
+            if self.wires:
+                wires = ", ".join(f"{_print_name(wire)}: {length}" for wire, length in self.wires)
+                fields.append(f"wires = [{wires}]")
+        if self.static != "{}":
+            fields.append(f"static = {self.static}")
+        if self.uid is not None:
+            fields.append(f"uid = {self.uid}")
+        if self.modifiers.adjoint:
+            fields.append("adjoint")
+        if self.modifiers.control_count:
+            fields.append(f"ctrls = {self.modifiers.control_count}")
+        if self.modifiers.num_work_wires:
+            fields.append(
+                f"{self.modifiers.work_wire_type}_work_wires = {self.modifiers.num_work_wires}"
+            )
+        return "#quantum.op_signature<" + ", ".join(fields) + ">"
 
 
-def add_ctrl_work_wires_to_id(
-    op_id: SerializedGraphOpID, num_work_wires: int, work_wire_type: str
-) -> SerializedGraphOpID:
-    """Spell control work wires into a finished, controlled GraphOpID string.
-
-    This is :func:`build_graph_op_id`'s work-wire spelling for callers that only hold an id string.
-    The static-data group is re-printed through MLIR so that its entries stay in the attribute
-    printer's sorted order.
-
-    Args:
-        op_id (SerializedGraphOpID): a controlled GraphOpID carrying no control work wires yet
-        num_work_wires (int): the number of work wires available to the controls
-        work_wire_type (str): their type, ``"zeroed"`` or ``"borrowed"``
-
-    Returns:
-        SerializedGraphOpID: the GraphOpID with work wires spelled, or ``op_id`` without work wires
-
-    Raises:
-        ValueError: if ``op_id`` is malformed or already spells control work wires
-    """
-    if not num_work_wires:
-        return op_id
-
-    match = _ID_GROUPS.fullmatch(op_id)
-    if match is None:
-        raise ValueError(f"Malformed op id for graph decomposition, got {op_id}")
-
-    wire_lens = dict(entry.split(":") for entry in match["wires"].split(",") if entry)
-    if CTRL_WORK_WIRES in wire_lens:
-        raise ValueError(f"{op_id!r} already spells control work wires")
-    wire_lens[CTRL_WORK_WIRES] = str(num_work_wires)
-    wire_id = "{" + ",".join(f"{key}:{value}" for key, value in sorted(wire_lens.items())) + "}"
-
-    with mlir_build_context():
-        static = ir.DictAttr(ir.Attribute.parse(match["static"]))
-        entries = {static[i].name: static[i].attr for i in range(len(static))}
-        entries[CTRL_WORK_WIRE_TYPE] = ir.StringAttr.get(work_wire_type)
-        static_id = str(ir.DictAttr.get(entries))
-
-    return SerializedGraphOpID(
-        match["name"] + match["dynamic"] + wire_id + static_id + (match["uid"] or "")
-    )
+def _print_name(name: str) -> str:
+    """Print a parameter or wire name of a signature: bare when it can be, else quoted."""
+    if _BARE_NAME.fullmatch(name):
+        return name
+    return str(ir.StringAttr.get(name))
 
 
 class GraphOpID:
@@ -338,37 +378,30 @@ class GraphOpID:
         """Return the name of the operator."""
         return self.operator_name
 
-    def _build_id(self, modifiers: ModifierState) -> SerializedGraphOpID:
-        """Return the GraphOpId of the base operator under the given modifiers."""
-        uid = None
-        if self.extra_data:
-            assert self.uid >= 0, f"Failed to compute UID for operator {self.op}"
-            uid = self.uid
-        return build_graph_op_id(
-            self.get_operator_name(),
-            self.dynamic_shape,
-            self.wire_lens,
-            self.static_data,
-            modifiers=modifiers,
-            uid=uid,
-        )
-
-    def getGraphOpId(self, modifiers: ModifierState = ModifierState()) -> SerializedGraphOpID:
-        """
-        Return the GraphOpId as a string.
+    def signature(self, modifiers: ModifierState = ModifierState()) -> OpSignature:
+        """Return the operator's signature.
 
         ``modifiers`` are the ones the *caller* applies on top of the operator, e.g. a rule being
         distributed over adjoint. They compose with the modifiers the operator carries itself, so
-        an already-symbolic operator spells canonically instead of being wrapped twice.
+        an already-symbolic operator is spelled canonically instead of being wrapped twice. The
+        base operator, the one that owns the decomposition rules, is the signature's ``base``.
 
         NOTE: do not modify this method without also modifying the corresponding DecomposableOp
         interface in MLIR.
         """
-        return self._build_id(modifiers.compose(self.modifiers))
+        uid = None
+        if self.extra_data:
+            assert self.uid >= 0, f"Failed to compute UID for operator {self.op}"
+            uid = self.uid
+        return OpSignature.build(
+            self.get_operator_name(),
+            self.dynamic_shape,
+            self.wire_lens,
+            self.static_data,
+            uid=uid,
+            modifiers=modifiers.compose(self.modifiers),
+        )
 
-    def getBaseGraphOpId(self) -> SerializedGraphOpID:
-        """Return the GraphOpId of the base operator alone, leaving off the modifiers wrapping it.
-
-        The base is what owns the decomposition rules, so this is the id to look them up under.
-        """
-        return self._build_id(ModifierState())
+    def getGraphOpId(self, modifiers: ModifierState = ModifierState()) -> SerializedGraphOpID:
+        """Return the GraphOpId of the operator's :meth:`signature` under ``modifiers``."""
+        return self.signature(modifiers).graph_op_id

@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -178,15 +179,40 @@ OperatorNode getOperatorNode(OpSignatureAttr signature) {
     return parseOperator(signature.getGraphOpId());
 }
 
+using RuleOperations = llvm::SmallVector<std::pair<OpSignatureAttr, int64_t>>;
+
+/// The operators a rule produces with their counts: the `operations` entry of its resources, a
+/// list of `[signature, count]` pairs.
+FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
+    auto operations = dyn_cast_or_null<ArrayAttr>(resources.get("operations"));
+    if (!operations) {
+        return failure();
+    }
+    RuleOperations result;
+    for (Attribute entry : operations) {
+        auto pair = dyn_cast<ArrayAttr>(entry);
+        if (!pair || pair.size() != 2) {
+            return failure();
+        }
+        auto signature = dyn_cast<OpSignatureAttr>(pair[0]);
+        auto count = dyn_cast<IntegerAttr>(pair[1]);
+        if (!signature || !count || count.getType().isInteger(1)) {
+            return failure();
+        }
+        result.emplace_back(signature, count.getInt());
+    }
+    return result;
+}
+
 LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     llvm::StringRef ruleName = rule.getName();
 
     // 1. Mandatory Attribute Check (Target Gate and Resources)
-    auto targetGateAttr = rule->getAttrOfType<StringAttr>(DecompUtils::target_gate_attr_name);
+    OpSignatureAttr target = DecompUtils::getTargetSignature(rule);
     auto resourcesAttr = rule->getAttrOfType<DictionaryAttr>("resources");
-    if (!targetGateAttr) {
+    if (!target) {
         llvm::errs() << "Cannot parse decomposition rule " << ruleName
-                     << " without the `target_gate` attribute.\n";
+                     << " without an operator signature as its `target_gate` attribute.\n";
         LDBG() << rule;
         return failure();
     }
@@ -208,11 +234,11 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
         return failure();
     }
 
-    // 2. Extract 'operations' dictionary from resources
-    auto operations = dyn_cast_or_null<DictionaryAttr>(resourcesAttr.get("operations"));
-    if (!operations) {
+    // 2. Extract the produced operations from resources
+    FailureOr<RuleOperations> operations = getRuleOperations(resourcesAttr);
+    if (failed(operations)) {
         llvm::errs() << "Cannot parse resource for decomposition rule " << ruleName
-                     << " without `operations` attribute.\n";
+                     << " without `operations`, a list of [signature, count] pairs.\n";
         LDBG() << rule;
         return failure();
     }
@@ -220,13 +246,10 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     // 3. Populate RuleNode
     RuleNode ruleNode;
     ruleNode.name = ruleName.str();
-    ruleNode.output = parseOperator(targetGateAttr.getValue());
+    ruleNode.output = getOperatorNode(target);
 
-    for (const auto &namedAttr : operations) {
-        if (auto intAttr = dyn_cast<IntegerAttr>(namedAttr.getValue())) {
-            ruleNode.inputs.push_back({parseOperator(namedAttr.getName().strref()),
-                                       static_cast<uint32_t>(intAttr.getInt())});
-        }
+    for (const auto &[signature, count] : *operations) {
+        ruleNode.inputs.push_back({getOperatorNode(signature), static_cast<uint32_t>(count)});
     }
 
     // 4. Add RuleNode
@@ -335,12 +358,13 @@ LogicalResult loadDecompositionRules(ModuleOp module,
 
     WalkResult walkResult = module.walk([&](mlir::func::FuncOp func) {
         if (func->hasAttr(DecompUtils::target_gate_attr_name)) {
-            // TODO: remove GOID inspection
-            llvm::StringRef targetGate =
-                func->getAttrOfType<mlir::StringAttr>(DecompUtils::target_gate_attr_name)
-                    .getValue()
-                    .take_until([](char c) { return c == '{'; }) // remove GOID data
-                    .drop_while(llvm::isDigit);                  // remove <n>C numeric prefix
+            // Fixed and excluded rules are chosen per operator name and modifiers, for any number
+            // of controls, e.g. "C(Adjoint(RX))" for "2C(Adjoint(RX))".
+            std::string targetGate;
+            if (OpSignatureAttr target = DecompUtils::getTargetSignature(func)) {
+                targetGate =
+                    llvm::StringRef(target.getModifiedName()).drop_while(llvm::isDigit).str();
+            }
 
             auto fixed = opToFixedDecompName.find(targetGate);
             auto excluded = opToExcludedDecompNames.find(targetGate);
@@ -389,41 +413,46 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
     SymbolTable circuitSymbols(module);
     SymbolTable librarySymbols(ruleLibrary);
 
-    llvm::StringSet<> handledOpIds;
+    llvm::DenseSet<OpSignatureAttr> handled;
     llvm::SmallVector<DictionaryAttr> availableRules;
-    // Add IDs from existing decomposable ops with decomposition rules
+    // Add the operators of existing decomposition rules
     // NOTE: if one decomposition rule for an op is available, a fetch for that op will not be
     // triggered. Additional rules for that op may be acquired as a result of the traversal of the
     // closure of the fetched rules.
     for (ModuleOp source : {module, ruleLibrary}) {
         source.walk([&](func::FuncOp func) {
-            if (auto target = func->getAttrOfType<StringAttr>("target_gate")) {
-                handledOpIds.insert(target.getValue());
-                auto name = func->getAttrOfType<StringAttr>("frontend_name");
-                auto resources = func->getAttrOfType<DictionaryAttr>("resources");
-                auto operations =
-                    resources ? dyn_cast_or_null<DictionaryAttr>(resources.get("operations"))
-                              : DictionaryAttr{};
-                // Incomplete identities cannot safely suppress a rule's body tracing.
-                if (!name || !operations || !llvm::all_of(operations, [](NamedAttribute entry) {
-                        auto count = dyn_cast<IntegerAttr>(entry.getValue());
-                        return count && !count.getType().isInteger(1);
-                    })) {
-                    return;
-                }
-                NamedAttrList entry;
-                entry.set("target_gate", target);
-                entry.set("frontend_name", name);
-                entry.set("resources", operations);
-                availableRules.push_back(entry.getDictionary(context));
+            OpSignatureAttr target = DecompUtils::getTargetSignature(func);
+            if (!target) {
+                return;
             }
+            handled.insert(target);
+            auto name = func->getAttrOfType<StringAttr>("frontend_name");
+            auto resources = func->getAttrOfType<DictionaryAttr>("resources");
+            // Incomplete identities cannot safely suppress a rule's body tracing.
+            FailureOr<RuleOperations> operations = failure();
+            if (resources) {
+                operations = getRuleOperations(resources);
+            }
+            if (!name || failed(operations)) {
+                return;
+            }
+            // Python identifies a rule by the graph op ids of its target and resources.
+            NamedAttrList resourceIds;
+            for (const auto &[signature, count] : *operations) {
+                resourceIds.set(signature.getGraphOpId(),
+                                IntegerAttr::get(IntegerType::get(context, 64), count));
+            }
+            NamedAttrList entry;
+            entry.set("target_gate", StringAttr::get(context, target.getGraphOpId()));
+            entry.set("frontend_name", name);
+            entry.set("resources", resourceIds.getDictionary(context));
+            availableRules.push_back(entry.getDictionary(context));
         });
     }
 
     llvm::SmallVector<OpSignatureAttr> requested;
     for (OpSignatureAttr signature : signatures) {
-        OperatorNode node = getOperatorNode(signature);
-        if (!handledOpIds.contains(node.id) && !targetGateSet.contains(node)) {
+        if (!handled.contains(signature) && !targetGateSet.contains(getOperatorNode(signature))) {
             requested.push_back(signature);
         }
     }

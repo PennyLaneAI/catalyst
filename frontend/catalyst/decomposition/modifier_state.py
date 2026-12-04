@@ -26,8 +26,6 @@ from pennylane2.decomposition.resources import resolve_work_wire_type
 from pennylane2.ops.op_math.adjoint2 import Adjoint2
 from pennylane2.ops.op_math.controlled2 import ControlledOp2
 
-from catalyst.decomposition.type_utils import SerializedGraphOpID
-
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
@@ -110,22 +108,6 @@ class ModifierState:
         if self.is_controlled:
             op_name = self._wrap_modifier_name(op_name, self._control_modifier(self.control_count))
         return op_name
-
-    def wrap_id(self, op_id: SerializedGraphOpID) -> SerializedGraphOpID:
-        """Wrap a graphOpId's name, preserving its parameter, wire, static-data and UID suffix."""
-        if not self.is_modified:
-            return op_id
-        assert "{" in op_id, f"Malformed op id for graph decomposition, got {op_id}"
-        split = op_id.find("{")
-        wrapped_id = SerializedGraphOpID(self.wrap_name(op_id[:split]) + op_id[split:])
-        if self.num_work_wires:
-            # Imported lazily because GraphOpID also uses ModifierState.
-            from catalyst.decomposition.graph_op_id import add_ctrl_work_wires_to_id
-
-            wrapped_id = add_ctrl_work_wires_to_id(
-                wrapped_id, self.num_work_wires, self.work_wire_type
-            )
-        return wrapped_id
 
     def wrap_callable(
         self, body: Callable, ctrl_wires=None, ctrl_values=None, work_wires=None

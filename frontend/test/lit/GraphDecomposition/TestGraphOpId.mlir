@@ -28,7 +28,7 @@ func.func @circuit(%q: !quantum.bit) -> !quantum.bit {
 }
 
 // ALL: func.func private @my_decomp(
-func.func private @my_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate="testHadamard{}{wires:1}{}", frontend_name = "my_decomp"
+func.func private @my_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_signature<"testHadamard", wires = [wires: 1]>, frontend_name = "my_decomp"
 } {
   %q0 = quantum.custom "testPauliX"() %q : !quantum.bit
   %q1 = quantum.custom "testPauliX"() %q0 : !quantum.bit

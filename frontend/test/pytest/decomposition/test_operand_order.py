@@ -235,7 +235,7 @@ class TestExecution:
 
         ir = circuit.mlir
         op_uid = re.search(r'qref\.operator "XAOp".*?UID\((\d+)\)', ir, re.DOTALL)
-        rule_uid = re.search(r'target_gate = "XAOp[^"]*\[(\d+)\]"', ir)
+        rule_uid = re.search(r'target_gate = #quantum.op_signature<"XAOp".*?uid = (\d+)', ir)
         if op_uid and rule_uid:  # the op may already be decomposed in the final IR
             assert op_uid.group(1) == rule_uid.group(1)
 
@@ -275,7 +275,9 @@ def test_unsorted_wire_args_with_static_arg_match_uid():
 
     mlir = circuit.mlir
     op_uid = re.search(r'qref\.operator "MyTrotterVibronic".*?UID\((\d+)\)', mlir, re.DOTALL)
-    rule_uid = re.search(r'target_gate = "MyTrotterVibronic[^"]*\[(\d+)\]"', mlir)
+    rule_uid = re.search(
+        r'target_gate = #quantum.op_signature<"MyTrotterVibronic".*?uid = (\d+)', mlir
+    )
     assert op_uid.group(1) == rule_uid.group(1)
 
     # Each wire arg reaches the rule with its own qubits: 1 RZ x 3 steps, 2 H x 3, 4 X x 3.

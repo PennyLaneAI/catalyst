@@ -20,6 +20,9 @@
 #include <utility>
 
 #include "llvm/ADT/Hashing.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
@@ -249,7 +252,7 @@ llvm::json::Object ResourceResult::toJson() const {
  * @brief Build a DictionaryAttr from a ResourceResult for annotating functions.
  *
  * The structure of the DictionaryAttr will mirror the JSON output,
- * but with MLIR attributes.
+ * but with MLIR attributes. Operations are listed as [signature, count] pairs.
  *
  * Note that this is a simplified version of the ResourceResult
  * only including operations, measurements, and num_qubits,
@@ -267,16 +270,29 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
     assert(result.collectDetailedOperations && "detailedOperations should be collected");
 
     SmallVector<NamedAttribute> entries;
-    // operations
-    SmallVector<NamedAttribute> opsEntries;
+    // operations, in graph op id order
+    llvm::StringMap<quantum::OpSignatureAttr> signatures;
+    for (quantum::OpSignatureAttr signature : result.observedSignatures) {
+        signatures[signature.getGraphOpId()] = signature;
+    }
+    SmallVector<StringRef> opIds;
     for (const auto &opEntry : result.detailedOperations) {
-        llvm::StringRef opName = opEntry.getKey();
-        int64_t count = static_cast<int64_t>(std::llround(opEntry.getValue()));
-        opsEntries.push_back(NamedAttribute(StringAttr::get(ctx, opName),
-                                            IntegerAttr::get(IntegerType::get(ctx, 64), count)));
+        opIds.push_back(opEntry.getKey());
+    }
+    llvm::sort(opIds);
+    SmallVector<Attribute> opsEntries;
+    for (StringRef opId : opIds) {
+        // Operations that are not decomposable have no signature yet, only a name.
+        quantum::OpSignatureAttr signature = signatures.lookup(opId);
+        if (!signature) {
+            signature = quantum::OpSignatureAttr::get(ctx, opId, {}, {});
+        }
+        int64_t count = static_cast<int64_t>(std::llround(result.detailedOperations.lookup(opId)));
+        opsEntries.push_back(
+            ArrayAttr::get(ctx, {signature, IntegerAttr::get(IntegerType::get(ctx, 64), count)}));
     }
     entries.push_back(
-        NamedAttribute(StringAttr::get(ctx, "operations"), DictionaryAttr::get(ctx, opsEntries)));
+        NamedAttribute(StringAttr::get(ctx, "operations"), ArrayAttr::get(ctx, opsEntries)));
 
     // measurements
     SmallVector<NamedAttribute> measEntries;

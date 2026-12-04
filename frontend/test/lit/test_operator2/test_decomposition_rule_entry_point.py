@@ -68,7 +68,6 @@ def test_to_dynamic_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -79,10 +78,10 @@ def test_to_dynamic_argnames():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:2}{}" = 1 : i64,
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 2 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>, 1],
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 2]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 test_to_dynamic_argnames()
 
 
@@ -104,8 +103,7 @@ def test_from_dynamic_argnames():
             [
                 {
                     "op_name": "SingleParam",
-                    "base_id": "SingleParam{x:[tensor<2xf64>]}{reg:2}{}",
-                    "dynamic_shape": {"x": ["f64", "f64"]},
+                    "dynamic_shape": {"x": ["tensor<2xf64>"]},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
                 }
@@ -115,8 +113,8 @@ def test_from_dynamic_argnames():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"NoParams{}{reg:1}{}" = 1 : i64}}
-# CHECK-SAME:   target_gate = "SingleParam{x:[tensor<2xf64>]}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"NoParams", wires = [reg: 1]>, 1]]}
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>
 test_from_dynamic_argnames()
 
 
@@ -140,7 +138,6 @@ def test_to_multiple_dynamic_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -152,8 +149,8 @@ def test_to_multiple_dynamic_argnames():
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
 # CHECK-SAME:   resources = {operations =
-# CHECK-SAME:   "MultiParams{a:[tensor<f64>],b:[tensor<2x2xi64>],c:[tensor<complex<f64>>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:1}{}"
+# CHECK-SAME:   [#quantum.op_signature<"MultiParams", params = [a: tensor<f64>, b: tensor<2x2xi64>, c: tensor<complex<f64>>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>
 test_to_multiple_dynamic_argnames()
 
 
@@ -175,8 +172,11 @@ def test_from_multiple_dynamic_argnames():
             [
                 {
                     "op_name": "MultiParams",
-                    "base_id": "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}",
-                    "dynamic_shape": {"b": ["i32", "i32"], "c": ["f64", "f64"], "a": ["f64"]},
+                    "dynamic_shape": {
+                        "a": ["tensor<f64>"],
+                        "b": ["tensor<2xi32>"],
+                        "c": ["tensor<2xf64>"],
+                    },
                     "wire_lens": {"reg": 2},
                     "static_data": {},
                 }
@@ -186,8 +186,8 @@ def test_from_multiple_dynamic_argnames():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"NoParamsCustomOp{}{wires:2}{}" = 1 : i64}
-# CHECK-SAME:   target_gate = "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"NoParamsCustomOp", wires = [wires: 2]>, 1]]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"MultiParams", params = [a: tensor<f64>, b: tensor<2xi32>, c: tensor<2xf64>], wires = [reg: 2]>
 test_from_multiple_dynamic_argnames()
 
 
@@ -211,7 +211,6 @@ def test_to_multiple_wire_argnames():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -223,8 +222,8 @@ def test_to_multiple_wire_argnames():
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
 # CHECK-SAME:   resources = {operations =
-# CHECK-SAME:   "MultipleRegisters{}{reg1:1,reg2:2}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:1}{}"
+# CHECK-SAME:   [#quantum.op_signature<"MultipleRegisters", wires = [reg1: 1, reg2: 2]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>
 test_to_multiple_wire_argnames()
 
 
@@ -247,7 +246,6 @@ def test_from_multiple_wire_argnames():
             [
                 {
                     "op_name": "MultipleRegisters",
-                    "base_id": "MultipleRegisters{}{reg1:2,reg2:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg1": 2, "reg2": 3},
                     "static_data": {},
@@ -259,10 +257,10 @@ def test_from_multiple_wire_argnames():
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
 # CHECK-SAME: (%[[QREG:arg[0-9]+]]: !qref.reg<?>, %[[WIRES:arg[0-9]+]]: tensor<5xi64>)
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParamsCustomOp{}{wires:2}{}" = 1 : i64
-# CHECK-SAME:   "NoParamsCustomOp{}{wires:3}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "MultipleRegisters{}{reg1:2,reg2:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParamsCustomOp", wires = [wires: 2]>, 1]
+# CHECK-SAME:   [#quantum.op_signature<"NoParamsCustomOp", wires = [wires: 3]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"MultipleRegisters", wires = [reg1: 2, reg2: 3]>
 # CHECK: %[[REG1:.+]] = stablehlo.slice %[[WIRES]] [0:2]
 # CHECK-NEXT: %[[REG2:.+]] = stablehlo.slice %[[WIRES]] [2:5]
 test_from_multiple_wire_argnames()
@@ -291,7 +289,6 @@ def test_to_compilable_data():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -302,10 +299,10 @@ def test_to_compilable_data():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:     "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64,
-# CHECK-SAME:     "CompilableData{}{wires:1}{a = \22aa\22, b = \22bb\22, thing = \22stuff\22}" = 2 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:     [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>, 1],
+# CHECK-SAME:     [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "aa", b = "bb", thing = "stuff"}>, 2]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 test_to_compilable_data()
 
 
@@ -330,7 +327,6 @@ def test_from_compilable_data():
             [
                 {
                     "op_name": "CompilableData",
-                    "base_id": "CompilableData{}{wires:1}{a = 1 : i64, b = 2 : i64, thing = 3 : i64}",
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {"a": 1, "b": 2, "thing": 3},
@@ -343,7 +339,6 @@ def test_from_compilable_data():
             [
                 {
                     "op_name": "CompilableData",
-                    "base_id": "CompilableData{}{wires:1}{a = 10 : i64, b = 2 : i64, thing = 3 : i64}",
                     "dynamic_shape": {},
                     "wire_lens": {"wires": 1},
                     "static_data": {"a": 10, "b": 2, "thing": 3},
@@ -354,14 +349,14 @@ def test_from_compilable_data():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64}
-# CHECK-SAME:   target_gate = "CompilableData{}{wires:1}{a = 1 : i64, b = 2 : i64, thing = 3 : i64}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = 1 : i64, b = 2 : i64, thing = 3 : i64}>
 # CHECK: stablehlo.constant dense<1.000000e-01> : tensor<f64>
 # CHECK-NOT: stablehlo.constant dense<1.100000e+00> : tensor<f64>
 #
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64}
-# CHECK-SAME:   target_gate = "CompilableData{}{wires:1}{a = 10 : i64, b = 2 : i64, thing = 3 : i64}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = 10 : i64, b = 2 : i64, thing = 3 : i64}>
 # CHECK: stablehlo.constant dense<1.100000e+00> : tensor<f64>
 # CHECK-NOT: stablehlo.constant dense<1.000000e-01> : tensor<f64>
 test_from_compilable_data()
@@ -390,7 +385,6 @@ def test_to_static_data():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:2}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
@@ -401,9 +395,9 @@ def test_to_static_data():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-DAG: "StaticData{}{reg:1}{}[[[uid_1:[0-9]+]]]" = 1
-# CHECK-DAG: "StaticData{}{reg:1}{}[[[uid_2:[0-9]+]]]" = 2
-# CHECK-DAG:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-DAG: [#quantum.op_signature<"StaticData", wires = [reg: 1], uid = [[uid_1:[0-9]+]]>, 1]
+# CHECK-DAG: [#quantum.op_signature<"StaticData", wires = [reg: 1], uid = [[uid_2:[0-9]+]]>, 2]
+# CHECK-DAG:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 # CHECK: "qref.operator"
 # CHECK-SAME: UID = [[uid_1]]
 # CHECK: "qref.operator"
@@ -438,7 +432,7 @@ def test_from_static_data():
             [
                 {
                     "op_name": "StaticData",
-                    "base_id": "StaticData{}{reg:1}{}[1234]",
+                    "uid": 1234,
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -452,7 +446,7 @@ def test_from_static_data():
             [
                 {
                     "op_name": "StaticData",
-                    "base_id": "StaticData{}{reg:1}{}[4321]",
+                    "uid": 4321,
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -464,13 +458,13 @@ def test_from_static_data():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64}
-# CHECK-SAME:   target_gate = "StaticData{}{reg:1}{}[1234]"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"StaticData", wires = [reg: 1], uid = 1234>
 # CHECK: stablehlo.constant dense<1.000000e-01> : tensor<f64>
 #
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"SingleParam{x:[tensor<f64>]}{reg:1}{}" = 2 : i64}
-# CHECK-SAME:   target_gate = "StaticData{}{reg:1}{}[4321]"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 2]]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"StaticData", wires = [reg: 1], uid = 4321>
 # CHECK-DAG: stablehlo.constant dense<1.100000e+00> : tensor<f64>
 # CHECK-DAG: stablehlo.constant dense<2.200000e+00> : tensor<f64>
 test_from_static_data()
@@ -501,7 +495,6 @@ def test_to_hybrid_wires():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -512,9 +505,9 @@ def test_to_hybrid_wires():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-DAG: "HybridWires{}{cwires:3}{}[[[uid_1:[0-9]+]]]" = 1
-# CHECK-DAG: "HybridWires{}{cwires:1}{}[[[uid_2:[0-9]+]]]" = 2
-# CHECK-DAG:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-DAG: [#quantum.op_signature<"HybridWires", wires = [cwires: 3], uid = [[uid_1:[0-9]+]]>, 1]
+# CHECK-DAG: [#quantum.op_signature<"HybridWires", wires = [cwires: 1], uid = [[uid_2:[0-9]+]]>, 2]
+# CHECK-DAG:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: "qref.operator"
 # CHECK-SAME: UID = [[uid_2]]
 # CHECK-SAME: qubit_map = {cwires = array<i64: 0>}
@@ -547,7 +540,7 @@ def test_from_hybrid_wires():
             [
                 {
                     "op_name": "HybridWires",
-                    "base_id": "HybridWires{}{cwires:3}{}[3742]",
+                    "uid": 3742,
                     "dynamic_shape": {},
                     "wire_lens": {"cwires": 3},
                     "static_data": {},
@@ -559,8 +552,8 @@ def test_from_hybrid_wires():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"NoParams{}{reg:1}{}" = 3 : i64}}
-# CHECK-SAME:   target_gate = "HybridWires{}{cwires:3}{}[3742]"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"NoParams", wires = [reg: 1]>, 3]]}
+# CHECK-SAME:   target_gate = #quantum.op_signature<"HybridWires", wires = [cwires: 3], uid = 3742>
 # CHECK: stablehlo.slice %arg1 [0:1]
 # CHECK: stablehlo.slice %arg1 [1:2]
 # CHECK: stablehlo.slice %arg1 [2:3]
@@ -615,7 +608,6 @@ def test_to_hybrid_op():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -626,9 +618,9 @@ def test_to_hybrid_op():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-DAG: "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[[[uid_1:[0-9]+]]]" = 1
-# CHECK-DAG: "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[[[uid_2:[0-9]+]]]" = 2
-# CHECK-DAG:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-DAG: [#quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 3], uid = [[uid_1:[0-9]+]]>, 1]
+# CHECK-DAG: [#quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 3], uid = [[uid_2:[0-9]+]]>, 2]
+# CHECK-DAG:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: "qref.operator"
 # CHECK-SAME: UID = [[uid_2]]
 # CHECK-SAME: qubit_map = {cwires = array<i64: 0>, op = array<i64: 1, 2, 3>}
@@ -660,8 +652,8 @@ def test_from_hybrid_op():
             [
                 {
                     "op_name": "HybridOpArg",
-                    "base_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[5678]",
-                    "dynamic_shape": {"angle": ["f64"]},
+                    "uid": 5678,
+                    "dynamic_shape": {"angle": ["tensor<f64>"]},
                     "wire_lens": {"cwires": 1, "op": 3},
                     "static_data": {},
                     "extra_data": {
@@ -675,10 +667,10 @@ def test_from_hybrid_op():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParams{}{reg:1}{}" = 1 : i64,
-# CHECK-SAME:   "StaticDataMultiReg{theta:[tensor<f64>]}{reg:1,reg2:2}{}[[[uid:[0-9]+]]]" = 1 : i64
-# CHECK-SAME:   target_gate = "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[5678]"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 1]>, 1],
+# CHECK-SAME:   [#quantum.op_signature<"StaticDataMultiReg", params = [theta: tensor<f64>], wires = [reg: 1, reg2: 2], uid = [[uid:[0-9]+]]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 3], uid = 5678>
 # CHECK: "qref.operator"
 # CHECK-SAME:   UID = [[uid]] : i64, op_name = "StaticDataMultiReg"
 test_from_hybrid_op()
@@ -724,7 +716,6 @@ def test_to_hybrid_op_nested():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -735,8 +726,8 @@ def test_to_hybrid_op_nested():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME: "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:6}{}[[[uid:[0-9]+]]]" = 1
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME: [#quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 6], uid = [[uid:[0-9]+]]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: "qref.operator"
 # CHECK-SAME: UID = [[uid]]
 # CHECK-SAME: qubit_map = {cwires = array<i64: 0>, op = array<i64: 1, 2, 3, 4, 5, 6>}
@@ -763,8 +754,8 @@ def test_from_hybrid_op_nested():
             [
                 {
                     "op_name": "HybridOpArg",
-                    "base_id": "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:4}{}[7654]",
-                    "dynamic_shape": {"angle": ["f64"]},
+                    "uid": 7654,
+                    "dynamic_shape": {"angle": ["tensor<f64>"]},
                     "wire_lens": {"cwires": 1, "op": 4},
                     "static_data": {},
                     "extra_data": {
@@ -783,11 +774,11 @@ def test_from_hybrid_op_nested():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:3}{}[[[uid_outer:[0-9]+]]]" = 1 : i64,
-# CHECK-SAME:   "NoParams{}{reg:1}{}" = 1 : i64,
-# CHECK-SAME:   "StaticDataMultiReg{theta:[tensor<f64>]}{reg:1,reg2:2}{}[[[uid_inner:[0-9]+]]]" = 1 : i64
-# CHECK-SAME:   target_gate = "HybridOpArg{angle:[tensor<f64>]}{cwires:1,op:4}{}[7654]"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 3], uid = [[uid_outer:[0-9]+]]>, 1],
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 1]>, 1],
+# CHECK-SAME:   [#quantum.op_signature<"StaticDataMultiReg", params = [theta: tensor<f64>], wires = [reg: 1, reg2: 2], uid = [[uid_inner:[0-9]+]]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"HybridOpArg", params = [angle: tensor<f64>], wires = [cwires: 1, op: 4], uid = 7654>
 # CHECK: "qref.operator"
 # CHECK-SAME:   UID = [[uid_outer]] : i64, op_name = "HybridOpArg"
 # CHECK-SAME:   qubit_map = {cwires = array<i64: 0>, op = array<i64: 1, 2, 3>}
@@ -850,7 +841,6 @@ def test_to_multiple_full_args_op():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:3}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 3},
                     "static_data": {},
@@ -861,8 +851,8 @@ def test_to_multiple_full_args_op():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-DAG: "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[[[uid:[0-9]+]]]" = 2
-# CHECK-DAG:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-DAG: [#quantum.op_signature<"MultipleFullArgs", params = [angles1: tensor<f64>, angles2: tensor<2xf64>], wires = [hwires1: 2, hwires2: 1, op1: 1, op2: 1, reg1: 1, reg2: 2], uid = [[uid:[0-9]+]]>, 2]
+# CHECK-DAG:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: "qref.operator"
 # CHECK-SAME: UID = [[uid]]
 # CHECK-SAME: qubit_map = {hwires1 = array<i64: 5, 6>, hwires2 = array<i64: 7>, op1 = array<i64: 3>, op2 = array<i64: 4>, reg1 = array<i64: 0>, reg2 = array<i64: 1, 2>}
@@ -894,8 +884,8 @@ def test_from_multiple_full_args_op():
             [
                 {
                     "op_name": "MultipleFullArgs",
-                    "base_id": "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[4444]",
-                    "dynamic_shape": {"angles1": ["f64"], "angles2": ["f64", "f64"]},
+                    "uid": 4444,
+                    "dynamic_shape": {"angles1": ["tensor<f64>"], "angles2": ["tensor<2xf64>"]},
                     "wire_lens": {
                         "reg1": 1,
                         "reg2": 2,
@@ -920,11 +910,11 @@ def test_from_multiple_full_args_op():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParams{}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   "SingleParam{x:[tensor<i64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[4444]"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 1]>, 1]
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<i64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"MultipleFullArgs", params = [angles1: tensor<f64>, angles2: tensor<2xf64>], wires = [hwires1: 2, hwires2: 1, op1: 1, op2: 1, reg1: 1, reg2: 2], uid = 4444>
 # CHECK: "qref.operator"
 # CHECK-SAME:   op_name = "SingleParam"
 # CHECK: "qref.operator"
@@ -964,7 +954,6 @@ def test_multiple_rules():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -975,11 +964,11 @@ def test_multiple_rules():
 
 
 # CHECK: func.func private @__builtin_rule1{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64}}
-# CHECK-SAME:   target_gate = "NoParams{}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]]}
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>
 # CHECK: func.func private @__builtin_rule2{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"CompilableData{}{wires:3}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64}}
-# CHECK-SAME:   target_gate = "NoParams{}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"CompilableData", wires = [wires: 3], static = {a = "a", b = "b", thing = "thing"}>, 1]]}
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>
 test_multiple_rules()
 
 
@@ -1015,8 +1004,7 @@ def test_for_loop():
             [
                 {
                     "op_name": "LayerRX",
-                    "base_id": "TestID",
-                    "dynamic_shape": {"angles": ["f64", "f64", "f64"]},
+                    "dynamic_shape": {"angles": ["tensor<3xf64>"]},
                     "wire_lens": {"wires": 3},
                     "static_data": {},
                 }
@@ -1026,8 +1014,8 @@ def test_for_loop():
 
 
 # CHECK: func.func private @__builtin_test_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {"TestRX{0:[f64]}{wires:1}{}" = 3 : i64}}
-# CHECK-SAME:   target_gate = "TestID"
+# CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"TestRX", params = [0: f64], wires = [wires: 1]>, 3]]}
+# CHECK-SAME:   target_gate = #quantum.op_signature<"LayerRX", params = [angles: tensor<3xf64>], wires = [wires: 3]>
 # CHECK-DAG: stablehlo.constant dense<0> : tensor<i64>
 # CHECK-DAG: stablehlo.constant dense<3> : tensor<i64>
 # CHECK-DAG: stablehlo.constant dense<1> : tensor<i64>
@@ -1056,8 +1044,7 @@ def test_if():
             [
                 {
                     "op_name": "TestOp",
-                    "base_id": "IfID",
-                    "dynamic_shape": {"flag": ["i1"]},
+                    "dynamic_shape": {"flag": ["tensor<i1>"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
                 }
@@ -1098,8 +1085,7 @@ def test_while_loop():
             [
                 {
                     "op_name": "WhileOp",
-                    "base_id": "whileID",
-                    "dynamic_shape": {"angle": ["f64"]},
+                    "dynamic_shape": {"angle": ["tensor<f64>"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
                 }
@@ -1126,7 +1112,6 @@ def test_custom_op_numbered_args():
             [
                 {
                     "op_name": "RZ",
-                    "base_id": "RZ{0:[f64]}{wires:2}{}",
                     "dynamic_shape": {"0": ["f64"]},
                     "wire_lens": {"wires": 1},
                     "static_data": {},
@@ -1159,7 +1144,6 @@ def test_rule_with_helper_functions():
             [
                 {
                     "op_name": "NoParams",
-                    "base_id": "NoParams{}{reg:1}{}",
                     "dynamic_shape": {},
                     "wire_lens": {"reg": 1},
                     "static_data": {},
@@ -1170,9 +1154,9 @@ def test_rule_with_helper_functions():
 
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "MultiParams{a:[tensor<f64>],b:[tensor<f64>],c:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"MultiParams", params = [a: tensor<f64>, b: tensor<f64>, c: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>
 # CHECK: call @my_helper
 # CHECK: func.func private @my_helper
 # CHECK: stablehlo.constant dense<4.200000e+00> : tensor<f64>
@@ -1194,7 +1178,6 @@ def test_frontend_name_attr():
                 [
                     {
                         "op_name": "NoParams",
-                        "base_id": "NoParams{}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},
@@ -1206,5 +1189,5 @@ def test_frontend_name_attr():
 
 # CHECK-LABEL: func.func private @__builtin_frontend_rule{{(_[0-9]+)?}}
 # CHECK-SAME: frontend_name = "frontend_rule"
-# CHECK-SAME: target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME: target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 test_frontend_name_attr()

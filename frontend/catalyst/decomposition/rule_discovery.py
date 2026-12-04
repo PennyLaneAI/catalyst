@@ -23,9 +23,9 @@ from collections import deque
 import pennylane2 as qp
 
 from catalyst.decomposition.capture_session import OpDecompRequest
+from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.rule_preparation import DecompTargetSpec, build_decomp_rule_variants
-from catalyst.decomposition.type_utils import SerializedGraphOpID
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
@@ -44,7 +44,7 @@ def walk_reachable_decomp_rule_sets(
             request,
             set(required_states),
             {
-                request.base_id: (
+                request.base: (
                     (
                         request.modifier_state.control_count,
                         request.modifier_state.num_work_wires,
@@ -55,7 +55,7 @@ def walk_reachable_decomp_rule_sets(
         for request, required_states in initial_requests
     )
 
-    processed_states: dict[SerializedGraphOpID, set[ModifierState]] = {}
+    processed_states: dict[OpSignature, set[ModifierState]] = {}
     target_specs = []
 
     def child_requests(rule_sets):
@@ -71,7 +71,7 @@ def walk_reachable_decomp_rule_sets(
     while queue:
         request, demanded_states, path_control_counts = queue.popleft()
         demanded_states = set(demanded_states)
-        previous_states = processed_states.setdefault(request.base_id, set())
+        previous_states = processed_states.setdefault(request.base, set())
         missing_states = demanded_states - previous_states
         if not missing_states:
             continue
@@ -91,7 +91,7 @@ def walk_reachable_decomp_rule_sets(
             # uncontrolled-to-controlled revisit remains valid, and an equal revisit is left to
             # ``processed_states``.
             child_counts = (child.modifier_state.control_count, child.modifier_state.num_work_wires)
-            earlier_counts = path_control_counts.get(child.base_id, ())
+            earlier_counts = path_control_counts.get(child.base, ())
             if any(
                 controls > 0
                 and child_counts != (controls, work_wires)
@@ -102,7 +102,7 @@ def walk_reachable_decomp_rule_sets(
                 continue
 
             child_path_control_counts = path_control_counts.copy()
-            child_path_control_counts[child.base_id] = (*earlier_counts, child_counts)
+            child_path_control_counts[child.base] = (*earlier_counts, child_counts)
             queue.append((child, {child.modifier_state}, child_path_control_counts))
 
     return target_specs

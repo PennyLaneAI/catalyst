@@ -196,7 +196,7 @@ def cdf_with_rules(t: float):
 
 
 # CHECK: func.func private @__builtin_double_factorized_steps{{(_[0-9]+)?}}
-# CHECK-SAME: evolution_time:[tensor<f64>]
-# CHECK-SAME: hamiltonian:[tensor<2x2x2xf64>,tensor<2x2x2xf64>,tensor<f64>]
-# CHECK-SAME: {wires:4,work_wires:0}
+# CHECK-SAME: target_gate = #quantum.op_signature<"TrotterCDF", params = [evolution_time: tensor<f64>,
+# CHECK-SAME: hamiltonian: (tensor<2x2x2xf64>, tensor<2x2x2xf64>, tensor<f64>)]
+# CHECK-SAME: wires = [wires: 4, work_wires: 0]
 print(cdf_with_rules.mlir)

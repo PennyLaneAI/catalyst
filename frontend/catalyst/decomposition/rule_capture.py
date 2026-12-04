@@ -49,10 +49,8 @@ def _convert_decomp_target_spec(
     out = []
     for rule in target_spec.rules:
         if (
-            RuleIdentity(
-                target_spec.target_id,
-                rule.frontend_name,
-                tuple(sorted(rule.resource_counts_by_id.items())),
+            RuleIdentity.of(
+                target_spec.target, rule.frontend_name, rule.resource_counts_by_signature
             )
             in precompiled_rule_identities
         ):
@@ -75,7 +73,7 @@ def _convert_decomp_target_spec(
                 except Exception as exc:  # pylint: disable=broad-except
                     warnings.warn(
                         f"Failed to capture the {rule.frontend_name} decomposition rule for "
-                        f"{target_spec.target_id}: {exc}",
+                        f"{target_spec.target.graph_op_id}: {exc}",
                         category=RuleLoweringWarning,
                     )
                     continue
@@ -96,7 +94,7 @@ def _convert_decomp_target_spec(
                         raise
                     warnings.warn(
                         f"Failed to convert the {rule.frontend_name} decomposition rule for "
-                        f"{target_spec.target_id}: {exc}",
+                        f"{target_spec.target.graph_op_id}: {exc}",
                         category=RuleLoweringWarning,
                     )
                     continue
@@ -104,8 +102,8 @@ def _convert_decomp_target_spec(
             TracedRule(
                 prepared_rule_fn=prepared_rule_fn,
                 closed_jaxpr=converted,
-                target_gate=target_spec.target_id,
-                resources=rule.resource_counts_by_id,
+                target_gate=target_spec.target,
+                resources=rule.resource_counts_by_signature,
                 frontend_name=rule.frontend_name,
             )
         )
@@ -155,7 +153,9 @@ def capture_and_bind_kernel_rules(
             pyfun=traced_rule.prepared_rule_fn,
             func_jaxpr=traced_rule.closed_jaxpr,
             target_gate=traced_rule.target_gate,
-            resources=tuple(sorted(traced_rule.resources.items())),
+            resources=tuple(
+                sorted(traced_rule.resources.items(), key=lambda item: item[0].graph_op_id)
+            ),
             frontend_name=traced_rule.frontend_name,
             num_wires=None,
             estimate_decomps=scope.estimate_decomps,

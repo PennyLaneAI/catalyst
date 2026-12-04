@@ -15,7 +15,7 @@
 #include <string>
 #include <utility>
 
-#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/AllocatorBase.h"
 #include "llvm/Support/DebugLog.h"
@@ -76,22 +76,23 @@ struct DecomposeLoweringPass : impl::DecomposeLoweringPassBase<DecomposeLowering
     }
 
   private:
-    llvm::StringMap<func::FuncOp> decompositionRegistry;
+    llvm::DenseMap<Attribute, func::FuncOp> decompositionRegistry;
     llvm::StringSet<llvm::MallocAllocator> targetGateSet;
 
     // Function to discover and register decomposition functions from a module
-    // It's bookkeeping the targetOp and the decomposition function that can decompose the targetOp
-    void discoverAndRegisterDecompositions(ModuleOp module,
-                                           llvm::StringMap<func::FuncOp> &decompositionRegistry,
-                                           llvm::StringSet<> targetRules) {
+    // It's bookkeeping the target of each rule, an operator signature or a gate name, and the
+    // decomposition function that decomposes it
+    void discoverAndRegisterDecompositions(
+        ModuleOp module, llvm::DenseMap<Attribute, func::FuncOp> &decompositionRegistry,
+        llvm::StringSet<> targetRules) {
         module.walk([&](func::FuncOp func) {
             // if targetRules is provided, only add requested rules
             if (!targetRules.empty() && !targetRules.contains(func.getName())) {
                 return WalkResult::skip();
             }
 
-            if (StringRef targetOp = DecompUtils::getTargetGateName(func); !targetOp.empty()) {
-                decompositionRegistry[targetOp] = func;
+            if (Attribute target = DecompUtils::getTargetGate(func)) {
+                decompositionRegistry[target] = func;
             }
             // No need to walk into the function body
             return WalkResult::skip();

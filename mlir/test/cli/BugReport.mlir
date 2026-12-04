@@ -27,8 +27,8 @@ func.func @circuit(%q: !quantum.bit) -> !quantum.bit {
 }
 
 func.func private @crash_gate_decomp(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "CrashGate{}{wires:1}{}",
-    resources = {operations = {"UnsupportedGate{}{wires:1}{}" = 1 : i64}}
+    target_gate = #quantum.op_signature<"CrashGate", wires = [wires: 1]>,
+    resources = {operations = [[#quantum.op_signature<"UnsupportedGate", wires = [wires: 1]>, 1]]}
 } {
     %out = quantum.custom "UnsupportedGate"() %q : !quantum.bit
     return %out : !quantum.bit

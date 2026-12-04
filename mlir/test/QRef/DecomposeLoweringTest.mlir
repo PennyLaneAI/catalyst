@@ -623,7 +623,7 @@ module @circuit_with_operator_op {
 
   // ALL-LABEL: func.func private @_my_dummy_decomp
   func.func private @_my_dummy_decomp(%arg0: !quantum.reg, %arg1: tensor<1xf64>, %arg2: tensor<1xi64>) -> !quantum.reg attributes
-      {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = "DummyOp{arg:[f64]}{wires:1}{metadata = \22word\22}"} {
+      {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_signature<"DummyOp", params = [arg: f64], wires = [wires: 1], static = {metadata = "word"}>} {
     %0 = stablehlo.slice %arg2 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %extracted = tensor.extract %1[] : tensor<i64>
@@ -717,7 +717,7 @@ module @test_paulirot {
     }
 
     // ALL: my_paulirot_decomp
-    func.func private @my_paulirot_decomp(%inreg : !quantum.reg, %angle_tensor : tensor<f64>, %q_tensor : tensor<3xi64>) -> !quantum.reg attributes {target_gate = "PauliRot{theta:[f64]}{wires:3}{pauli_word = \22ZXY\22}"} {
+    func.func private @my_paulirot_decomp(%inreg : !quantum.reg, %angle_tensor : tensor<f64>, %q_tensor : tensor<3xi64>) -> !quantum.reg attributes {target_gate = #quantum.op_signature<"PauliRot", params = [theta: f64], wires = [wires: 3], static = {pauli_word = "ZXY"}>} {
         %pi_by_2 = arith.constant 1.57 : f64
         %m_pi_by_2 = arith.constant -1.57 : f64
         %angle = tensor.extract %angle_tensor[] : tensor<f64>
@@ -870,7 +870,7 @@ module @test_if {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = {"PhaseShift{0:[f64]}{wires:1}{}" = 1 : i64}}, target_gate = "T{}{wires:1}{}"} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -917,7 +917,7 @@ module @test_for_loop {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>,  target_gate = "T{}{wires:1}{}"} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>,  target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -972,7 +972,7 @@ module @test_while_loop {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = {"PhaseShift{0:[f64]}{wires:1}{}" = 1 : i64}}, target_gate = "T{}{wires:1}{}"} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -1036,7 +1036,7 @@ func.func @shared_groups() attributes {quantum.node} {
 }
 
 func.func private @shared_rule(%r: !quantum.reg, %wires: tensor<5xi64>, %ctrls: tensor<1xi64>, %values: tensor<1xi1>) -> !quantum.reg
-    attributes {target_gate = "1C(Composite){}{a_reg:2,ctrl_work_wires:1,empty:0,z_reg:2}{ctrl_work_wire_type = \22borrowed\22}"} {
+    attributes {target_gate = #quantum.op_signature<"Composite", wires = [a_reg: 2, empty: 0, z_reg: 2], ctrls = 1, borrowed_work_wires = 1>} {
   %i0 = arith.constant 0 : index
   %i1 = arith.constant 1 : index
   %i2 = arith.constant 2 : index

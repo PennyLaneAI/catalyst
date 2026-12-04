@@ -24,11 +24,8 @@ namespace catalyst {
 namespace quantum {
 namespace DecompUtils {
 
-StringRef getTargetGateName(func::FuncOp func) {
-    if (auto target_op_attr = func->getAttrOfType<StringAttr>(target_gate_attr_name)) {
-        return target_op_attr.getValue();
-    }
-    return StringRef{};
+OpSignatureAttr getTargetSignature(func::FuncOp func) {
+    return func->getAttrOfType<OpSignatureAttr>(target_gate_attr_name);
 }
 
 bool isInDecompRule(Operation *op) {

@@ -47,8 +47,8 @@ func.func @circuit() attributes {quantum.node} {
 }
 
 func.func private @adj_rz(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "Adjoint(testRZ){}{wires:1}{}",
-    resources = {operations = {"testRZ{}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"testRZ", wires = [wires: 1], adjoint>,
+    resources = {operations = [[#quantum.op_signature<"testRZ", wires = [wires: 1]>, 1]]} } {
   %o = quantum.custom "testRZ"() %q : !quantum.bit
   return %o : !quantum.bit
 }

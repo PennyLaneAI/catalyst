@@ -49,13 +49,13 @@ func.func private @helper(%q: !quantum.bit) -> !quantum.bit {
 
 // resource-estimate only reads the target gate and resources of a rule.
 func.func private @ctrl_x_to_toffoli(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "2C(PauliX){}{wires:1}{}",
-    resources = {operations = {"PauliX{}{wires:1}{}" = 2 : i64, "Toffoli{}{wires:3}{}" = 1 : i64}}} {
+    target_gate = #quantum.op_signature<"PauliX", wires = [wires: 1], ctrls = 2>,
+    resources = {operations = [[#quantum.op_signature<"PauliX", wires = [wires: 1]>, 2], [#quantum.op_signature<"Toffoli", wires = [wires: 3]>, 1]]}} {
     return %q : !quantum.bit
 }
 
 func.func private @toffoli_to_clifford_t(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "Toffoli{}{wires:3}{}",
-    resources = {operations = {"Adjoint(T){}{wires:1}{}" = 3 : i64, "CNOT{}{wires:2}{}" = 6 : i64, "Hadamard{}{wires:1}{}" = 2 : i64, "T{}{wires:1}{}" = 4 : i64}}} {
+    target_gate = #quantum.op_signature<"Toffoli", wires = [wires: 3]>,
+    resources = {operations = [[#quantum.op_signature<"T", wires = [wires: 1], adjoint>, 3], [#quantum.op_signature<"CNOT", wires = [wires: 2]>, 6], [#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 2], [#quantum.op_signature<"T", wires = [wires: 1]>, 4]]}} {
     return %q : !quantum.bit
 }

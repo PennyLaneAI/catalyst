@@ -228,10 +228,10 @@ static nb::dict buildRuleRequest(catalyst::quantum::OpSignatureAttr signature) {
     catalyst::quantum::OpModifiers modifiers = signature.getModifiers();
     nb::dict request;
     request["op_name"] = nb::cast(base.getName().str());
-    request["base_id"] = nb::cast(base.getGraphOpId());
     request["dynamic_shape"] = getPyvalFromDynamicShape(dynamicShape);
     request["wire_lens"] = getPyvalFromWireLens(base.getWireLens());
     request["static_data"] = getPyvalFromMlirAttribute(base.getStaticData());
+    request["uid"] = base.getUid() ? nb::cast(*base.getUid()) : nb::object(nb::none());
     request["is_custom_op"] = nb::bool_(positionalParameters);
     request["adjoint"] = nb::bool_(modifiers.adjoint);
     request["num_ctrls"] = nb::cast(modifiers.numCtrls);

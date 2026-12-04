@@ -19,10 +19,10 @@ import warnings
 from pennylane2.core.operator import get_op_class_by_name
 
 from catalyst.decomposition.capture_session import DecompositionScope, OpDecompRequest
+from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.precompiled_rule_loading import _RuleEntry, _validate_rule_entry
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
-from catalyst.decomposition.type_utils import SerializedGraphOpID
 
 
 def compile_on_demand_decomposition_rules(
@@ -36,10 +36,10 @@ def compile_on_demand_decomposition_rules(
 
     Args:
         requests (list[dict]): Each request describes the base operator with ``op_name``,
-            ``base_id``, ``dynamic_shape``, ``wire_lens`` and ``static_data``, with parameters in
-            operand order. Optional ``is_custom_op`` defaults to False and ``extra_data`` to an
-            empty dict. The optional modifiers ``adjoint``, ``num_ctrls``, ``num_work_wires``
-            and ``work_wire_type`` default to an unmodified operator.
+            ``dynamic_shape``, ``wire_lens`` and ``static_data``, with parameters in operand
+            order, and an optional ``uid``. Optional ``is_custom_op`` defaults to False and
+            ``extra_data`` to an empty dict. The optional modifiers ``adjoint``, ``num_ctrls``,
+            ``num_work_wires`` and ``work_wire_type`` default to an unmodified operator.
         available_rules (list[dict]): Identities of rules actually loaded by the compiler,
             using the precompiled manifest's entry format. These rules are not retraced;
             discovery still follows their dependencies. Defaults to no available rules.
@@ -69,7 +69,13 @@ def compile_on_demand_decomposition_rules(
         )
         scope.record_root(
             OpDecompRequest(
-                base_id=SerializedGraphOpID(data["base_id"]),
+                base=OpSignature.build(
+                    op_name,
+                    data["dynamic_shape"],
+                    data["wire_lens"],
+                    data["static_data"],
+                    uid=data.get("uid"),
+                ),
                 op_name=op_name,
                 op_cls=op_cls,
                 dynamic_shape=data["dynamic_shape"],
