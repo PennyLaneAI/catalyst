@@ -31,6 +31,7 @@
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
+#include "mlir/Support/WalkResult.h"
 #include "stablehlo/dialect/StablehloOps.h"
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
@@ -90,6 +91,21 @@ struct GraphDecompositionPass : public impl::GraphDecompositionPassBase<GraphDec
         ScopedDiagnosticTimer totalTimer("decomp:total");
 
         ModuleOp module = getOperation();
+        const bool hasRelabels =
+            module
+                .walk([](CustomOp op) {
+                    return op.isWirePermutation() ? WalkResult::interrupt() : WalkResult::advance();
+                })
+                .wasInterrupted();
+        GraphPrep::PrepOptions prepOptions{
+            .targetGateSetOption = targetGateSetOption,
+            .fixedDecompsOption = fixedDecompsOption,
+            .excludeDecompsOption = excludeDecompsOption,
+            .bytecodeRulesFile = bytecodeRulesFile,
+            .libQPDPath = libQPDPath,
+            .libpythonPath = libpythonPath,
+            .preserveSwaps = preserveSwaps || hasRelabels,
+        };
 
         ///////////////////////////
         // Step 1–2: Prepare and solve the decomposition graph
@@ -110,16 +126,7 @@ struct GraphDecompositionPass : public impl::GraphDecompositionPassBase<GraphDec
                 }
             }
 
-            graph = GraphPrep::prepareGraph(module, opIDs,
-                                            {
-                                                .targetGateSetOption = targetGateSetOption,
-                                                .fixedDecompsOption = fixedDecompsOption,
-                                                .excludeDecompsOption = excludeDecompsOption,
-                                                .bytecodeRulesFile = bytecodeRulesFile,
-                                                .libQPDPath = libQPDPath,
-                                                .libpythonPath = libpythonPath,
-                                            },
-                                            ruleLibrary);
+            graph = GraphPrep::prepareGraph(module, opIDs, prepOptions, ruleLibrary);
         }
         if (!graph) {
             return signalPassFailure();
@@ -198,16 +205,24 @@ struct GraphDecompositionPass : public impl::GraphDecompositionPassBase<GraphDec
             }
             // An empty target-rules option means "apply all" to decompose-lowering. An empty
             // rule set instead means that no decomposition is needed.
-            if (seenRules.empty()) {
-                return;
+            if (!seenRules.empty()) {
+                if (failed(GraphPrep::materializeSelectedLibraryRules(module, ruleLibrary.get(),
+                                                                      seenRules))) {
+                    return signalPassFailure();
+                }
+                OpPassManager decomposePm("builtin.module");
+                decomposePm.addPass(createDecomposeLoweringPass(dlOptions));
+                if (failed(runPipeline(decomposePm, module))) {
+                    return signalPassFailure();
+                }
             }
-            if (failed(GraphPrep::materializeSelectedLibraryRules(module, ruleLibrary.get(),
-                                                                  seenRules))) {
-                return signalPassFailure();
-            }
-            OpPassManager decomposePm("builtin.module");
-            decomposePm.addPass(createDecomposeLoweringPass(dlOptions));
-            if (failed(runPipeline(decomposePm, module))) {
+        }
+
+        // Include SWAPs introduced by the selected rules, even when no decomposition was needed.
+        if (GraphPrep::shouldPreserveSWAPs(prepOptions)) {
+            OpPassManager relabelPm("builtin.module");
+            relabelPm.addPass(createLowerSWAPsPass());
+            if (failed(runPipeline(relabelPm, module))) {
                 return signalPassFailure();
             }
         }

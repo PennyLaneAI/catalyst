@@ -501,6 +501,11 @@ template <typename OpTy> struct QuantumOpPattern : public OpConversionPattern<Op
 
     LogicalResult matchAndRewrite(OpTy op, typename OpTy::Adaptor adaptor,
                                   ConversionPatternRewriter &rewriter) const override {
+        if (auto swap = dyn_cast<CustomOp>(op.getOperation()); swap && swap.isWirePermutation()) {
+            rewriter.replaceOp(op, ValueRange{adaptor.getInQubits()[1], adaptor.getInQubits()[0]});
+            return success();
+        }
+
         ArrayRef<int64_t> ctrlWorkWireIndices;
         if (auto operatorOp = dyn_cast<OperatorOp>(op.getOperation())) {
             if (operatorOp.getInQreg() || !operatorOp.getArrQubitIndices().empty() ||
