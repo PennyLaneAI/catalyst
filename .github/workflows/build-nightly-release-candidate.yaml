@@ -9,9 +9,9 @@ permissions:
 jobs:
   setup:
     name: Setup the release
-    runs-on:  
+    runs-on:
       group: 'PennyLaneAI-Static-IP-Runners'
-      labels: ['pl-2-core-gh-runner']   
+      labels: ['pl-2-core-gh-runner']
     outputs:
       rc_branch: ${{ steps.check_rc.outputs.rc_branch }}
       branch_exists: ${{ steps.check_rc.outputs.branch_exists }}
@@ -22,9 +22,11 @@ jobs:
     - name: Check for RC branch
       id: check_rc
       run: |
-        VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' frontend/catalyst/_version.py)
-        IFS=. read MAJ MIN PAT <<< "${VERSION%[-.]dev[0-9]*}"
-        RC_BRANCH="v${MAJ}.$((MIN-1)).${PAT}-rc"
+        # Revert when merging RC back to main
+        # VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' frontend/catalyst/_version.py)
+        # IFS=. read MAJ MIN PAT <<< "${VERSION%[-.]dev[0-9]*}"
+        # RC_BRANCH="v${MAJ}.$((MIN-1)).${PAT}-rc"
+        RC_BRANCH="v0.16.0-rc"
         if git ls-remote --exit-code origin "refs/heads/$RC_BRANCH"; then
           echo "branch_exists=true" >> $GITHUB_OUTPUT
           echo "rc_branch=$RC_BRANCH" >> $GITHUB_OUTPUT
@@ -112,9 +114,9 @@ jobs:
     name: Trigger PennyLane RC release workflow
     if: ${{ always() && !cancelled() }}
     needs: [upload]
-    runs-on:  
+    runs-on:
       group: 'PennyLaneAI-Static-IP-Runners'
-      labels: ['pl-2-core-gh-runner']   
+      labels: ['pl-2-core-gh-runner']
 
     steps:
     - name: Trigger PennyLane release workflow
