@@ -18,6 +18,20 @@
   the new `balboa_hwhs` controller backend. Its coprocessors face BALBOA with `peer=balboa`.
   [(#3469)](https://github.com/PennyLaneAI/catalyst/pull/3469)
 
+* Backline speaks cudaq-realtime's RPC format, CUQR, on `cpu_verbs`, `gpu_verbs` and the
+  `hsb_hwhs` controller, which writes CUQR requests the way an NVQLink FPGA does.
+  `frame=cuqr` in a node's backend config selects it.
+  [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
+  [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
+
+* Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA GPU sends each reply
+  itself through the NIC's BlueFlame register. `gpu_send=0` in the coprocessor's
+  config leaves the replies to the host. On a GPU that shares host memory, such as a GH200, the
+  NIC writes HSB's requests into the kernel's ring with relaxed ordering. With relaxed ordering
+  enabled on the NIC, they reach GPU memory sooner.
+  [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
+  [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
+
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
   PennyLane's
@@ -199,6 +213,10 @@
   [(#3303)](https://github.com/PennyLaneAI/catalyst/pull/3303)
 
 <h3>Improvements 🛠</h3>
+
+* When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
+  propagated to the `QNode` as `static_argnums`.
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
 
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
   issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
@@ -1028,6 +1046,10 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
+  reused the program compiled for an earlier value instead of recompiling.
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+
 * Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
   `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
   rejects such a decode with an error.
@@ -1270,6 +1292,10 @@
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
 
 <h3>Internal changes ⚙️</h3>
+
+* The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
+  now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
+  [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)
 
 * Uses `AnnotatedQueue` and `QuantumScript` instead of the to-be-removed `QuantumTape`.
   [(#3509)](https://github.com/PennyLaneAI/catalyst/pull/3509)

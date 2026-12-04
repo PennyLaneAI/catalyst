@@ -572,6 +572,12 @@ class QJIT(CatalystCallable):
 
     @debug_logger_init
     def __init__(self, fn, compile_options):
+        # If static_argnames are present, convert them to static_argnums
+        if compile_options.static_argnames is not None:
+            compile_options.static_argnums = merge_static_argname_into_argnum(
+                fn, compile_options.static_argnames, compile_options.static_argnums
+            )
+
         functools.update_wrapper(self, fn)
         self.original_function = fn
         self.compile_options = compile_options
@@ -598,16 +604,15 @@ class QJIT(CatalystCallable):
         self.user_sig = get_type_annotations(fn)
         self._validate_configuration()
 
-        # If static_argnames are present, convert them to static_argnums
-        if compile_options.static_argnames is not None:
-            compile_options.static_argnums = merge_static_argname_into_argnum(
-                fn, compile_options.static_argnames, compile_options.static_argnums
-            )
-
         # Resolve effective capture mode and enforce it during pre_compilation
         target_mode = self._get_effective_capture_mode()
         with _ensure_capture_mode(target_mode):
             self.user_function = self.pre_compilation()
+
+        if compile_options.static_argnums and isinstance(self.user_function, qp.QNode):
+            self.user_function = self.user_function.update(
+                static_argnums=compile_options.static_argnums
+            )
 
         if (
             self.compile_options.enable_aot_compilation

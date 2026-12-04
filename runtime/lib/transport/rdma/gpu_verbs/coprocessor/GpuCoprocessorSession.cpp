@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -28,6 +29,9 @@
 #include "RcLink.hpp"
 #include "RealtimeThread.hpp"
 
+#ifdef CATALYST_GPU_DEVICE_SEND
+#include <infiniband/mlx5dv.h>
+#endif
 #include <unistd.h>
 
 namespace catalyst::transport::gpu_verbs {
@@ -42,7 +46,12 @@ GpuCoprocessorSession::GpuCoprocessorSession(std::string dev, int gid_idx, int g
                                                RcLink::Side::Coprocessor, ring, FWD_QP_SHAPE)) {}
 
 GpuCoprocessorSession::GpuCoprocessorSession(int gpu_device, std::unique_ptr<PeerLink> link)
-    : link_(std::move(link)), ring_(link_->ring()), gpu_(gpu_device) {}
+    : link_(std::move(link)), ring_(link_->ring()), gpu_(gpu_device) {
+    TP_CHECK(link_->peer() != Peer::HSB || ring_.mode != frame::Mode::CUQR ||
+                 static_cast<const HsbLink &>(*link_).signaled(),
+             "gpu_verbs: the host relays each CUQR request from HSB to the kernel, so its config "
+             "needs hsb_imm=1");
+}
 
 int GpuCoprocessorSession::connect(const ConnectInfo &info) {
     link_->connect(info);
@@ -54,8 +63,13 @@ MemRegion GpuCoprocessorSession::alloc_memory(std::size_t size, MemKind kind) {
     // The peer writes a ring of frames into the region, which may be larger than asked for. It
     // comes zeroed, so no stale seq looks like a request.
     hbm_ = gpu_.alloc_hbm_ring(std::max(size, ring_.region_bytes()));
+    // HSB sends each request in one 64 B write, so relaxed ordering cannot expose half a frame. It
+    // pays off where the NIC reaches GPU memory through the CPU, over a GH200's NVLink-C2C.
+    const MemAccess access = link_->peer() == Peer::HSB && gpu_.shares_host_memory()
+                                 ? MemAccess::REMOTE_WRITE | MemAccess::RELAXED_ORDERING
+                                 : MemAccess::REMOTE_WRITE;
     hbm_ring_.emplace(link_->pd(), /*offset=*/std::uint64_t{0}, hbm_.size,
-                      link_->ring_iova(hbm_.ptr), hbm_.dmabuf_fd, MemAccess::REMOTE_WRITE);
+                      link_->ring_iova(hbm_.ptr), hbm_.dmabuf_fd, access);
     ::close(hbm_.dmabuf_fd); // MR holds its own reference
     hbm_.dmabuf_fd = -1;
     return MemRegion{
@@ -74,8 +88,46 @@ PeerRef GpuCoprocessorSession::exchange_keys(const MemRegion &local) {
 void GpuCoprocessorSession::establish_channel(const ChannelDesc &desc, const MemRegion &local,
                                               const PeerRef &peer) {
     TP_CHECK(desc.transport == "rdma", "gpu_verbs: only transport \"rdma\" supported");
-    handoff_ = gpu_.alloc_handoff(ring_.region_bytes());
+    handoff_ = gpu_.alloc_handoff(counters_offset() + sizeof(SendCounters));
     link_->establish(local, peer);
+    if (offers_send_queue()) {
+        offer_send_queue(static_cast<HsbLink &>(*link_));
+    }
+}
+
+bool GpuCoprocessorSession::offers_send_queue() const {
+#ifdef CATALYST_GPU_DEVICE_SEND
+    return device_send_ && link_->peer() == Peer::HSB && gpu_.blueflame();
+#else
+    return false; // built without libmlx5
+#endif
+}
+
+void GpuCoprocessorSession::offer_send_queue(HsbLink &link) {
+#ifdef CATALYST_GPU_DEVICE_SEND
+    mlx5dv_qp qp{};
+    mlx5dv_obj obj{};
+    obj.qp.in = link.verbs_qp();
+    obj.qp.out = &qp;
+    if (mlx5dv_init_obj(&obj, MLX5DV_OBJ_QP) != 0 || qp.bf.size == 0) {
+        return;
+    }
+    static_assert(std::has_single_bit(HsbLink::SIGNAL_EVERY));
+    TP_CHECK(std::has_single_bit(qp.sq.wqe_cnt) && qp.sq.wqe_cnt >= 2 * HsbLink::SIGNAL_EVERY &&
+                 qp.sq.stride == 64 && qp.bf.size >= 64,
+             "gpu_verbs: a send queue of %u slots of %u B, with a %u B BlueFlame register",
+             qp.sq.wqe_cnt, qp.sq.stride, qp.bf.size);
+    send_queue_ = CoprocSendQueue{
+        .blueflame = gpu_.map_io(qp.bf.reg, 2 * qp.bf.size),
+        .blueflame_bytes = qp.bf.size,
+        .slots = qp.sq.wqe_cnt,
+        .qpn = link.verbs_qp()->qp_num,
+        .reply_bytes = link.reply_bytes(),
+        .signal_every = HsbLink::SIGNAL_EVERY,
+        .retired = &counters_dev()->retired,
+        .posted = &counters_dev()->posted,
+    };
+#endif
 }
 
 void GpuCoprocessorSession::set_coprocessor_launcher(CoprocessorLauncherFn fn, void *ctx) {
@@ -85,65 +137,152 @@ void GpuCoprocessorSession::set_coprocessor_launcher(CoprocessorLauncherFn fn, v
     coproc_ctx_ = ctx;
 }
 
-// The loop is compiled once per link and frame mode. The links are final, so the loop calls the
-// link directly, with no virtual call and no peer or mode check on the hot path.
+// The loop is compiled once per link and frame mode, and calls the final link directly.
 void GpuCoprocessorSession::run(std::stop_token st) {
     pin_thread(pin_cpu_, pin_realtime_);
     switch (link_->peer()) {
-    case Peer::CATALYST:
-        if (ring_.mode == frame::Mode::BL16) {
-            serve<frame::Mode::BL16>(static_cast<RcLink &>(*link_), st);
-        } else {
-            serve<frame::Mode::BLV>(static_cast<RcLink &>(*link_), st);
+    case Peer::CATALYST: // BL16, BLV and CUQR
+        CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
+    case Peer::HSB: // BL16 polled, CUQR signaled
+        if (device_posts_) {
+            return serve_records(static_cast<HsbLink &>(*link_), st);
         }
-        break;
-    // HSB and BALBOA carry only BL16 frames.
-    case Peer::HSB:
-        serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
-        break;
-    case Peer::BALBOA:
-        serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
-        break;
+        if (ring_.mode == frame::Mode::CUQR) {
+            return serve<frame::Mode::CUQR>(static_cast<HsbLink &>(*link_), st);
+        }
+        return serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
+    case Peer::BALBOA: // BL16
+        return serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
     }
 }
 
-// Coprocessor: wait for the fused kernel to publish its n-th reply frame in handoff slot n, then
-// send it, inline when it fits, under the seq of the request it answers. After a lost request that
-// seq is later than expected.
+// The kernel's next reply, if it is ready, decoded into `reply`; reply.seq is the seq to send it
+// with. Polled: the kernel publishes reply n in handoff slot n. Signaled: a kernel cannot read a
+// completion queue, so this thread relays each arrival through rx_flags and waits on tx_flags
+// (CoprocLaunchDesc); `relayed` says request `served` is with the kernel. A request in another slot
+// than expected, after a lost one, stops the session; a slot without a request is dropped.
 template <frame::Mode M, class Link>
-void GpuCoprocessorSession::serve(Link &link, std::stop_token st) {
-    std::uint64_t served = 0;
-    std::uint32_t expect = 1; // the lowest seq to take
-    for (std::uint64_t spin = 0;; ++spin) {
-        std::uint8_t *rep = handoff_.host + ring_.slot_offset(served);
+bool GpuCoprocessorSession::next_reply(Link &link, std::uint64_t &served, std::uint32_t &expect,
+                                       bool &relayed, frame::FrameView &reply) {
+    std::uint8_t *rep = handoff_.host + ring_.slot_offset(served);
+    if constexpr (frame::signaled(M)) {
+        const auto slot = static_cast<std::uint32_t>(served & (ring_.slots - 1));
+        const auto seq = static_cast<std::uint32_t>(served + 1);
+        if (!relayed) {
+            std::uint32_t landed = 0;
+            if (!link.arrived(landed)) {
+                return false;
+            }
+            TP_CHECK(landed == slot, "gpu_verbs: a request arrived in slot %u, expected slot %u",
+                     landed, slot);
+            std::atomic_ref<std::uint32_t>(rx_flags_host()[slot])
+                .store(seq, std::memory_order_release);
+            relayed = true;
+        }
+        if (std::atomic_ref<std::uint32_t>(tx_flags_host()[slot]).load(std::memory_order_acquire) !=
+            seq) {
+            return false;
+        }
+        relayed = false;
+        ++served;
+        if (!frame::poll<M>(ring_, rep, seq, reply)) {
+            return false;
+        }
+        reply.seq = slot + 1; // reply into the slot it arrived in; request_id is only echoed
+        return true;
+    } else {
         const std::uint32_t seq = std::atomic_ref<std::uint32_t>(
                                       *reinterpret_cast<std::uint32_t *>(rep + ring_.poll_offset()))
                                       .load(std::memory_order_acquire);
+        if (!frame::seq_reached(seq, expect) || !frame::poll<M>(ring_, rep, seq, reply)) {
+            return false;
+        }
+        ++served;
+        expect = seq + 1;
+        return true;
+    }
+}
+
+// Send the kernel's replies, inline when they fit. A CUQR reply longer than the link carries is
+// answered with status 1 and no result.
+template <frame::Mode M, class Link>
+void GpuCoprocessorSession::serve(Link &link, std::stop_token st) {
+    const std::size_t cap = link.template reply_capacity<M>();
+    // A completion queue is slower to poll than the ring, so check `st` every fewer spins.
+    constexpr std::uint64_t stop_mask = frame::signaled(M) ? CQ_STOP_CHECK_MASK : STOP_CHECK_MASK;
+    std::uint64_t served = 0; // replies taken from the kernel
+    std::uint32_t expect = 1; // polled: the lowest seq to take
+    bool relayed = false;     // signaled: request `served` is with the kernel
+    for (std::uint64_t spin = 0;; ++spin) {
         frame::FrameView reply; // the kernel's reply, published with one store
-        if (frame::seq_reached(seq, expect) && frame::poll<M>(ring_, rep, seq, reply)) {
+        if (next_reply<M>(link, served, expect, relayed, reply)) {
+            if constexpr (frame::has_status(M)) {
+                if (reply.len > cap) {
+                    reply.status = 1;
+                    reply.len = 0;
+                }
+            }
             std::int64_t first = 0;
             std::memcpy(&first, reply.data, std::min<std::size_t>(reply.len, sizeof(first)));
             last_word_.store(first, std::memory_order_relaxed);
             void *send = link.send_frame();
-            frame::stage<M>(ring_, send, reply.fn_id, reply.data, reply.len);
+            // A CUQR reply echoes the request's id and timestamp, and carries its status.
+            frame::stage<M>(ring_, send, reply.fn_id, reply.data, reply.len, &reply);
             // The kernel writes only the reply's bytes; zero the rest of the payload area, as
             // every other coprocessor's reply is.
-            std::memset(frame::data<M>(ring_, send) + reply.len, 0,
-                        frame::data_capacity<M>(ring_) - reply.len);
-            link.send(seq); // the controller matches the reply by it
+            std::memset(frame::data<M>(ring_, send) + reply.len, 0, cap - reply.len);
+            link.template post<M>(reply.seq); // the controller matches the reply by it
             completed_.fetch_add(1, std::memory_order_release);
-            ++served;
-            expect = seq + 1;
             continue;
         }
 
         cpu_relax();
         link.idle();
-        if ((spin & STOP_CHECK_MASK) == 0 && st.stop_requested()) {
+        if ((spin & stop_mask) == 0 && st.stop_requested()) {
             break;
         }
     }
     link.drain();
+}
+
+// The kernel posts each reply and leaves a record of it. Read the records in order, retire the send
+// completions the kernel waits for, and take the arrivals of signaled requests so their receives
+// are reposted.
+void GpuCoprocessorSession::serve_records(HsbLink &link, std::stop_token st) {
+    auto *records = reinterpret_cast<CoprocReplyRecord *>(handoff_.host);
+    std::uint32_t retired = counters_host()->retired;
+    std::uint64_t served = 0;   // records taken from the kernel
+    std::uint64_t arrivals = 0; // receive completions taken
+    std::uint32_t expect = 1;
+    for (std::uint64_t spin = 0;; ++spin) {
+        CoprocReplyRecord &rec = records[served & (REPLY_RECORDS - 1)];
+        const std::uint32_t seq =
+            std::atomic_ref<std::uint32_t>(rec.seq).load(std::memory_order_acquire);
+        if (frame::seq_reached(seq, expect)) {
+            ++served;
+            expect = seq + 1;
+            if (rec.answered) {
+                last_word_.store(static_cast<std::int64_t>(rec.result), std::memory_order_relaxed);
+                completed_.fetch_add(1, std::memory_order_release);
+            }
+            std::uint32_t slot = 0;
+            while (signaled() && link.arrived(slot)) {
+                const auto want = static_cast<std::uint32_t>(arrivals++ & (ring_.slots - 1));
+                TP_CHECK(slot == want, "gpu_verbs: a request arrived in slot %u, expected slot %u",
+                         slot, want);
+            }
+            continue;
+        }
+        if (link.retire_send()) {
+            retired += HsbLink::SIGNAL_EVERY;
+            std::atomic_ref<std::uint32_t>(counters_host()->retired)
+                .store(retired, std::memory_order_release);
+        }
+        cpu_relax();
+        if ((spin & STOP_CHECK_MASK) == 0 && st.stop_requested()) {
+            break;
+        }
+    }
 }
 
 void GpuCoprocessorSession::start() {
@@ -155,6 +294,13 @@ void GpuCoprocessorSession::start() {
     if (handoff_.stop_host) {
         *handoff_.stop_host = 0;
     }
+    // A relaunched kernel counts from message 0 again. On the first launch the ring is already
+    // zero, and may hold a request HSB sent after Ready.
+    if (launched_) {
+        std::memset(handoff_.host, 0, replies_bytes());
+        gpu_.zero(hbm_.ptr, hbm_.size);
+    }
+    std::memset(rx_flags_host(), 0, flags_bytes());
     // Launch the persistent kernel once via the bound launcher (nullptr selects
     // the built-in echo launcher). The kernel runs until the stop flag is set
     // (total = 0); the session keeps owning the stream/stop/sync + reply thread.
@@ -168,10 +314,21 @@ void GpuCoprocessorSession::start() {
         .stream = gpu_.stream(),
         .frame_mode = static_cast<std::uint32_t>(ring_.mode),
         .slot_stride = ring_.stride,
+        .rx_flags = signaled() ? handoff_.dev + replies_bytes() : nullptr,
+        .tx_flags = signaled() ? handoff_.dev + replies_bytes() + flags_bytes() / 2 : nullptr,
+        .send_queue = send_queue_ ? &*send_queue_ : nullptr,
     };
+    if (send_queue_) {
+        send_queue_->taken = 0;
+    }
     CoprocessorLauncherFn launch = coproc_launcher_ ? coproc_launcher_ : &default_echo_launcher;
     const int lrc = launch(&L, coproc_ctx_);
     TP_CHECK(lrc == 0, "gpu_verbs: coprocessor kernel launch failed");
+    const bool device_posts = send_queue_ && send_queue_->taken;
+    TP_CHECK(!launched_ || device_posts == device_posts_,
+             "gpu_verbs: the kernel and the host cannot take turns sending on one queue pair");
+    device_posts_ = device_posts;
+    launched_ = true;
     // A data-path TP_CHECK throws TransportError; capture it here so it doesn't
     // escape the thread (which would std::terminate), and publish via failed_.
     auto body = [this](std::stop_token st) {
