@@ -223,10 +223,14 @@ jobs:
         pip install --no-deps --pre -U --index-url https://test.pypi.org/simple/ pennylane'>=0.45.0rc0,<=0.45.0'
 
     - name: Run Frontend Tests
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         make pytest
 
     - name: Run Frontend Tests (Kokkos)
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         # Select tests parametrized by the backend fixture.
         python3 -m pytest frontend/test/pytest --tb=native --backend="lightning.kokkos" -n auto -m "not xdsl" -k "lightning.kokkos"

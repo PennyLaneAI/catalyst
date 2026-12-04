@@ -499,6 +499,8 @@ jobs:
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Linux x86
     runs-on: ${{ needs.determine_runner.outputs.runner_group }}
+    env:
+      PYTEST_ADDOPTS: --dist=worksteal
 
     steps:
     - name: Checkout Catalyst repo
