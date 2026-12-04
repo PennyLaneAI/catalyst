@@ -1293,6 +1293,14 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* `jax.interpreters.partial_eval.DynamicJaxprTrace` objects are now marked invalid when their
+  capture context exits, allowing stale tracers to be invalidated.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
+* Queuing imports now use `pennylane.core.queuing`, following the removal of the
+  `pennylane.queuing` compatibility module.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
   now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
   [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)
