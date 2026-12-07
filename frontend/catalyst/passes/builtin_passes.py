@@ -1889,7 +1889,7 @@ def graph_decomposition_setup_inputs(
     >>> specs.resources.counts
     {'Rot': 5}
     """
-    if not isinstance(gate_set, dict):
+    if not isinstance(gate_set, (dict, qp.decomposition.GateSet)):
         gate_set = {to_name(op): 1.0 for op in gate_set}
     else:
         gate_set = {to_name(op): float(cost) for op, cost in gate_set.items()}

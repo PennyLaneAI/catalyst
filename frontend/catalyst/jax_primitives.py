@@ -362,87 +362,6 @@ decomp_definition_p = core.Primitive("decomposition_rule_definition")
 decomp_definition_p.multiple_results = True
 
 
-def decomposition_rule(func=None, *, is_qreg=True, num_params=0, pauli_word=None, op_type=None):
-    """
-    Denotes the creation of a quantum definition in the intermediate representation.
-
-    Args:
-        func (Callable): The function defining the decomposition rule.
-        is_qreg (bool): Indicates if the qubits involved in the decomposition are represented
-            as a quantum register. Defaults to True.
-        num_params (int): The number of parameters for the decomposition rule. Defaults to 0.
-        pauli_word (str | None): The Pauli word associated with the decomposition rule.
-            Defaults to None.
-        op_type (str | None | Operation): The type of operation that the decomposition rule
-            applies to. Defaults to None.
-
-    .. note::
-
-        Must be used with capture.
-
-    **Example**
-
-    .. code-block:: python
-
-        import jax
-        import jax.numpy as jnp
-
-        from catalyst.jax_primitives import decomposition_rule
-        from numpy import pi
-
-        qp.capture.enable()
-
-        @decomposition_rule(is_qreg=True, op_type=qp.RY)
-        def my_decomp(angle, wires):
-            qp.RX(-pi / 2, wires[0])
-            qp.RZ(angle, wires[0])
-            qp.RX(pi / 2, wires[0])
-
-    Tracing the definition emits a decomposition rule primitive:
-
-    >>> jaxpr = jax.make_jaxpr(my_decomp)(0.5, jnp.array([0]))
-    >>> jaxpr.jaxpr.eqns[0].primitive.name
-    'decomposition_rule'
-    >>> qp.capture.disable()
-    """
-
-    assert not is_qreg or (
-        is_qreg and num_params == 0
-    ), "Decomposition rules with `qreg` do not require `num_params`."
-
-    if op_type is not None and not isinstance(op_type, str):
-        if issubclass(op_type, qp.operation.Operation):
-            op_type = op_type.__name__
-        else:
-            raise ValueError("op_type must be a string or a pennylane operator.")
-
-    if func is None:
-        return functools.partial(
-            decomposition_rule,
-            is_qreg=is_qreg,
-            num_params=num_params,
-            pauli_word=pauli_word,
-            op_type=op_type,
-        )
-
-    if pauli_word is not None:
-        func = functools.partial(func, pauli_word=pauli_word)
-
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        # TODO change this name to op_type
-        if getattr(func, "target_gate", None) is None:
-            setattr(func, "target_gate", op_type)
-
-        if pauli_word is not None:
-            jaxpr = jax.make_jaxpr(func)(theta=args[0], wires=args[1], **kwargs)
-        else:
-            jaxpr = jax.make_jaxpr(func)(*args, **kwargs)
-        decomprule_p.bind(pyfun=func, func_jaxpr=jaxpr, is_qreg=is_qreg, num_params=num_params)
-
-    return wrapper
-
-
 def _assert_jaxpr_without_constants(jaxpr: ClosedJaxpr):
     assert len(jaxpr.consts) == 0, (
         "Abstract evaluation is not defined for Jaxprs with non-empty constants because these are "
@@ -713,14 +632,14 @@ def _func_lowering(ctx, *args, call_jaxpr, fn):
 #
 # Decomp rule
 #
-@decomprule_p.def_abstract_eval  # TODO: remove this primitive once DecompRuleInterpreter is gone
+@decomprule_p.def_abstract_eval
 def _decomposition_rule_abstract(*, pyfun, func_jaxpr, is_qreg, num_params):
     return ()
 
 
 @decomp_definition_p.def_abstract_eval
 def _decomposition_definition_abstract(
-    *, pyfun, func_jaxpr, target_gate, resources, frontend_name, num_wires, estimate_decomps=False
+    *, pyfun, func_jaxpr, target_gate, resources, frontend_name, estimate_decomps=False
 ):
     return ()
 
@@ -733,12 +652,11 @@ def _decomposition_definition_lowering(
     target_gate,
     resources,
     frontend_name,
-    num_wires,
     estimate_decomps=False,
 ):
     """Lower a finalized Catalyst decomposition rule as a definition or declaration."""
     # differentiate functions in the lowering cache
-    metadata = (target_gate, resources, frontend_name, num_wires, estimate_decomps)
+    metadata = (target_gate, resources, frontend_name, estimate_decomps)
     if estimate_decomps:
         key = (pyfun, *metadata)
         func_op = get_cached(ctx, key)

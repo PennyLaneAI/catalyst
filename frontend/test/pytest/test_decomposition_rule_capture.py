@@ -1165,7 +1165,6 @@ def test_estimate_decomps_reuses_declaration_cache():
                 target_gate="RepeatedGate{}{wires:1}{}",
                 resources=(),
                 frontend_name="rule",
-                num_wires=None,
                 estimate_decomps=estimate_decomps,
             )
         return 0
