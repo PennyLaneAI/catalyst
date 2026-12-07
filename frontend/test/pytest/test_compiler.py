@@ -104,6 +104,15 @@ class TestCompilerOptions:
         capture = capture_result.out + capture_result.err
         assert "[DIAGNOSTICS]" in capture
 
+        # Test to see if environment variables get restored
+        os.environ["ENABLE_DIAGNOSTICS"] = "ON"
+
+        with instrumentation(circuit.__name__, filename="session.yml"):
+            pass
+
+        assert os.environ.get("DIAGNOSTICS_RESULTS_PATH") == None
+        assert os.environ.get("ENABLE_DIAGNOSTICS") == "ON"
+
     @pytest.mark.parametrize(
         "input_value, expected_level",
         [
