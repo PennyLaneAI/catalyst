@@ -104,7 +104,7 @@ class TestTraceInvalidation:
         """Test that a capture error invalidates its trace and restores the original context."""
         traces = []
         original_trace = core.trace_ctx.trace
-        original_exit = core.set_current_trace.__exit__
+        original_ensure_no_leaks = core.ensure_no_leaks
 
         def fn():
             traces.append(core.trace_ctx.trace)
@@ -118,7 +118,7 @@ class TestTraceInvalidation:
         assert all(not trace.is_valid() for trace in traces)
         assert core.trace_ctx.trace is original_trace
         assert original_trace.is_valid()
-        assert core.set_current_trace.__exit__ is original_exit
+        assert core.ensure_no_leaks is original_ensure_no_leaks
 
     def test_shared_observable_across_qjitted_qnodes(self):
         """Test that separately compiled QNodes can share an observable."""
@@ -136,6 +136,28 @@ class TestTraceInvalidation:
             return qp.expval(observable)
 
         assert jnp.allclose(c1(), 1.0)
+        assert jnp.allclose(c2(), 1.0)
+
+    def test_shared_observable_after_capture_error(self):
+        """Test that an observable captured before a capture error can be reused."""
+        dev = qp.device("lightning.qubit", wires=2)
+        observable = qp.Z(0)
+
+        @qp.qjit
+        @qp.qnode(dev)
+        def c1():
+            qp.expval(observable)
+            raise ValueError("capture failed")
+
+        @qp.qjit
+        @qp.qnode(dev)
+        def c2():
+            return qp.expval(observable)
+
+        with pytest.raises(ValueError, match="capture failed"):
+            c1()
+
+        assert not observable.has_tracer
         assert jnp.allclose(c2(), 1.0)
 
     def test_retrace_observable(self):
