@@ -1279,7 +1279,7 @@ class TestPrecompiled:
             qp.PhaseShift(0.5, 1)
             return qp.probs()
 
-        results = qp.specs(test_phaseshift, level="all")().resources
+        results = qp.analyze(test_phaseshift, level="all")().resources
         assert results["graph-decomposition"].counts == {"GlobalPhase": 1, "RZ": 1}
 
 
