@@ -15,7 +15,7 @@ on:
       runner:
         required: false
         type: string
-        default: blacksmith-2vcpu-ubuntu-2404
+        default: blacksmith-8vcpu-ubuntu-2404
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
