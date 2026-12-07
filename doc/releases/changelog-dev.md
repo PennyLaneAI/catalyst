@@ -8,7 +8,7 @@
   becomes `RX(x)`, and a `CNOT` with a `Hadamard` on its target becomes a `CZ`. Combined with
   `cancel_inverses` and `merge_rotations`, this exposes cancellations and merges that are hidden
   behind Cliffords.
-  [(#PR_NUMBER)](https://github.com/PennyLaneAI/catalyst/pull/PR_NUMBER)
+  [(#3559)](https://github.com/PennyLaneAI/catalyst/pull/3559)
 
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
   resource estimation using their registered resource counts, without tracing or compiling
