@@ -1076,8 +1076,7 @@
 * The `merge-ppr-ppm` and `commute-ppr` passes no longer rewrite around a conditional `pbc.ppr` as
   though it always ran. A conditional PPR is the identity when its condition is false, so absorbing
   it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
-  conditional changed measurement results and the quantum state. Both passes now leave such PPRs in
-  place.
+  conditional is not valid.
   [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
