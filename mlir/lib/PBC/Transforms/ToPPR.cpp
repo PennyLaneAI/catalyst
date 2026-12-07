@@ -324,9 +324,11 @@ LogicalResult convertRotationLikeGate(Operation *op, Value angleValue, ArrayAttr
         // turns from the angle requires a global phase of π.
         int64_t halfTurns = std::llround((pprAngle - angle) / PI);
 
-        if (std::abs(angle) < TOLERANCE || PI - std::abs(angle) < TOLERANCE) {
+        bool isHalfTurn = PI - std::abs(angle) < TOLERANCE;
+
+        if (std::abs(angle) < TOLERANCE || isHalfTurn) {
             // If the angle is 0 or ±π, the rotation is ±I and we can erase the operation.
-            if (PI - std::abs(angle) < TOLERANCE) {
+            if (isHalfTurn) {
                 halfTurns++;
             }
             if (halfTurns % 2 != 0) {

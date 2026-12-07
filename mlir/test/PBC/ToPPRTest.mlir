@@ -338,6 +338,7 @@ func.func @test_rotation_four_pi_no_global_phase(%q0 : !quantum.bit) -> !quantum
     %theta = tensor.extract %cst[] : tensor<f64>
     // CHECK-NOT: quantum.gphase
     // CHECK-NOT: pbc.ppr
+    // CHECK: return
     %rx = quantum.custom "RX"(%theta) %q0 : !quantum.bit
     func.return %rx : !quantum.bit
 }
