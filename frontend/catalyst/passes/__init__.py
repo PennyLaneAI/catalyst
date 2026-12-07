@@ -36,6 +36,7 @@ as load and run external MLIR passes from plugins.
 from catalyst.passes.builtin_passes import (
     cancel_inverses,
     combine_global_phases,
+    commute_cliffords,
     commute_ppr,
     decompose_arbitrary_ppr,
     diagonalize_measurements,
@@ -67,6 +68,7 @@ __all__ = (
     "combine_global_phases",
     "cancel_inverses",
     "merge_rotations",
+    "commute_cliffords",
     "parity_synth",
     "diagonalize_measurements",
     "disentangle_cnot",

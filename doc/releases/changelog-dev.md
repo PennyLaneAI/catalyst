@@ -2,6 +2,14 @@
 
 <h3>New features since last release</h3>
 
+* The new `commute_cliffords` pass (`commute-cliffords` in MLIR) moves single-qubit Clifford gates
+  towards the end of the circuit with standard commutation rules, keeping the gate count and gate
+  set unchanged. The gates they pass are conjugated: for example, `RZ(x)` after a `Hadamard`
+  becomes `RX(x)`, and a `CNOT` with a `Hadamard` on its target becomes a `CZ`. Combined with
+  `cancel_inverses` and `merge_rotations`, this exposes cancellations and merges that are hidden
+  behind Cliffords.
+  [(#PR_NUMBER)](https://github.com/PennyLaneAI/catalyst/pull/PR_NUMBER)
+
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
   resource estimation using their registered resource counts, without tracing or compiling
   their implementations. `qp.estimate` can use these rules even when their implementations

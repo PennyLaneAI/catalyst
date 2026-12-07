@@ -473,6 +473,68 @@ merge_rotations = qp.transform(
 )
 
 
+def commute_cliffords_setup_inputs():
+    r"""A peephole pass that moves single-qubit Clifford gates towards the end of the circuit.
+
+    Each uncontrolled :class:`~.Hadamard`, :class:`~.PauliX`, :class:`~.PauliY`,
+    :class:`~.PauliZ`, :class:`~.S`, or :class:`~.SX` gate :math:`C`, or its adjoint, is pushed
+    past the next gate :math:`G` on its wire using :math:`G C = C (C^\dagger G C)`. The gate
+    :math:`G` is replaced by its conjugate only if the conjugate is a gate of the same family, so
+    that the gate count and gate set are preserved. For example, a rotation changes its axis or
+    the sign of its angle, a ``Hadamard`` on the target of a ``CNOT`` turns it into a ``CZ``, and
+    a ``PauliX`` turns a ``T`` gate into ``adjoint(T)`` together with a global phase.
+
+    A Clifford stops at the first operation it cannot pass, such as another single-qubit
+    Clifford, a measurement, control flow, or a gate whose conjugate would require additional
+    gates, like a ``PauliX`` on the control of a ``CNOT``.
+
+    Applying :func:`~.passes.cancel_inverses` and :func:`~.passes.merge_rotations` afterwards
+    removes Cliffords that cancel at the end of the circuit and merges rotations that became
+    adjacent.
+
+    .. note::
+
+        This transform requires decorating the workflow with :func:`~.qjit`.
+
+    Args:
+        fn (QNode): the QNode to apply the pass to
+
+    Returns:
+        :class:`QNode <pennylane2.QNode>`
+
+    **Example**
+
+    In the circuit below, the ``Hadamard`` gates are moved past the rotations, turning
+    ``RZ(x)`` into ``RX(x)``. The two ``Hadamard`` gates then cancel, and the two ``RX`` gates
+    merge into a single ``RX(x + y)``.
+
+    .. code-block:: python
+
+        import pennylane2 as qp
+        from catalyst.passes import cancel_inverses, commute_cliffords, merge_rotations
+
+        dev = qp.device("lightning.qubit", wires=1)
+
+        @qp.qjit
+        @merge_rotations
+        @cancel_inverses
+        @commute_cliffords
+        @qp.qnode(dev)
+        def circuit(x: float, y: float):
+            qp.Hadamard(0)
+            qp.RZ(x, 0)
+            qp.Hadamard(0)
+            qp.RX(y, 0)
+            return qp.expval(qp.PauliZ(0))
+    """
+    return (), {}
+
+
+commute_cliffords = qp.transform(
+    pass_name="commute-cliffords", setup_inputs=commute_cliffords_setup_inputs
+)
+
+
 def parity_synth_setup_inputs():
     r"""Pass for synthesizing phase polynomials in a circuit.
 
@@ -1946,6 +2008,7 @@ __all__ = [
     "disentangle_cnot",
     "disentangle_swap",
     "merge_rotations",
+    "commute_cliffords",
     "parity_synth",
     "decompose_lowering",
     "ions_decomposition",

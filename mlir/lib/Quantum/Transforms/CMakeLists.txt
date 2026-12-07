@@ -10,6 +10,7 @@ file(GLOB SRC
     AdjointLowering/ResolveGateLevelAdjoint.cpp
     BufferizableOpInterfaceImpl.cpp
     CancelInversesPatterns.cpp
+    CommuteCliffordsPatterns.cpp
     CtrlLowering/CtrlLowering.cpp
     RemoveGlobalPhasesPass.cpp
     ConversionPatterns.cpp
@@ -27,6 +28,7 @@ file(GLOB SRC
     QPDLoader.cpp
     SplitMultipleTapes.cpp
     cancel_inverses.cpp
+    commute_cliffords.cpp
     cp_global_buffers.cpp
     dynamic_one_shot.cpp
     emit_catalyst_pyface.cpp
