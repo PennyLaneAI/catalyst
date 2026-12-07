@@ -874,8 +874,10 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             ).out_codeblock
             scf.YieldOp(cb_corr)
 
-        false_block = Block(ops=[scf.YieldOp(encoded_codeblock)])
-
+        false_block = Block()
+        with ImplicitBuilder(false_block):
+            scf.YieldOp(encoded_codeblock)
+            
         return scf.IfOp(
             do_corr,
             [codeblock_type],
