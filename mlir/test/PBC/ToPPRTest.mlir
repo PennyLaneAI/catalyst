@@ -170,6 +170,93 @@ func.func @test_clifford_t_to_ppr_3(%q1 : !quantum.bit, %q2 : !quantum.bit) {
 
 // -----
 
+// The global phase of an adjoint gate is the negation of the non-adjoint phase.
+
+// CHECK-LABEL: func.func @test_adjoint_h_global_phase
+func.func @test_adjoint_h_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 1.570
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z"](-4)
+    // CHECK: pbc.ppr ["X"](-4)
+    // CHECK: pbc.ppr ["Z"](-4)
+    %0 = quantum.custom "H"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_s_global_phase
+func.func @test_adjoint_s_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z"](-4)
+    %0 = quantum.custom "S"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_t_global_phase
+func.func @test_adjoint_t_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 0.392
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z"](-8)
+    %0 = quantum.custom "T"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_x_global_phase
+func.func @test_adjoint_x_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 1.570
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["X"](-2)
+    %0 = quantum.custom "PauliX"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_y_global_phase
+func.func @test_adjoint_y_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 1.570
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Y"](-2)
+    %0 = quantum.custom "PauliY"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_z_global_phase
+func.func @test_adjoint_z_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 1.570
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z"](-2)
+    %0 = quantum.custom "PauliZ"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_cnot_global_phase
+func.func @test_adjoint_cnot_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z", "X"](-4)
+    %0:2 = quantum.custom "CNOT"() %q0, %q1 adj : !quantum.bit, !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_cy_global_phase
+func.func @test_adjoint_cy_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z", "Y"](-4)
+    %0:2 = quantum.custom "CY"() %q0, %q1 adj : !quantum.bit, !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_cz_global_phase
+func.func @test_adjoint_cz_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z", "Z"](-4)
+    %0:2 = quantum.custom "CZ"() %q0, %q1 adj : !quantum.bit, !quantum.bit
+    func.return
+}
+
+// -----
+
 func.func @test_standard_pauli_rot_to_ppr(%q1 : !quantum.bit){
     %cst = stablehlo.constant dense<3.1415926535897931> : tensor<f64>
     %extracted = tensor.extract %cst[] : tensor<f64>

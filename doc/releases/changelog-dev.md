@@ -1046,6 +1046,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where the `to-ppr` pass applied the wrong global phase to adjoint Clifford+T gates
+  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`). The phase of an adjoint gate now has
+  the opposite sign of the phase of the non-adjoint gate.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)

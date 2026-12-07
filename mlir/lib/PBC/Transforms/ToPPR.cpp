@@ -140,7 +140,12 @@ void applyGlobalPhase(Location loc, Value phaseValue, ConversionPatternRewriter 
                           /*in_ctrl_values*/ ValueRange{});
 }
 
-void applyGlobalPhase(Location loc, const double phase, ConversionPatternRewriter &rewriter) {
+// Apply the global phase of the non-adjoint gate, inverting its sign if op is an adjoint
+void applyGlobalPhase(CustomOp op, double phase, ConversionPatternRewriter &rewriter) {
+    if (op.getAdjoint()) {
+        phase = -phase;
+    }
+    Location loc = op->getLoc();
     Value paramValue = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(phase));
     applyGlobalPhase(loc, paramValue, rewriter);
 }
@@ -212,7 +217,7 @@ LogicalResult controlledConversion(CustomOp op, StringRef P1, StringRef P2,
 
 // H = (Z · X · Z)π/4
 LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto Z0 = GateConversion({"Z"}, 4);
     auto X1 = GateConversion({"X"}, 4);
@@ -223,7 +228,7 @@ LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // S = (Z)π/4
 LogicalResult convertSGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 4, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 4, rewriter);
 
     auto gate = GateConversion({"Z"}, 4);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -232,7 +237,7 @@ LogicalResult convertSGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // T = (Z)π/8
 LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 8, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 8, rewriter);
 
     auto gate = GateConversion({"Z"}, 8);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -241,7 +246,7 @@ LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // X = (X)π/2
 LogicalResult convertXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"X"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -250,7 +255,7 @@ LogicalResult convertXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // Y = (Y)π/2
 LogicalResult convertYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"Y"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -259,7 +264,7 @@ LogicalResult convertYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // Z = (Z)π/2
 LogicalResult convertZGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"Z"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -274,17 +279,17 @@ LogicalResult convertIGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 }
 
 LogicalResult convertCNOTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "X", rewriter);
 }
 
 LogicalResult convertCYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "Y", rewriter);
 }
 
 LogicalResult convertCZGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "Z", rewriter);
 }
 
