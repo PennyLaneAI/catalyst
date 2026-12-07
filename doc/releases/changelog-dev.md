@@ -1616,6 +1616,9 @@
     generic interface to register operations to the graph solver. `MeasurementOp` implements the `DecomposableOp` interface.
     [(3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler Core](https://docs.pennylane.ai/projects/catalyst/en/stable/modules/mlir.html) documentation page. The link referred to where precompiled decomposition rules were implemented, which has since been refactored.
@@ -1656,6 +1659,7 @@ Yushao Chen,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
+Pragati Gupta,
 Sengthai Heng,
 David Ittah,
 Harshal Janjani,
