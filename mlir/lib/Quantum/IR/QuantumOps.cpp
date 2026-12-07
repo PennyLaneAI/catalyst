@@ -1565,6 +1565,10 @@ static WireLens getWireLensFromQubitMap(mlir::DictionaryAttr qubitMap,
             for (int64_t index : indices) {
                 auto indexTensorType =
                     cast<mlir::RankedTensorType>(arrQubitIndices[index].getType());
+                if (indexTensorType.isDynamicDim(0)) {
+                    numQubits = kDynamicNumWires;
+                    break;
+                }
                 numQubits += indexTensorType.getDimSize(0);
             }
         } else {

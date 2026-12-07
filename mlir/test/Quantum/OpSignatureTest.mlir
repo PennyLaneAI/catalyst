@@ -16,6 +16,7 @@
 
 // CHECK-LABEL: func.func private @signatures()
 // CHECK-SAME: custom = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>
+// CHECK-SAME: dynamic = #quantum.op_signature<"Measure", wires = [wires: ?]>
 // CHECK-SAME: modified = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1], adjoint, ctrls = 2, borrowed_work_wires = 1>
 // CHECK-SAME: no_wires = #quantum.op_signature<"GlobalPhase", params = [phi: f64]>
 // CHECK-SAME: operator = #quantum.op_signature<"MyOp", params = [zeta: f64, alpha: (tensor<2xf64>, i64)], wires = [a: 2, x: 1], static = {label = "hi"}, uid = 7>
@@ -23,7 +24,8 @@ func.func private @signatures() attributes {
     custom = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>,
     modified = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1], adjoint, ctrls = 2, borrowed_work_wires = 1>,
     no_wires = #quantum.op_signature<"GlobalPhase", params = [phi: f64]>,
-    operator = #quantum.op_signature<"MyOp", uid = 7, static = {label = "hi"}, wires = [x: 1, a: 2], params = [zeta: f64, alpha: (tensor<2xf64>, i64)]>
+    operator = #quantum.op_signature<"MyOp", uid = 7, static = {label = "hi"}, wires = [x: 1, a: 2], params = [zeta: f64, alpha: (tensor<2xf64>, i64)]>,
+    dynamic = #quantum.op_signature<"Measure", wires = [wires: ?]>
 }
 
 // -----

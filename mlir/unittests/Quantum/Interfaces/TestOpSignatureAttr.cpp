@@ -115,11 +115,21 @@ TEST_F(OpSignatureAttrTest, RoundTrip) {
             R"sig(static = {pauli_word = "XYZ"}>)sig",
             R"sig(#quantum.op_signature<"X", wires = [wires: 1], adjoint, ctrls = 3, )sig"
             R"sig(borrowed_work_wires = 2>)sig",
+            R"sig(#quantum.op_signature<"Measure", wires = [a: 1, wires: ?]>)sig",
         }) {
         Attribute attr = parseAttribute(text, &context);
         ASSERT_TRUE(isa_and_nonnull<OpSignatureAttr>(attr)) << text;
         EXPECT_EQ(print(attr), text);
     }
+}
+
+TEST_F(OpSignatureAttrTest, DynamicNumberOfWires) {
+    auto signature =
+        OpSignatureAttr::get(&context, "Measure", {}, {{"wires", kDynamicNumWires}, {"a", 1}});
+    WireLens expectedWires = {{"a", 1}, {"wires", kDynamicNumWires}};
+    EXPECT_EQ(signature.getWireLens(), expectedWires);
+    EXPECT_EQ(signature.getNumBaseWires(), kDynamicNumWires);
+    EXPECT_EQ(signature.getGraphOpId(), "Measure{}{a:1,wires:?}{}");
 }
 
 TEST_F(OpSignatureAttrTest, ParseInAnyFieldOrder) {

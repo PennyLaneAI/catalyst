@@ -95,11 +95,21 @@ ArrayAttr buildParams(MLIRContext *context, const DynamicShape &params) {
     return ArrayAttr::get(context, entries);
 }
 
+void printNumWires(raw_ostream &os, size_t numWires) {
+    if (numWires == kDynamicNumWires) {
+        os << '?';
+    } else {
+        os << numWires;
+    }
+}
+
 DictionaryAttr buildWires(MLIRContext *context, const WireLens &wires) {
     SmallVector<NamedAttribute> entries;
     for (const auto &[name, length] : wires) {
+        // A dynamic number of wires is stored as -1.
+        int64_t value = length == kDynamicNumWires ? -1 : static_cast<int64_t>(length);
         entries.emplace_back(StringAttr::get(context, name),
-                             IntegerAttr::get(IntegerType::get(context, 64), length));
+                             IntegerAttr::get(IntegerType::get(context, 64), value));
     }
     return DictionaryAttr::get(context, entries);
 }
@@ -173,9 +183,9 @@ LogicalResult OpSignatureAttr::verify(function_ref<InFlightDiagnostic()> emitErr
 
     for (NamedAttribute wire : wires) {
         auto length = dyn_cast<IntegerAttr>(wire.getValue());
-        if (!length || length.getValue().isNegative()) {
+        if (!length || length.getValue().getSExtValue() < -1) {
             return emitError() << "expected wire argument '" << wire.getName().getValue()
-                               << "' to have a non-negative number of wires";
+                               << "' to have a non-negative or dynamic number of wires";
         }
     }
 
@@ -244,9 +254,9 @@ Attribute OpSignatureAttr::parse(AsmParser &parser, Type) {
         } else if (field == kWires) {
             auto parseWire = [&]() -> ParseResult {
                 std::string wireName;
-                uint64_t length;
+                uint64_t length = kDynamicNumWires;
                 if (parseName(parser, wireName) || parser.parseColon() ||
-                    parser.parseInteger(length)) {
+                    (failed(parser.parseOptionalQuestion()) && parser.parseInteger(length))) {
                     return failure();
                 }
                 wires.emplace_back(std::move(wireName), length);
@@ -327,7 +337,8 @@ void OpSignatureAttr::print(AsmPrinter &printer) const {
         printer << ", " << kWires << " = [";
         llvm::interleaveComma(getWireLens(), printer, [&](const auto &wire) {
             printName(printer, wire.first);
-            printer << ": " << wire.second;
+            printer << ": ";
+            printNumWires(printer.getStream(), wire.second);
         });
         printer << ']';
     }
@@ -368,8 +379,9 @@ DynamicShape OpSignatureAttr::getDynamicShape() const {
 WireLens OpSignatureAttr::getWireLens() const {
     WireLens wires;
     for (NamedAttribute wire : getWires()) {
+        int64_t length = cast<IntegerAttr>(wire.getValue()).getValue().getSExtValue();
         wires.emplace_back(wire.getName().getValue().str(),
-                           cast<IntegerAttr>(wire.getValue()).getValue().getZExtValue());
+                           length < 0 ? kDynamicNumWires : static_cast<size_t>(length));
     }
     return wires;
 }
@@ -377,6 +389,9 @@ WireLens OpSignatureAttr::getWireLens() const {
 size_t OpSignatureAttr::getNumBaseWires() const {
     size_t count = 0;
     for (const auto &wire : getWireLens()) {
+        if (wire.second == kDynamicNumWires) {
+            return kDynamicNumWires;
+        }
         count += wire.second;
     }
     return count;
@@ -428,7 +443,12 @@ std::string OpSignatureAttr::getGraphOpId() const {
     }
     os << '{';
     llvm::interleave(
-        wires, os, [&](const auto &wire) { os << wire.first << ':' << wire.second; }, ",");
+        wires, os,
+        [&](const auto &wire) {
+            os << wire.first << ':';
+            printNumWires(os, wire.second);
+        },
+        ",");
     os << '}';
 
     staticData.getDictionary(getContext()).print(os);

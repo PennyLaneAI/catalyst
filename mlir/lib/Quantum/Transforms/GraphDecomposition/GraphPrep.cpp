@@ -452,7 +452,10 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
 
     llvm::SmallVector<OpSignatureAttr> requested;
     for (OpSignatureAttr signature : signatures) {
-        if (!handled.contains(signature) && !targetGateSet.contains(getOperatorNode(signature))) {
+        // Rules can't be traced for a number of wires only known at run time.
+        bool dynamicWires = signature.getNumBaseWires() == kDynamicNumWires;
+        if (!dynamicWires && !handled.contains(signature) &&
+            !targetGateSet.contains(getOperatorNode(signature))) {
             requested.push_back(signature);
         }
     }

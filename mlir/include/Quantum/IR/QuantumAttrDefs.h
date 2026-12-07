@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -33,6 +34,9 @@ using DynamicShape = llvm::SmallVector<std::pair<std::string, llvm::SmallVector<
 
 /// Named wire-group lengths, excluding control wires.
 using WireLens = llvm::SmallVector<std::pair<std::string, size_t>>;
+
+/// The length of a wire group whose number of wires is only known at run time, printed `?`.
+inline constexpr size_t kDynamicNumWires = std::numeric_limits<size_t>::max();
 
 /// The modifiers applied to an operator. The type of the work wires is only meaningful when there
 /// are work wires.
