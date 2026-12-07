@@ -854,10 +854,8 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             )
         )
 
-        corr_idx = tensor.ExtractOp(
-            lut_op.result, [syndrome], result_type=IndexType()
-        ).result
-        
+        corr_idx = tensor.ExtractOp(lut_op.result, [syndrome], result_type=IndexType()).result
+
         minus_one_idx = arith.ConstantOp.from_int_and_width(-1, IndexType()).result
         do_corr = arith.CmpiOp(corr_idx, minus_one_idx, "ne").result
 
@@ -877,7 +875,7 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
         false_block = Block()
         with ImplicitBuilder(false_block):
             scf.YieldOp(encoded_codeblock)
-            
+
         return scf.IfOp(
             do_corr,
             [codeblock_type],
