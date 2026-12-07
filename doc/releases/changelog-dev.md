@@ -1291,9 +1291,6 @@
   by something other than a single insert, the pass now reports an error instead of aborting.
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
 
-* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
-  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
-
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
@@ -1618,6 +1615,9 @@
   - `DecomposableGate` interface has been renamed to `DecomposableOp` interface, and does not inherit `QuantumGate`. It is a
     generic interface to register operations to the graph solver. `MeasurementOp` implements the `DecomposableOp` interface.
     [(3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
+
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
 
 <h3>Documentation 📝</h3>
 
