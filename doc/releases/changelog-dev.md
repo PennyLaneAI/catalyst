@@ -1046,6 +1046,10 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
+  pass.
+  [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
+
 * Fixed two bugs where the `to-ppr` pass applied the wrong global phase. Adjoint Clifford+T gates
   (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`) received the phase of the non-adjoint gate
   instead of its negation. Rotation gates (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
