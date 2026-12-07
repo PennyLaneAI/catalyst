@@ -478,6 +478,8 @@ jobs:
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Mac arm64
     runs-on: blacksmith-12vcpu-macos-15
+    env:
+      PYTEST_ADDOPTS: --dist=worksteal
 
     steps:
     - name: Checkout Catalyst repo
@@ -540,7 +542,10 @@ jobs:
 
     - name: Install Catalyst
       run: |
-        python${{ matrix.python_version }} -m pip install dist/*.whl --extra-index-url https://test.pypi.org/simple
+        # PennyLane depends on pennylane-catalyst, so the plugin/PL installs above can pull the nightly
+        # from TestPyPI with the same version string as the wheel in dist/. pip then skips dist/*.whl
+        # ("already installed with the same version"), so force-reinstall the freshly built wheel.
+        python${{ matrix.python_version }} -m pip install --force-reinstall --no-deps dist/*.whl
         make install-pl-deps PYTHON=python${{ matrix.python_version }}
 
     - name: Install Standalone Plugin
