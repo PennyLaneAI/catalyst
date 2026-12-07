@@ -1046,6 +1046,12 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
+  capture, such as a shared observable, failed in every QNode after the first with
+  `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so
+  PennyLane captures the operator again instead of reusing a tracer from an earlier trace.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
@@ -1292,10 +1298,6 @@
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
 
 <h3>Internal changes ⚙️</h3>
-
-* `jax.interpreters.partial_eval.DynamicJaxprTrace` objects are now marked invalid when their
-  capture context exits, allowing stale tracers to be invalidated.
-  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
   now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
