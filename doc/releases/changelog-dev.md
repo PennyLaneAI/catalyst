@@ -1061,6 +1061,9 @@
   multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
   [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
 
+* Compiling operator powers now discovers decomposition rules using the base operator and exponent.
+  Circuits containing powers such as `qp.T(0) ** 3` and `qp.RX(angle, 0) ** 3` can now compile.
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)

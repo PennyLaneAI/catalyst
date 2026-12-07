@@ -3491,6 +3491,17 @@ def test_cyclic_decompositions_find_cheapest_solution(reverse):
 class TestCustomRuleApplication:
     """Integration tests for applying custom decomposition rules end-to-end."""
 
+    def test_power_decomposition(self):
+        """Power decomposition rules are discovered from the operator instance."""
+
+        @qjit
+        @qnode(qp.device("lightning.qubit", wires=1))
+        def circuit():
+            qp.pow(qp.X(0), 3)
+            return qp.expval(qp.Z(0))
+
+        assert circuit() == pytest.approx(-1.0)
+
     def test_fixed_decomp_rule_ignoring_a_parameter(self):
         """Test a ``fixed_decomps`` rule whose body does not use the operator's parameter decomposes end
         to end without crashing."""
