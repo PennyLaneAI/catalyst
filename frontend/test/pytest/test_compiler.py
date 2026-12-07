@@ -104,14 +104,23 @@ class TestCompilerOptions:
         capture = capture_result.out + capture_result.err
         assert "[DIAGNOSTICS]" in capture
 
-        # Test to see if environment variables get restored
-        os.environ["ENABLE_DIAGNOSTICS"] = "ON"
+    def test_compilation_with_instrumentation_environ_restore(self, backend, tmp_path, monkeypatch):
+        """Test if environment remains unchanged after debug session"""
+        
+        @qp.qnode(qp.device(backend, wires=1))
+        def circuit():
+            return qp.state()
 
-        with instrumentation(circuit.__name__, filename="session.yml"):
+        monkeypatch.setenv("ENABLE_DIAGNOSTICS", "ON")
+        session_path = tmp_path / "session.yml"
+
+        with instrumentation(circuit.__name__, filename=str(session_path)):
             pass
 
-        assert os.environ.get("DIAGNOSTICS_RESULTS_PATH") == None
+        assert os.environ.get("DIAGNOSTICS_RESULTS_PATH") is None
         assert os.environ.get("ENABLE_DIAGNOSTICS") == "ON"
+
+        monkeypatch.delenv("ENABLE_DIAGNOSTICS")
 
     @pytest.mark.parametrize(
         "input_value, expected_level",
