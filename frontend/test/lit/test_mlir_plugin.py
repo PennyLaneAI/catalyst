@@ -31,7 +31,7 @@ What this practically means for this test is that if we were to write
 something like the following:
 
   ```python
-  import pennylane as qp
+  import pennylane2 as qp
   from catalyst import qjit
   from pathlib import Path
 
@@ -62,7 +62,7 @@ APIs, like the Compiler and options.
 import platform
 from pathlib import Path
 
-import pennylane as qp
+import pennylane2 as qp
 
 from catalyst import qjit
 from catalyst.compiler import _quantum_opt
@@ -103,7 +103,7 @@ def test_pass_options():
 
     @qjit(target="mlir")
     # CHECK: options = {"an-option" = true, "maxValue" = 1 : i64, "multi-word-option" = 1 : i64}
-    @qp.transform(pass_name="some-pass")("an-option", maxValue=1, multi_word_option=1)
+    @qp.transform(pass_name="some-pass")(an_option=True, maxValue=1, multi_word_option=1)
     @qp.qnode(qp.device("null.qubit", wires=1))
     def example():
         return qp.state()

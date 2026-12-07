@@ -12,27 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""This file hosts a set of mock pennylane.core.Operator2 subclasses to be used for testing."""
+"""This file hosts a set of mock pennylane2.core.Operator2 subclasses to be used for testing."""
 
 # pylint: disable = missing-class-docstring
 
-import pennylane as qp
+from collections import Counter
+
+import pennylane2 as qp
+
+Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
-class NoParams(qp.core.Operator2):
+class NoParams(Operator):
     wire_argnames = ("reg",)
 
     def __init__(self, reg):
         super().__init__(reg=reg)
 
 
-class NoParamsCustomOp(qp.core.Operator2):
+class NoParamsCustomOp(Operator):
 
     def __init__(self, wires):
         super().__init__(wires=wires)
 
 
-class SingleParam(qp.core.Operator2):
+class SingleParam(Operator):
 
     dynamic_argnames = ("x",)
     wire_argnames = ("reg",)
@@ -41,7 +45,7 @@ class SingleParam(qp.core.Operator2):
         super().__init__(x, reg=reg)
 
 
-class SingleParamCustomOp(qp.core.Operator2):
+class SingleParamCustomOp(Operator):
 
     dynamic_argnames = ("x",)
 
@@ -49,7 +53,7 @@ class SingleParamCustomOp(qp.core.Operator2):
         super().__init__(x, wires=wires)
 
 
-class CompilableData(qp.core.Operator2):
+class CompilableData(Operator):
 
     compilable_argnames = ("a", "b", "thing")
 
@@ -57,7 +61,7 @@ class CompilableData(qp.core.Operator2):
         super().__init__(a=a, b=b, thing=thing, wires=wires)
 
 
-class ArrayData(qp.core.Operator2):
+class ArrayData(Operator):
 
     compilable_argnames = ("angles",)
 
@@ -65,7 +69,7 @@ class ArrayData(qp.core.Operator2):
         super().__init__(angles=angles, wires=wires)
 
 
-class MultipleRegisters(qp.core.Operator2):
+class MultipleRegisters(Operator):
 
     wire_argnames = ("reg1", "reg2")
 
@@ -73,7 +77,7 @@ class MultipleRegisters(qp.core.Operator2):
         super().__init__(reg1=reg1, reg2=reg2)
 
 
-class MultiParams(qp.core.Operator2):
+class MultiParams(Operator):
 
     dynamic_argnames = ("a", "b", "c")
     wire_argnames = ("reg",)
@@ -82,7 +86,7 @@ class MultiParams(qp.core.Operator2):
         super().__init__(reg, a, b, c)
 
 
-class MultiParamsCustom(qp.core.Operator2):
+class MultiParamsCustom(Operator):
 
     dynamic_argnames = ("a", "b", "c")
 
@@ -90,7 +94,7 @@ class MultiParamsCustom(qp.core.Operator2):
         super().__init__(wires, a, b, c)
 
 
-class TestQubitUnitary(qp.core.Operator2):
+class TestQubitUnitary(Operator):
 
     dynamic_argnames = ("matrix",)
 
@@ -98,7 +102,7 @@ class TestQubitUnitary(qp.core.Operator2):
         super().__init__(matrix, wires)
 
 
-class StaticData(qp.core.Operator2):
+class StaticData(Operator):
 
     static_argnames = ("label",)
     wire_argnames = ("reg",)
@@ -107,7 +111,7 @@ class StaticData(qp.core.Operator2):
         super().__init__(label=label, reg=reg)
 
 
-class HybridWires(qp.core.Operator2):
+class HybridWires(Operator):
 
     hybrid_argnames = ("cwires",)
     wire_argnames = ("cwires",)
@@ -116,7 +120,7 @@ class HybridWires(qp.core.Operator2):
         super().__init__(cwires=cwires)
 
 
-class HybridNoOpArg(qp.core.Operator2):
+class HybridNoOpArg(Operator):
 
     hybrid_argnames = ("angles",)
 
@@ -124,7 +128,7 @@ class HybridNoOpArg(qp.core.Operator2):
         super().__init__(angles, wires)
 
 
-class HybridOpArg(qp.core.Operator2):
+class HybridOpArg(Operator):
 
     dynamic_argnames = ("angle",)
     hybrid_argnames = ("op",)
@@ -133,3 +137,23 @@ class HybridOpArg(qp.core.Operator2):
 
     def __init__(self, angle, op, cwires, n_iters=1):
         super().__init__(angle, op, cwires, n_iters)
+
+
+class HybridOpArgs(Operator):
+    """A sequence of three operator-valued arguments."""
+
+    hybrid_argnames = ("first_op", "second_op", "third_op")
+    wire_argnames = ()
+
+    def __init__(self, first_op, second_op, third_op):
+        super().__init__(first_op, second_op, third_op)
+
+
+@qp.register_resources(
+    lambda first_op, second_op, third_op: Counter([first_op, second_op, third_op])
+)
+def hybrid_op_args_decomp(first_op, second_op, third_op):
+    """Apply each operator argument in sequence, including repeated operators."""
+    qp.apply(first_op)
+    qp.apply(second_op)
+    qp.apply(third_op)

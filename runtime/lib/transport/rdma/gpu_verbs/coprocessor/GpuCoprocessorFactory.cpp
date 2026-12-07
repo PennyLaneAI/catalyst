@@ -28,20 +28,25 @@
 
 #include "BackendConfig.hpp"
 #include "GpuCoprocessorSession.hpp"
+#include "PeerLink.hpp"
 #include "TransportBackend.h"
 
 namespace {
 catalyst::transport::CoprocessorSession *make_gpu_coprocessor(const std::string &config) {
-    const auto cfg = catalyst::transport::common::parse_backend_config(config);
+    namespace common = catalyst::transport::common;
+    namespace gpu_verbs = catalyst::transport::gpu_verbs;
     // `gpu` is optional and defaults to device 0
-    const int gpu_device = catalyst::transport::common::configparser::parse_optional_index(
-        config, "gpu", /*fallback=*/0);
-    auto *session = new catalyst::transport::gpu_verbs::GpuCoprocessorSession(
-        cfg.dev, cfg.gid, gpu_device,
-        catalyst::transport::common::frame::geometry_from_config(config));
-    session->set_thread_affinity(
-        catalyst::transport::common::configparser::parse_optional_index(config, "cpu_pin", -1),
-        catalyst::transport::common::configparser::parse_optional_index(config, "rt", 0) != 0);
+    const int gpu_device = common::configparser::parse_optional_index(config, "gpu", 0);
+    const int cpu = common::configparser::parse_optional_index(config, "cpu_pin", -1);
+    const bool rt = common::configparser::parse_optional_index(config, "rt", 0) != 0;
+    // The host thread relays each CUQR arrival from HSB to the kernel, from the immediate's
+    // completion. The config's own hsb_imm comes later, so it wins.
+    auto *session = new gpu_verbs::GpuCoprocessorSession(
+        gpu_device, common::make_coprocessor_link("hsb_imm=1;" + config, "gpu_verbs",
+                                                  gpu_verbs::GpuCoprocessorSession::FWD_QP_SHAPE));
+    session->set_thread_affinity(cpu, rt);
+    session->set_device_send(common::configparser::parse_optional_index(config, "gpu_send", 1) !=
+                             0);
     return session;
 }
 } // namespace
@@ -49,5 +54,6 @@ catalyst::transport::CoprocessorSession *make_gpu_coprocessor(const std::string 
 GENERATE_TRANSPORT_COPROCESSOR_FACTORY(CatalystTransportCoprocessor, make_gpu_coprocessor)
 CATALYST_TRANSPORT_BACKEND_CAPS("gpu_verbs", CATALYST_TRANSPORT_ROLE_BIT_COPROCESSOR,
                                 CATALYST_TRANSPORT_MEM_BIT(GpuHbm),
-                                CATALYST_TRANSPORT_FRAME_BL16 | CATALYST_TRANSPORT_FRAME_BLV,
+                                CATALYST_TRANSPORT_FRAME_BL16 | CATALYST_TRANSPORT_FRAME_BLV |
+                                    CATALYST_TRANSPORT_FRAME_CUQR,
                                 CATALYST_TRANSPORT_CONV_BIT(LaunchOnce), UINT32_MAX, UINT32_MAX, 1)

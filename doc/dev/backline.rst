@@ -90,7 +90,7 @@ Overview
 The stack is organized into three interacting layers, mirroring the overall Catalyst architecture:
 
 **Frontend**
-    A PennyLane-facing API (`pennylane.backline`_) for declaring where each part of a workload
+    A PennyLane-facing API (`pennylane2.backline`_) for declaring where each part of a workload
     runs. A `Placement`_ names a controller, its coprocessors, and the transport between them.
     ``catalyst.backline`` serializes that placement onto the root module as the
     ``catalyst.backline`` attribute and inserts the passes that lower it.
@@ -211,8 +211,36 @@ layout. The backend's library is named ``libcatalyst_transport_<backend>_<role>.
 The built-in backends are:
 
 * ``rdma``: ``cpu_verbs`` on ``cpu``, ``gpu_verbs`` on ``gpu``, and ``hwhs`` on ``fpga``.
-  ``fpga_verbs`` is also available on ``fpga`` when named.
+  ``fpga_verbs``, ``hsb_hwhs`` and ``balboa_hwhs`` are also available on ``fpga`` when named.
 * ``memcpy``: ``memcpy`` on ``cpu`` and ``memcpy_gpu`` on ``gpu``.
+
+A node's backend config is the ``config`` string in its ``init_args``, made of ``key=value``
+pairs separated by ``;``. An RDMA coprocessor names its controller, its **peer**, with ``peer=``
+in that string. The coprocessor backends stay ``cpu_verbs`` and ``gpu_verbs``; the peer picks the
+link they reach it through (``runtime/lib/transport/rdma/common/PeerLink.hpp``):
+
+* ``catalyst``: The default, used when ``peer=`` is left out. For the catalyst controllers
+  (``cpu_verbs``, ``hwhs``, ``fpga_verbs``).
+* ``hsb``: For ``hsb_hwhs``, a controller behind NVIDIA's `Holoscan Sensor Bridge`_.
+* ``balboa``: For ``balboa_hwhs``, a controller behind `BALBOA`_, the RDMA stack of ETH Zurich's
+  Coyote.
+
+A node placed on ``hsb_hwhs`` needs ``peer=hsb`` in its coprocessors' configs, and one on
+``balboa_hwhs`` needs ``peer=balboa``. For example, a GPU coprocessor facing an ``hsb_hwhs``
+controller:
+
+.. code-block:: python
+
+    controller = qp.Controller(..., hardware="fpga", backend="hsb_hwhs")
+    coprocessor = qp.Coprocessor(
+        ...,
+        hardware="gpu",
+        init_args={"config": "dev=mlx5_0;gid=3;peer=hsb"},
+    )
+
+``dev`` and ``gid`` are required by every RDMA coprocessor: the RDMA device and the GID index on
+its port. Any node's config can also ask for a frame layout with ``frame=`` and set the ring's slot
+count with ``frame_slots=``, which the compiler passes to every node (see below).
 
 A backend is a shared library implementing ``ControllerSession`` or ``CoprocessorSession`` from
 ``runtime/include/Transport.hpp`` and exporting the matching factory symbol declared in
@@ -244,9 +272,15 @@ Each round's request and reply travel as a **frame**, written into a slot of a r
 receiving side: over RDMA in the receiver's registered memory, over ``memcpy`` in the
 coprocessor's own memory. A ring has ``frame_slots`` slots, 256 unless a node's backend config sets
 ``frame_slots=<n>``, a power of two, which the compiler then passes to every node; FPGA controllers
-are only tested with 256. Round ``n`` uses slot ``n mod frame_slots``. Over RDMA, ends whose frame
-configs differ fail to connect. Every transport uses the same two frame layouts, and the compiler picks one per placement from its
-message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and BLV otherwise.
+are only tested with 256. ``hsb_hwhs`` uses one slot for the frames a coprocessor polls, so the
+request after a lost one lands where the coprocessor polls (see `CUQR frames`_). Round ``n`` uses
+slot ``n mod frame_slots``. Over RDMA, ends whose frame configs differ fail to connect. Every
+transport carries the same two frame layouts, BL16 and BLV, and the compiler picks one per placement
+from its message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and BLV
+otherwise.
+A node's backend config can ask for a layout instead with ``frame=bl16``, ``frame=blv`` or
+``frame=cuqr``, cudaq-realtime's RPC format (see `CUQR frames`_). As with ``frame_slots``, the
+compiler passes it to every node, and checks that the selected backends carry it.
 
 .. list-table:: BL16, in 64 B slots
     :header-rows: 1
@@ -281,8 +315,8 @@ message sizes: the 16 B frame, BL16, when requests and replies fit in 8 B, and B
 A BLV slot's ``stride`` is the smallest power of two of at least 64 B that holds the 32 B header,
 the larger of the placement's request and reply, and the 4 B completion word. The compiler writes
 ``frame=blv;frame_payload=<bytes>`` into both ends' backend configs, and every backend derives the
-same ring from them; these keys are reserved, so a node's own config cannot set them. A placement
-whose messages fit in 8 B gets no keys and uses BL16.
+same ring from them. ``frame_payload`` is reserved, so a node's own config cannot set it. A
+placement whose messages fit in 8 B, and whose nodes ask for no layout, gets no keys and uses BL16.
 
 A sender writes the whole frame, or the whole slot for BLV, in one in-order transfer, and the word
 a receiver polls (BL16's ``seq``, BLV's completion word) sits at a fixed offset and lands last. A
@@ -314,6 +348,94 @@ its completion word landing last then relies on the NIC placing an RDMA write's 
 which common NICs do but the RDMA specification does not guarantee. The slot count does not change
 with the stride, so memory grows with message size: a 1 MiB message makes each ring 512 MiB at the
 default 256 slots.
+
+CUQR frames
+-----------
+
+CUQR is cudaq-realtime's RPC format, the one an NVQLink FPGA and a cudaq-realtime host exchange.
+``cpu_verbs``, ``gpu_verbs`` and ``hsb_hwhs`` carry it, and ``frame=cuqr`` in a node's config
+selects it; the compiler never picks it from message sizes. For example, a CPU controller and a GPU
+coprocessor exchanging CUQR frames:
+
+.. code-block:: python
+
+    dev = qp.Backline(
+        controller=qp.Controller(..., init_args={"config": "dev=mlx5_0;gid=3;frame=cuqr"}),
+        coprocessors=[
+            qp.Coprocessor(..., hardware="gpu", init_args={"config": "dev=mlx5_0;gid=3"})
+        ],
+        transport="rdma",
+    )
+
+A request is a 24 B header (magic ``"CUQR"``, ``function_id``, ``arg_len``, ``request_id``,
+``ptp_timestamp``) and the payload, with the ``fn_id`` as its ``function_id``. A reply is a 24 B
+header (magic ``"CUQS"``, ``status``, ``result_len``, and the request's ``request_id`` and
+``ptp_timestamp``) and the result. The controller sets ``request_id`` to the round's sequence number
+and matches the reply by it. A coprocessor function that returns ``COPROCESSOR_FN_ERROR``, or more
+bytes than the reply holds, is answered with ``status`` 1 and no result, and the controller reports
+the status. A message that is not a CUQR request is dropped unanswered, as cudaq-realtime does.
+
+A CUQR frame has no word written last. The sender writes it by RDMA write with immediate, the
+immediate's low 12 bits naming the slot, so a ring has at most 4096 slots. The receiver keeps one
+receive request posted per slot and takes each arrival from its receive completion queue. A
+coprocessor writes its reply into the slot its request arrived in, and only echoes ``request_id``.
+``hsb_hwhs`` writes each request whole in one 64 B write, so a ``cpu_verbs`` coprocessor facing it
+polls a one-slot ring for the ``request_id`` instead, as for BL16. A ``gpu_verbs`` coprocessor
+takes each request by write with immediate, into a ring of ``frame_slots`` slots: its backend adds
+``hsb_imm=1`` to its config, which ``cpu_verbs`` refuses.
+
+.. code-block:: python
+
+    dev = qp.Backline(
+        controller=qp.Controller(
+            ..., hardware="fpga", backend="hsb_hwhs", init_args={"config": "frame=cuqr"}
+        ),
+        coprocessors=[
+            qp.Coprocessor(..., hardware="cpu", init_args={"config": "dev=mlx5_0;gid=3;peer=hsb"})
+        ],
+        transport="rdma",
+    )
+
+**Not optimized on gpu_verbs.** A GPU kernel cannot read a completion queue, so a host thread relays
+each arrival to the kernel through a flag in host memory, adding about 1 µs per round trip on an
+MI210. The kernel takes the slots in order, so on ``gpu_verbs`` a lost request stops the session.
+A kernel that sends its own replies to ``hsb_hwhs`` (see `FPGA controllers`_) reads the 32 B
+frame of an 8 B payload whole instead, takes its ``request_id``, which the controller sets to the
+round, as the seq, and answers a longer request with ``status`` 1.
+
+FPGA controllers
+----------------
+
+``hwhs``, ``hsb_hwhs`` and ``balboa_hwhs`` drive an engine in the FPGA of an AMD VPK120, next to
+the network IP core that carries the RDMA traffic. Each one needs the board booted from its own
+image. The controller runs as root on the board. ``hwhs`` and ``balboa_hwhs`` carry BL16 frames,
+and ``hsb_hwhs`` BL16 and CUQR frames.
+
+``hwhs``
+    The ERNIC image, with AMD's ERNIC as the network IP core. The controller opens ``/dev/xib0``
+    and ``/dev/mem``. Its coprocessors use the default, ``peer=catalyst``, and can leave ``peer``
+    out.
+``hsb_hwhs``
+    The HSB image, with NVIDIA's `Holoscan Sensor Bridge`_ as the network IP core.
+    In the coprocessor's config, set ``peer=hsb`` and set ``gid=`` to the RoCE v2 GID of its IPv4
+    address. A coprocessor that polls the ring takes a request once its seq (BL16's ``seq_num``,
+    CUQR's ``request_id``, at byte 12) changes, though a CUQR payload lies after it. That relies on
+    HSB writing each frame in one 64 B write into a 128 B slot, which lands whole as one cache line.
+    On an NVIDIA GPU of compute capability 9.0 or later, a ``gpu_verbs`` kernel sends each reply
+    itself through the NIC's BlueFlame register when the payloads are 8 B. It writes only that
+    register, not the send queue buffer and doorbell record that libmlx5 also writes, so it needs
+    one request in flight at a time, as ``hsb_hwhs`` sends them. ``gpu_send=0`` in the
+    coprocessor's config leaves the replies to the host. On a GPU that shares host memory, such as
+    a GH200, the ``gpu_verbs`` ring asks the NIC for relaxed-ordered writes of HSB's requests.
+    Enable relaxed ordering on the NIC (``setpci -s <bdf> CAP_EXP+8.w=0010:0010``) for them to
+    reach GPU memory sooner.
+``balboa_hwhs``
+    The BALBOA image, with ETH Zurich's `BALBOA`_ as the network IP core.
+    In the coprocessor's config, set ``peer=balboa`` and set ``gid=`` to the RoCE v2 GID of its
+    IPv4 address.
+
+The `Backline repository <https://github.com/PennyLaneAI/backline>`_ provides more information about the images, with
+steps to build and boot them and to reproduce its measurements.
 
 The transport dialect
 =====================
@@ -562,3 +684,5 @@ platform is built out.
 .. _pennylane.backline: https://docs.pennylane.ai/en/latest/code/qp_backline.html
 .. _Placement: https://docs.pennylane.ai/en/latest/code/qp_backline.html
 .. _Backline: https://docs.pennylane.ai/en/latest/code/qp_backline.html
+.. _Holoscan Sensor Bridge: https://github.com/nvidia-holoscan/holoscan-sensor-bridge
+.. _BALBOA: https://github.com/fpgasystems/Coyote

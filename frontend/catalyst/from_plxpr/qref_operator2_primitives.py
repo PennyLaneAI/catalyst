@@ -17,26 +17,31 @@ of quantum operations to reference semantics JAXPR.
 """
 
 # pylint: disable=unused-argument
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.lib.mlir import ir
 from jax.extend.core import Primitive
 from jax.interpreters import mlir
 from jaxlib.mlir._mlir_libs import _mlir as _ods_cext
 from jaxlib.mlir.dialects.stablehlo import ConvertOp as StableHLOConvertOp
-from pennylane.pytrees import unflatten
+from pennylane2.pytrees import unflatten
 
 # TODO: remove after jax v0.7.2 upgrade
 # Mock _ods_cext.globals.register_traceback_file_exclusion due to API conflicts between
 # Catalyst's MLIR version and the MLIR version used by JAX. The current JAX version has not
 # yet updated to the latest MLIR, causing compatibility issues. This workaround will be removed
 # once JAX updates to a compatible MLIR version
-from catalyst.decomposition.graph_op_id import _SPECIAL_LOWERINGS, _is_custom_op
+from catalyst.decomposition.graph_op_id import (
+    _SPECIAL_LOWERINGS,
+    _is_custom_op,
+    _is_measurement_op,
+)
 from catalyst.jax_extras.lowering import get_mlir_attribute_from_pyval
 from catalyst.jax_extras.patches import mock_attributes
 from catalyst.jax_primitives import (
     extract_scalar,
     safe_cast_to_f64,
 )
+from catalyst.utils.exceptions import CompileError
 from catalyst.utils.extra_bindings import TensorExtractOp
 from catalyst.utils.patching import Patcher
 
@@ -57,6 +62,7 @@ with Patcher(
         CtrlOp,
         CustomOp,
         GlobalPhaseOp,
+        MeasurementOp,
         MultiRZOp,
         OperatorOp,
         PauliRotOp,
@@ -301,6 +307,26 @@ def _qref_operator_p_lowering(jax_ctx: mlir.LoweringRuleContext, *args, op_cls, 
     qubits, qubit_map = _process_qubits(
         *args, op_cls=op_cls, wire_lens=wire_lens, hybrid_lens=hybrid_lens
     )
+
+    if _is_measurement_op(op_cls):
+        if adjoint or n_ctrls:
+            raise CompileError(
+                f"Mid-circuit measurement {op_cls.__name__} cannot be adjointed or controlled."
+            )
+        # Operator2 equations applied directly have no classical outputs. Measurement
+        # primitives that return outcomes use their specialized lowerings instead.
+        # MeasurementOp has no UID/forward channel; leave forward_args unused for now.
+        MeasurementOp(
+            mres=[],
+            op_name=name_attr,
+            params=params,
+            qubits=qubits,
+            arr_qubit_indices=[],
+            static_data=get_mlir_attribute_from_pyval(repack_static_data),
+            param_map=param_map,
+            qubit_map=qubit_map,
+        )
+        return []
 
     if op_cls.hybrid_argnames or op_cls.static_argnames:
         uid = generate_uid(

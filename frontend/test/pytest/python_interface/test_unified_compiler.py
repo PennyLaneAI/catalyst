@@ -18,10 +18,10 @@
 from dataclasses import dataclass
 
 import jax
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from jaxlib.mlir.ir import Module as jModule
-from pennylane.capture import enabled as capture_enabled
+from pennylane2.capture import enabled as capture_enabled
 from xdsl import passes
 from xdsl.context import Context
 from xdsl.dialects import builtin, func, transform
@@ -159,8 +159,14 @@ def test_empty_res_attrs_on_void_func_is_omitted():
 
 @pytest.mark.parametrize("as_mod", [True, False])
 @pytest.mark.usefixtures("use_capture")
-def test_captured_rules_are_used_before_symbol_cleanup(as_mod):
+def test_captured_rules_are_used_before_symbol_cleanup(as_mod, mocker):
     """Use captured decomposition rules before removing unused rule functions."""
+
+    # keep precompiled rules out of the way
+    mocker.patch(
+        "catalyst.decomposition.rule_capture.load_precompiled_rule_identities",
+        return_value=frozenset(),
+    )
 
     @qjit(capture=True, target="mlir")
     @qp.decompose(gate_set=[qp.RY, qp.RZ])

@@ -13,14 +13,20 @@ target_include_directories(catalyst_transport_gpu_verbs_coprocessor
     ${runtime_includes})
 
 target_link_libraries(catalyst_transport_gpu_verbs_coprocessor
-    PUBLIC verbs_session_base catalyst_transport_coproc_gpu
+    PUBLIC verbs_links catalyst_transport_coproc_gpu
     PRIVATE ${IBVERBS_LIB} Threads::Threads hip::host)
-if(CMAKE_HIP_COMPILER_ID STREQUAL "NVIDIA")
-    # CUDA runtime is injected automatically by hip however hipMemGetHandleForAddressRange
-    # requires the CUDA driver symbol cuMemGetHandleForAddressRange so link it here
-    target_link_libraries(catalyst_transport_gpu_verbs_coprocessor PRIVATE CUDA::cuda_driver)
-endif()
 set_property(TARGET catalyst_transport_gpu_verbs_coprocessor PROPERTY POSITION_INDEPENDENT_CODE ON)
+
+# On NVIDIA the kernel can post its own replies on a ConnectX send queue, which libmlx5 maps.
+if(CMAKE_HIP_COMPILER_ID STREQUAL "NVIDIA")
+    if(MLX5_LIB)
+        target_link_libraries(catalyst_transport_gpu_verbs_coprocessor PRIVATE ${MLX5_LIB})
+        target_compile_definitions(catalyst_transport_gpu_verbs_coprocessor
+            PRIVATE CATALYST_GPU_DEVICE_SEND)
+    else()
+        message(STATUS "gpu_verbs: no libmlx5, so the host sends every reply")
+    endif()
+endif()
 
 catalyst_runtime_install(catalyst_transport_gpu_verbs_coprocessor)
 

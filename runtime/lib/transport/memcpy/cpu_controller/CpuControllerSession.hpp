@@ -30,7 +30,10 @@ namespace catalyst::transport::memcpy {
 class CpuControllerSession : public ControllerSession {
   public:
     explicit CpuControllerSession(const std::string &config = {})
-        : pair_key_(parse_pair_key(config)), ring_(common::frame::geometry_from_config(config)) {}
+        : pair_key_(parse_pair_key(config)), ring_(common::frame::geometry_from_config(config)) {
+        TP_CHECK(!common::frame::signaled(ring_.mode),
+                 "memcpy: CUQR frames need a transport that signals their arrival, such as RDMA");
+    }
     ~CpuControllerSession() override;
 
     // TransportSession

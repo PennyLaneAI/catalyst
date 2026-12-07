@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 from textwrap import dedent
 from warnings import warn
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 
@@ -54,18 +54,6 @@ def use_capture():
     try:
         yield
     finally:
-        qp.capture.disable()
-
-
-@pytest.fixture(scope="function")
-def use_capture_dgraph():
-    """Enable capture and graph-decomposition before and disable them both after the test."""
-    qp.capture.enable()
-    qp.decomposition.enable_graph()
-    try:
-        yield
-    finally:
-        qp.decomposition.disable_graph()
         qp.capture.disable()
 
 

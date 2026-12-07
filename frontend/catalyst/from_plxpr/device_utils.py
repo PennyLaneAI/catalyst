@@ -20,15 +20,15 @@ import copy
 # pylint: disable=too-many-arguments, too-many-positional-arguments
 import warnings
 
-import pennylane as qp
-from pennylane.devices.capabilities import DeviceCapabilities, ExecutionCondition
-from pennylane.devices.execution_config import MCM_METHOD, POSTSELECT_MODE, ExecutionConfig
-from pennylane.transforms import (
+import pennylane2 as qp
+from pennylane2.devices.capabilities import DeviceCapabilities, ExecutionCondition
+from pennylane2.devices.execution_config import MCM_METHOD, POSTSELECT_MODE, ExecutionConfig
+from pennylane2.transforms import (
     diagonalize_measurements,
     split_non_commuting,
     split_to_single_terms,
 )
-from pennylane.transforms.core import BoundTransform, Transform
+from pennylane2.transforms.core import BoundTransform, Transform
 
 from catalyst.device.decomposition import (
     measurements_from_counts,
@@ -122,7 +122,6 @@ def create_device_preprocessing_pipeline(
     return tuple(pipeline)
 
 
-# pylint: disable=unused-argument
 def _mcm_preprocessing(
     pipeline: list[BoundTransform],
     unsupported_transforms: list[str],
@@ -144,6 +143,8 @@ def _mcm_preprocessing(
         shots_present = qp.math.is_tracer(shots) or shots != 0
         if not shots_present:
             raise CompileError("Cannot use mcm_method='one-shot' with analytic mode.")
+        if MCM_METHOD.ONE_SHOT not in capabilities.supported_mcm_methods:
+            raise ValueError("mcm_method='one-shot' is not supported in the chosen device.")
         pipeline.append(
             _safe_create_bound_transform(
                 Transform(pass_name="dynamic-one-shot"), unsupported_transforms

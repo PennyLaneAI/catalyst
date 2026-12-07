@@ -28,7 +28,7 @@ class GpuRuntime {
     struct HbmRing {
         void *ptr = nullptr;  // device pointer; also acts as MR addr and I/O
                               // virtual address for NIC
-        std::size_t size = 0; // allocation size
+        std::size_t size = 0; // ring size, in whole host pages
         int dmabuf_fd = -1;   // export fd; caller closes after ibv_reg_dmabuf_mr
     };
     HbmRing alloc_hbm_ring(std::size_t bytes);
@@ -44,16 +44,28 @@ class GpuRuntime {
     Handoff alloc_handoff(std::size_t bytes);
 
     void sync(); // hipStreamSynchronize
+    bool idle(); // whether the stream has finished its work
+
+    /// Whether the device can copy a WQE to a NIC's BlueFlame register: NVIDIA, Hopper or later.
+    bool blueflame() const;
+    /// Whether the device shares host memory coherently, as a GH200 does over NVLink-C2C.
+    bool shares_host_memory() const;
+    /// A device pointer to `bytes` of a device's registers mapped at `reg`, such as a NIC's.
+    void *map_io(void *reg, std::size_t bytes);
+    /// Zero `bytes` at the device pointer `dev`, in stream order.
+    void zero(void *dev, std::size_t bytes);
 
     // Session owns the stream; expose it (as void*) so a launcher can enqueue the
     // persistent kernel on it via a CoprocLaunchDesc descriptor.
     void *stream() const { return stream_; }
 
   private:
+    int device_;
     void *stream_ = nullptr;               // hipStream_t
     void *hbm_ptr_ = nullptr;              // owned; hipFree in dtor
     std::uint8_t *handoff_host_ = nullptr; // owned; hipHostFree in dtor
     std::uint32_t *stop_host_ = nullptr;   // owned; hipHostFree in dtor
+    void *io_ = nullptr;                   // map_io's pages; hipHostUnregister in dtor
 };
 
 } // namespace catalyst::transport::coproc

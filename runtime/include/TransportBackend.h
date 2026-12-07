@@ -41,13 +41,15 @@
 //   - a version newer than CATALYST_TRANSPORT_ABI_VERSION: refused, naming both versions;
 //   - a role missing from `roles`: refused;
 //   - a coprocessor from a backend older than version 3: refused, since version 3 changed the
-//     CoprocessorFn signature the coprocessor calls.
+//     CoprocessorFn signature the coprocessor calls;
+//   - a controller from a backend older than version 4 is never asked ControllerSession's
+//     self_paced() or run_paced(), which version 4 added.
 // Otherwise a backend built against an older version keeps working, because the session interface
 // in Transport.hpp follows these rules:
 //   - virtual methods are only appended, never removed or reordered;
 //   - the session base classes gain no data members;
 //   - the runtime never calls a method added in version N on a backend reporting a lower version.
-#define CATALYST_TRANSPORT_ABI_VERSION 3u
+#define CATALYST_TRANSPORT_ABI_VERSION 4u
 #define CATALYST_TRANSPORT_ABI_VERSION_SYMBOL "CatalystTransportAbiVersion"
 #define CATALYST_TRANSPORT_QUERY_CAPS_SYMBOL "CatalystTransportQueryCaps"
 
@@ -57,8 +59,11 @@
 // CatalystTransportCaps::frame_modes
 #define CATALYST_TRANSPORT_FRAME_BL16 (1u << 0) // 16 B frame: 8 B payload, fn_id, seq
 #define CATALYST_TRANSPORT_FRAME_BLV (1u << 1)  // variable length: 32 B header, payload, completion
+#define CATALYST_TRANSPORT_FRAME_CUQR (1u << 2) // cudaq-realtime's RPCHeader/RPCResponse
 // CatalystTransportCaps::ordering
-#define CATALYST_TRANSPORT_ORDER_IN_ORDER 0u // a payload lands before the word written after it
+// IN_ORDER: a payload lands before the word written after it, and a frame written in one 64 B
+// write, as HSB writes it, lands whole.
+#define CATALYST_TRANSPORT_ORDER_IN_ORDER 0u
 // CatalystTransportCaps::mem_kinds and ::conventions, e.g. CATALYST_TRANSPORT_MEM_BIT(CpuRam).
 #define CATALYST_TRANSPORT_MEM_BIT(KIND)                                                           \
     (1u << static_cast<unsigned>(catalyst::transport::MemKind::KIND))

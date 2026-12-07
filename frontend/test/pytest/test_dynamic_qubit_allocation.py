@@ -21,10 +21,10 @@ import textwrap
 from types import SimpleNamespace
 
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from jax import numpy as jnp
-from pennylane.capture import subroutine
+from pennylane2.capture import subroutine
 
 from catalyst import qjit
 from catalyst.from_plxpr.qref_jax_primitives import (
@@ -564,10 +564,11 @@ def test_magic_state_allocation(backend, state, prep):
     assert np.allclose(baseline(), circuit())
 
 
+@pytest.mark.old_frontend
 def test_no_capture(backend):
     """Test error message when allocate is used without program capture."""
 
-    @qjit
+    @qjit(capture=False)
     @qp.qnode(qp.device(backend, wires=1))
     def circuit():
         with qp.allocate(1) as _:

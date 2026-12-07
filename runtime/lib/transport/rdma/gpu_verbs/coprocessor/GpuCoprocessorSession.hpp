@@ -13,29 +13,47 @@
 // limitations under the License.
 
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <thread>
 
+#include "Frame.hpp"
 #include "GpuRuntime.hpp"
 #include "MemoryRegion.hpp"
+#include "PeerLink.hpp"
+#include "QueuePair.hpp"
 #include "Transport.hpp"
-#include "VerbsSessionBase.hpp"
+
+namespace catalyst::transport::common {
+class HsbLink;
+}
 
 namespace catalyst::transport::gpu_verbs {
 using namespace catalyst::transport;
 using namespace catalyst::transport::coproc; // GpuRuntime, launchers
 
-class GpuCoprocessorSession : public common::VerbsSessionBase<CoprocessorSession> {
-    using Base = common::VerbsSessionBase<CoprocessorSession>;
-
+// The controller writes each request into a ring in GPU memory, a persistent kernel decodes it
+// and writes the reply frame into a ring the host maps, and a pinned CPU thread sends the reply.
+// Facing HSB, a kernel that can sends the reply itself (CoprocSendQueue). The link connects the
+// session to its controller (PeerLink.hpp).
+class GpuCoprocessorSession final : public CoprocessorSession {
   public:
+    // The coprocessor only receives on an RC link's fwd queue pair (the controller writes into its
+    // ring), so that queue pair needs almost no send queue and no inline capacity.
+    static constexpr common::QpShape FWD_QP_SHAPE{.sq_depth = 16, .cq_depth = 256, .inline_max = 0};
+
+    /// Facing a catalyst controller over RC, with `ring` the frames both ends agree on.
     GpuCoprocessorSession(std::string dev, int gid_idx, int gpu_device,
                           common::frame::RingGeometry ring = common::frame::BL16_RING);
+    /// Facing the peer `link` connects to (common::make_coprocessor_link, with FWD_QP_SHAPE, and
+    /// hsb_imm=1 for CUQR from HSB).
+    GpuCoprocessorSession(int gpu_device, std::unique_ptr<common::PeerLink> link);
     ~GpuCoprocessorSession() override { stop(); }
 
     GpuCoprocessorSession(const GpuCoprocessorSession &) = delete;
@@ -43,7 +61,9 @@ class GpuCoprocessorSession : public common::VerbsSessionBase<CoprocessorSession
     GpuCoprocessorSession(GpuCoprocessorSession &&) = delete;
     GpuCoprocessorSession &operator=(GpuCoprocessorSession &&) = delete;
 
+    int connect(const ConnectInfo &info) override;
     MemRegion alloc_memory(std::size_t size, MemKind kind) override;
+    PeerRef exchange_keys(const MemRegion &local) override;
     void establish_channel(const ChannelDesc &desc, const MemRegion &local,
                            const PeerRef &peer) override;
     void start() override;
@@ -60,22 +80,58 @@ class GpuCoprocessorSession : public common::VerbsSessionBase<CoprocessorSession
     }
 
     MemKind preferred_mem_kind() const override { return MemKind::GpuHbm; }
-
-  protected:
-    bool oob_listens() const override { return true; }
+    /// Whether to offer the kernel the HSB queue pair's send queue, as by default.
+    void set_device_send(bool on) { device_send_ = on; }
 
   private:
-    void run_coprocessor(std::stop_token st);
-    // Stage the kernel's reply frame and post one RDMA_WRITE, inline when it fits. Returns true
-    // if this send was signaled (selective signalling: 1 in SIGNAL_EVERY), so the caller can
-    // track the signaled-completion count.
-    bool post_reply(std::uint64_t cursor, const common::frame::FrameView &reply);
+    // The reply loop; runs on engine_.
+    void run(std::stop_token st);
+    template <common::frame::Mode M, class Link> void serve(Link &link, std::stop_token st);
+    template <common::frame::Mode M, class Link>
+    bool next_reply(Link &link, std::uint64_t &served, std::uint32_t &expect, bool &relayed,
+                    common::frame::FrameView &reply);
+    bool signaled() const { return common::frame::signaled(ring_.mode); }
 
-    GpuRuntime gpu_;                // HIP wrapper: owns GPU mem/stream/sync; the decode
-                                    // kernel itself is launched by the bound CoprocessorFn
-    GpuRuntime::HbmRing hbm_{};     // the HBM receive-ring buffer itself (device
-                                    // ptr + size + dma-buf fd)
-    GpuRuntime::Handoff handoff_{}; // host-mapped GPU->CPU ring of reply frames
+    // When the kernel posts the replies: read its records and keep the queue pair going.
+    void serve_records(common::HsbLink &link, std::stop_token st);
+    bool offers_send_queue() const;
+    void offer_send_queue(common::HsbLink &link);
+
+    // The handoff: reply frames or REPLY_RECORDS records, then a signaled layout's rx_flags and
+    // tx_flags (CoprocLaunchDesc), then the send counters.
+    struct SendCounters {
+        alignas(64) std::uint32_t retired;
+        alignas(64) std::uint32_t posted;
+    };
+    std::size_t replies_bytes() const {
+        return std::max<std::size_t>(ring_.region_bytes(),
+                                     REPLY_RECORDS * sizeof(CoprocReplyRecord));
+    }
+    std::size_t flags_bytes() const {
+        return signaled() ? 2 * std::size_t{ring_.slots} * sizeof(std::uint32_t) : 0;
+    }
+    std::size_t counters_offset() const {
+        return (replies_bytes() + flags_bytes() + alignof(SendCounters) - 1) &
+               ~(alignof(SendCounters) - 1);
+    }
+    std::uint32_t *rx_flags_host() {
+        return reinterpret_cast<std::uint32_t *>(handoff_.host + replies_bytes());
+    }
+    std::uint32_t *tx_flags_host() { return rx_flags_host() + ring_.slots; }
+    SendCounters *counters_host() {
+        return reinterpret_cast<SendCounters *>(handoff_.host + counters_offset());
+    }
+    SendCounters *counters_dev() {
+        return reinterpret_cast<SendCounters *>(handoff_.dev + counters_offset());
+    }
+
+    std::unique_ptr<common::PeerLink> link_;
+    common::frame::RingGeometry ring_; // both rings, the request ring and the handoff
+    GpuRuntime gpu_;                   // HIP wrapper: owns GPU mem/stream/sync; the decode
+                                       // kernel itself is launched by the bound CoprocessorFn
+    GpuRuntime::HbmRing hbm_{};        // the HBM receive-ring buffer itself (device
+                                       // ptr + size + dma-buf fd)
+    GpuRuntime::Handoff handoff_{};    // host-mapped GPU->CPU ring of reply frames
     std::optional<common::MemoryRegion>
         hbm_ring_; // ibverbs dma-buf MR registering hbm_ (gives the rkey)
 
@@ -88,6 +144,10 @@ class GpuCoprocessorSession : public common::VerbsSessionBase<CoprocessorSession
     // rethrows.
     std::atomic<bool> failed_{false};
     std::exception_ptr error_;
+    bool device_send_ = true;
+    std::optional<CoprocSendQueue> send_queue_; // offered to the launcher
+    bool device_posts_ = false;                 // its kernel took it
+    bool launched_ = false;
     int pin_cpu_ = -1; // -1 -> leave affinity alone
     bool pin_realtime_ = false;
     std::atomic<std::uint64_t> completed_{0};
