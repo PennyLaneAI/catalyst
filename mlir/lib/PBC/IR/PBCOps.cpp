@@ -303,6 +303,99 @@ llvm::StringRef RefPPRotationOp::getResourceName() { return getPPRResourceName(*
 llvm::StringRef RefPPMeasurementOp::getResourceName() { return "PPM"; }
 llvm::StringRef RefSelectPPMeasurementOp::getResourceName() { return "PPM"; }
 
+std::string getDetailedStateName(LogicalInitKind initState) {
+    switch (initState) {
+    case LogicalInitKind::zero:
+        return "|0)";
+    case LogicalInitKind::one:
+        return "|1)";
+    case LogicalInitKind::plus:
+        return "|+)";
+    case LogicalInitKind::minus:
+        return "|-)";
+    case LogicalInitKind::plus_i:
+        return "|+i)";
+    case LogicalInitKind::minus_i:
+        return "|-i)";
+    case LogicalInitKind::magic:
+        return "|M)";
+    case LogicalInitKind::magic_conj:
+        return "|M†)";
+    }
+    return "";
+}
+
+static std::string getPauliProductString(ArrayAttr pauliProduct) {
+    std::string result;
+    for (Attribute attr : pauliProduct) {
+        if (!result.empty()) {
+            result += ',';
+        }
+        result += cast<StringAttr>(attr).getValue();
+    }
+    return result;
+}
+
+static llvm::StringRef getInitStateResourceDetailedName(MLIRContext *ctx, llvm::StringRef baseName,
+                                                        LogicalInitKind initState) {
+    return StringAttr::get(ctx, std::string(baseName) + "[" + getDetailedStateName(initState) + "]")
+        .getValue();
+}
+
+static llvm::StringRef getPauliProductResourceDetailedName(MLIRContext *ctx,
+                                                           llvm::StringRef baseName,
+                                                           ArrayAttr pauliProduct) {
+    return StringAttr::get(ctx,
+                           std::string(baseName) + "[" + getPauliProductString(pauliProduct) + "]")
+        .getValue();
+}
+
+static llvm::StringRef getSelectPauliProductResourceDetailedName(MLIRContext *ctx,
+                                                                 llvm::StringRef baseName,
+                                                                 ArrayAttr pauliProduct0,
+                                                                 ArrayAttr pauliProduct1) {
+    return StringAttr::get(ctx, std::string(baseName) + "[" + getPauliProductString(pauliProduct0) +
+                                    ":" + getPauliProductString(pauliProduct1) + "]")
+        .getValue();
+}
+
+llvm::StringRef PrepareStateOp::getResourceDetailedName() {
+    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+}
+llvm::StringRef FabricateOp::getResourceDetailedName() {
+    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+}
+llvm::StringRef PPRotationOp::getResourceDetailedName() {
+    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+}
+llvm::StringRef PPRotationArbitraryOp::getResourceDetailedName() {
+    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+}
+llvm::StringRef PPMeasurementOp::getResourceDetailedName() {
+    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+}
+llvm::StringRef SelectPPMeasurementOp::getResourceDetailedName() {
+    return getSelectPauliProductResourceDetailedName(getContext(), getResourceName(),
+                                                     getPauliProduct_0(), getPauliProduct_1());
+}
+
+llvm::StringRef RefPrepareStateOp::getResourceDetailedName() {
+    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+}
+llvm::StringRef RefFabricateOp::getResourceDetailedName() {
+    return getInitStateResourceDetailedName(getContext(), getResourceName(), getInitState());
+}
+llvm::StringRef RefPPRotationOp::getResourceDetailedName() {
+    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+}
+llvm::StringRef RefPPMeasurementOp::getResourceDetailedName() {
+    return getPauliProductResourceDetailedName(getContext(), getResourceName(), getPauliProduct());
+}
+llvm::StringRef RefSelectPPMeasurementOp::getResourceDetailedName() {
+    return getSelectPauliProductResourceDetailedName(getContext(), getResourceName(),
+                                                     getPauliProduct_0(), getPauliProduct_1());
+}
+
 static std::string getPauliWord(ArrayAttr pauliProduct) {
     std::string word;
     for (Attribute attr : pauliProduct) {

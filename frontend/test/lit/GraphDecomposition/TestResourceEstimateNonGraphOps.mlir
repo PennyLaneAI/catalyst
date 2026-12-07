@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // Test that resource-estimate counts the operations outside the decomposition graph, such as
-// mid-circuit measurements and Pauli product rotations, under their resource names.
+// mid-circuit measurements and Pauli product rotations, under their detailed resource names.
 
 // RUN: catalyst --tool=opt --pass-pipeline='builtin.module(resource-estimate{output-json gate-set=Hadamard=1.0})' %s -o /dev/null | FileCheck %s
 
@@ -22,7 +22,8 @@
 // CHECK:   "-1"
 // CHECK-DAG:   "Hadamard": 1
 // CHECK-DAG:   "MidCircuitMeasure": 2
-// CHECK-DAG:   "PPR-pi/4": 2
+// CHECK-DAG:   "PPR-pi/4[X,Z]": 1
+// CHECK-DAG:   "PPR-pi/4[Z,Z]": 1
 func.func public @circuit() attributes {quantum.node} {
     %q0 = quantum.alloc_qb : !quantum.bit
     %q1 = quantum.alloc_qb : !quantum.bit

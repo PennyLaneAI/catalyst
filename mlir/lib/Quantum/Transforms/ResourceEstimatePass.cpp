@@ -32,6 +32,7 @@
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
+#include "Quantum/IR/QuantumInterfaces.h"
 #include "Quantum/Transforms/Passes.h"
 
 #include "DGBuilder.hpp"
@@ -87,11 +88,22 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
             showSolution(solution);
         }
 
+        // Operations outside the decomposition graph are reported under their detailed names,
+        // e.g. `PPR-pi/4[X,Z]`, by their unmodified signature.
+        llvm::DenseMap<OpSignatureAttr, llvm::StringRef> detailedNames;
+        module.walk([&](ResourceQuantumOpInterface op) {
+            if (!isa<DecomposableOp>(op.getOperation())) {
+                detailedNames.try_emplace(op.getResourceSignature().getBase(),
+                                          op.getResourceDetailedName());
+            }
+        });
+
         const auto &results = analysis.getResults();
 
         llvm::StringMap<ResourceResult> estimates;
         for (const auto &funcEntry : results) {
-            estimates[funcEntry.getKey()] = estimateResources(funcEntry.getValue(), solution);
+            estimates[funcEntry.getKey()] =
+                estimateResources(funcEntry.getValue(), solution, detailedNames);
         }
 
         if (outputJson) {
@@ -107,8 +119,9 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
   private:
     /// Replace each op in a function's resources `result` with the basis gates of its chosen
     /// decomposition rule, scaled by the op's count.
-    static ResourceResult estimateResources(const ResourceResult &result,
-                                            const GraphResult &solution) {
+    static ResourceResult
+    estimateResources(const ResourceResult &result, const GraphResult &solution,
+                      const llvm::DenseMap<OpSignatureAttr, llvm::StringRef> &detailedNames) {
         ResourceResult estimate;
         estimate.measurements = result.measurements;
         estimate.classicalInstructions = result.classicalInstructions;
@@ -129,7 +142,8 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
             auto graphOp = solution.find(operatorNode);
             if (graphOp == solution.end()) {
                 // Not a graph operator (e.g. a mid-circuit measurement): count the op itself.
-                estimate.operations[signature.getModifiedName()][{-1, -1}] += scale;
+                llvm::StringRef name = detailedNames.lookup(signature.getBase());
+                estimate.operations[name.empty() ? operatorNode.id : name.str()][{-1, -1}] += scale;
                 continue;
             }
             for (const auto &[basisOp, count] : graphOp->second.basisCounts) {
