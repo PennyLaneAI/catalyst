@@ -1306,6 +1306,10 @@
   by something other than a single insert, the pass now reports an error instead of aborting.
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
 
+* Fixed a bug where `debug.instrumentation` did not restore environment variables properly
+  after a session ends.
+  [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
+
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
@@ -1682,6 +1686,7 @@ Christina Lee,
 Joseph Lee,
 Rylan Malarchick,
 Mehrdad Malekmohammadi,
+Allen Mathew,
 River McCubbin,
 Mudit Pandey,
 Rahul,
