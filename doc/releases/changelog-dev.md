@@ -216,7 +216,7 @@
 
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
   issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
@@ -1046,9 +1046,16 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed two bugs where the `to-ppr` pass applied the wrong global phase. Adjoint Clifford+T gates
+  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`) received the phase of the non-adjoint gate
+  instead of its negation. Rotation gates (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
+  `MultiRZ` and `PauliRot`) lost a global phase of -1 when their angle was reduced by an odd
+  multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
+  [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
   `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now

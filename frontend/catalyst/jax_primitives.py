@@ -383,46 +383,27 @@ def decomposition_rule(func=None, *, is_qreg=True, num_params=0, pauli_word=None
     **Example**
 
     .. code-block:: python
+
+        import jax
+        import jax.numpy as jnp
+
         from catalyst.jax_primitives import decomposition_rule
         from numpy import pi
 
-        qp.capture.enable() # remember to enable capture
+        qp.capture.enable()
 
-
-        @decomposition_rule(is_qreg=True, op_type=qp.RY) # specify the op type to decompose
+        @decomposition_rule(is_qreg=True, op_type=qp.RY)
         def my_decomp(angle, wires):
             qp.RX(-pi / 2, wires[0])
             qp.RZ(angle, wires[0])
             qp.RX(pi / 2, wires[0])
 
+    Tracing the definition emits a decomposition rule primitive:
 
-        @qp.qjit
-        @qp.transform(pass_name="decompose-lowering") # apply decompose-lowering pass
-        @qp.qnode(qp.device("lightning.qubit", wires=2))
-        def my_circuit(angle: float):
-            my_decomp(float, jax.core.ShapedArray((2,), int)) # apply the decomposition
-            qp.RY(angle, 0)
-            return qp.probs()
-
-
-
-    >>> print(qp.specs(my_circuit)(pi))
-    Device: lightning.qubit
-    Device wires: 2
-    Shots: Shots(total=None)
-    Level: device
-
-    Resource specifications:
-      Total wire allocations: 2
-      Total gates: 3
-      Circuit depth: 3
-
-      Gate types:
-        RZ: 1
-        RX: 2
-
-      Measurements:
-        probs(all wires): 1
+    >>> jaxpr = jax.make_jaxpr(my_decomp)(0.5, jnp.array([0]))
+    >>> jaxpr.jaxpr.eqns[0].primitive.name
+    'decomposition_rule'
+    >>> qp.capture.disable()
     """
 
     assert not is_qreg or (
