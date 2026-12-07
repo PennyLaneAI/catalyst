@@ -40,8 +40,9 @@ inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 /// Attribute holding the target gate set a circuit function should decompose into.
 inline constexpr llvm::StringRef decomp_gateset_attr_name = "decomp_gateset";
 
-/// The operator a decomposition rule decomposes, or null if @p func does not target an operator
-/// signature.
+/// The operator a decomposition rule decomposes, or null if @p func has no valid target. A target
+/// given as a graph op id or a gate name is converted to a signature, with the parameters in name
+/// order.
 OpSignatureAttr getTargetSignature(mlir::func::FuncOp func);
 
 /// True if @p op is nested inside a decomposition rule function.

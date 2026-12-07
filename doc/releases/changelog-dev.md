@@ -1298,7 +1298,8 @@
   modifiers. Decomposition rules give their target gate and resources as signatures, and
   `decompose-lowering` matches rules to operations by signature. Resource analysis counts
   operations by signature, including PBC, MBQC and mid-circuit measurement operations. Graph op
-  ids are printed from signatures.
+  ids are printed from signatures. Rules that give their target gate and resources as graph op
+  ids or gate names, as before, are still accepted.
   [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and

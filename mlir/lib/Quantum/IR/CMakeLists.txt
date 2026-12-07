@@ -15,6 +15,7 @@ add_mlir_library(MLIRQuantum
     MLIRQRefOpsIncGen
 
     LINK_LIBS PRIVATE
+    MLIRAsmParser
     MLIRMBQC
     MLIRPBC
     MLIRQRef

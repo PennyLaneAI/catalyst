@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -184,11 +183,26 @@ using RuleOperations = llvm::SmallVector<std::pair<OpSignatureAttr, int64_t>>;
 /// The operators a rule produces with their counts: the `operations` entry of its resources, a
 /// list of `[signature, count]` pairs.
 FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
+    RuleOperations result;
+
+    // A rule may list its resources by graph op id or by gate name, as a dictionary of counts.
+    if (auto ids = dyn_cast_or_null<DictionaryAttr>(resources.get("operations"))) {
+        for (NamedAttribute entry : ids) {
+            auto signature =
+                OpSignatureAttr::parseGraphOpId(resources.getContext(), entry.getName());
+            auto count = dyn_cast<IntegerAttr>(entry.getValue());
+            if (!signature || !count || count.getType().isInteger(1)) {
+                return failure();
+            }
+            result.emplace_back(signature, count.getInt());
+        }
+        return result;
+    }
+
     auto operations = dyn_cast_or_null<ArrayAttr>(resources.get("operations"));
     if (!operations) {
         return failure();
     }
-    RuleOperations result;
     for (Attribute entry : operations) {
         auto pair = dyn_cast<ArrayAttr>(entry);
         if (!pair || pair.size() != 2) {
@@ -212,7 +226,8 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     auto resourcesAttr = rule->getAttrOfType<DictionaryAttr>("resources");
     if (!target) {
         llvm::errs() << "Cannot parse decomposition rule " << ruleName
-                     << " without an operator signature as its `target_gate` attribute.\n";
+                     << " without an operator signature, graph op id or gate name as its "
+                        "`target_gate` attribute.\n";
         LDBG() << rule;
         return failure();
     }
@@ -413,7 +428,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
     SymbolTable circuitSymbols(module);
     SymbolTable librarySymbols(ruleLibrary);
 
-    llvm::DenseSet<OpSignatureAttr> handled;
+    llvm::StringSet<> handled;
     llvm::SmallVector<DictionaryAttr> availableRules;
     // Add the operators of existing decomposition rules
     // NOTE: if one decomposition rule for an op is available, a fetch for that op will not be
@@ -425,7 +440,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
             if (!target) {
                 return;
             }
-            handled.insert(target);
+            handled.insert(target.getGraphOpId());
             auto name = func->getAttrOfType<StringAttr>("frontend_name");
             auto resources = func->getAttrOfType<DictionaryAttr>("resources");
             // Incomplete identities cannot safely suppress a rule's body tracing.
@@ -454,7 +469,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
     for (OpSignatureAttr signature : signatures) {
         // Rules can't be traced for a number of wires only known at run time.
         bool dynamicWires = signature.getNumBaseWires() == kDynamicNumWires;
-        if (!dynamicWires && !handled.contains(signature) &&
+        if (!dynamicWires && !handled.contains(signature.getGraphOpId()) &&
             !targetGateSet.contains(getOperatorNode(signature))) {
             requested.push_back(signature);
         }

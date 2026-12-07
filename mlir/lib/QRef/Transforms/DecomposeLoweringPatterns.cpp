@@ -166,12 +166,16 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
         }
 
         // Find the corresponding decomposition rule for the op. A rule for the op's signature
-        // has the highest priority. Legacy rules name only the gate class (i.e. without
-        // distinguishing different static data on the same gate class), and apply to unmodified
-        // ops only: a modified op (`Adjoint(Op)`/`C(Op)`) must match its own rule by signature and
-        // never fall back to a plain base-name rule (that would apply the unmodified
-        // decomposition to the modified op).
+        // has the highest priority, then a rule that names the op by graph op id. Rules that name
+        // only the gate class (i.e. without distinguishing different static data on the same gate
+        // class) apply to unmodified ops only: a modified op (`Adjoint(Op)`/`C(Op)`) must match
+        // its own rule and never fall back to a plain base-name rule (that would apply the
+        // unmodified decomposition to the modified op).
         func::FuncOp rule = decompositionRegistry.lookup(op.getSignature());
+        if (!rule) {
+            rule =
+                decompositionRegistry.lookup(StringAttr::get(op->getContext(), op.getGraphOpId()));
+        }
         if (!rule && !isModified) {
             rule = decompositionRegistry.lookup(StringAttr::get(op->getContext(), gateName));
         }

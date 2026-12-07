@@ -141,6 +141,10 @@ def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
         /// The graph op id: the modified name, then the parameters, wire arguments and static data
         /// each sorted by name, then the UID, e.g. `2C(Adjoint(RX)){0:[f64]}{wires:1}{}`.
         std::string getGraphOpId() const;
+
+        /// Parse a graph op id, or a gate name alone. The id keeps no operand order, so the
+        /// parameters come out in name order. Returns null if `id` is malformed.
+        static OpSignatureAttr parseGraphOpId(mlir::MLIRContext *context, llvm::StringRef id);
     }];
 }
 

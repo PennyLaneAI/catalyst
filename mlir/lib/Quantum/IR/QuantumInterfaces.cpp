@@ -14,12 +14,9 @@
 
 #include "Quantum/IR/QuantumInterfaces.h"
 
-#include "llvm/ADT/STLExtras.h"
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/Support/LLVM.h"
-
-#include "StringConstants.h"
 
 using namespace mlir;
 using namespace catalyst::quantum;
@@ -42,19 +39,7 @@ OpSignatureAttr defaultGetSignature(Operation *op) {
     OpModifiers modifiers;
     WireLens wireLens = decomposable.getWireLens();
     NamedAttrList staticData(decomposable.getStaticData());
-    for (const auto &[name, length] : wireLens) {
-        if (name == catalyst::CTRL_WORK_WIRES) {
-            modifiers.numWorkWires = length;
-        }
-    }
-    llvm::erase_if(wireLens,
-                   [](const auto &entry) { return entry.first == catalyst::CTRL_WORK_WIRES; });
-    Attribute workWireType = staticData.erase(catalyst::CTRL_WORK_WIRE_TYPE);
-    if (modifiers.numWorkWires > 0) {
-        auto type = dyn_cast_or_null<StringAttr>(workWireType);
-        modifiers.borrowedWorkWires =
-            !type || type.getValue() != catalyst::CTRL_WORK_WIRE_TYPE_ZEROED;
-    }
+    extractControlWorkWires(wireLens, staticData, modifiers);
 
     // Non-modifiable operations (e.g. measurements) never carry adjoint or controls.
     if (decomposable.isModifiable()) {

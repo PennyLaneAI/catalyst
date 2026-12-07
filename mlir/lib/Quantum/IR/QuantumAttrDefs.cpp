@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/TypeSwitch.h" // needed for the generated attribute parser
 #include "llvm/Support/raw_ostream.h"
+#include "mlir/AsmParser/AsmParser.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
@@ -125,6 +126,43 @@ std::string wrapModifiers(StringRef name, bool adjoint, unsigned numCtrls) {
         wrapped = std::to_string(numCtrls) + "C(" + wrapped + ")";
     }
     return wrapped;
+}
+
+// Split `text` at the commas outside brackets, e.g. the types of a parameter in a graph op id.
+SmallVector<StringRef> splitTopLevel(StringRef text) {
+    SmallVector<StringRef> parts;
+    if (text.empty()) {
+        return parts;
+    }
+    int depth = 0;
+    size_t start = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == '<' || c == '(' || c == '[' || c == '{') {
+            ++depth;
+        } else if (c == '>' || c == ')' || c == ']' || c == '}') {
+            --depth;
+        } else if (c == ',' && depth == 0) {
+            parts.push_back(text.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push_back(text.drop_front(start));
+    return parts;
+}
+
+// Take the contents of the group in braces at the front of `text`, e.g. `{wires:1}`.
+std::optional<StringRef> takeGroup(StringRef &text) {
+    if (!text.starts_with("{")) {
+        return std::nullopt;
+    }
+    size_t end = text.find('}');
+    if (end == StringRef::npos) {
+        return std::nullopt;
+    }
+    StringRef group = text.slice(1, end);
+    text = text.drop_front(end + 1);
+    return group;
 }
 
 } // namespace
@@ -456,4 +494,113 @@ std::string OpSignatureAttr::getGraphOpId() const {
         os << '[' << *getUid() << ']';
     }
     return out;
+}
+
+OpSignatureAttr OpSignatureAttr::parseGraphOpId(MLIRContext *context, StringRef id) {
+    StringRef name = id.take_until([](char c) { return c == '{' || c == '['; });
+    StringRef rest = id.drop_front(name.size());
+
+    // The name carries the modifiers, controls outermost, e.g. `2C(Adjoint(RX))`.
+    OpModifiers modifiers;
+    size_t ctrlPrefix = name.find("C(");
+    if (ctrlPrefix != StringRef::npos && ctrlPrefix > 0 && name.ends_with(")") &&
+        !name.take_front(ctrlPrefix).getAsInteger(10, modifiers.numCtrls)) {
+        name = name.slice(ctrlPrefix + 2, name.size() - 1);
+    }
+    if (name.starts_with("Adjoint(") && name.ends_with(")")) {
+        modifiers.adjoint = true;
+        name = name.drop_front(StringRef("Adjoint(").size()).drop_back();
+    }
+    if (name.empty()) {
+        return {};
+    }
+
+    // A gate name alone has no arguments.
+    DynamicShape params;
+    WireLens wires;
+    NamedAttrList staticData;
+    std::optional<uint64_t> uid;
+    if (!rest.empty()) {
+        // The parameters with their types, e.g. `{0:[f64],theta:[tensor<2xf64>]}`.
+        std::optional<StringRef> paramGroup = takeGroup(rest);
+        if (!paramGroup) {
+            return {};
+        }
+        for (StringRef entry : splitTopLevel(*paramGroup)) {
+            auto [paramName, typeList] = entry.split(':');
+            if (!typeList.consume_front("[") || !typeList.consume_back("]")) {
+                return {};
+            }
+            SmallVector<Type> types;
+            for (StringRef typeText : splitTopLevel(typeList)) {
+                // MLIR's parser asserts on an error in empty input.
+                Type type = typeText.empty() ? Type() : mlir::parseType(typeText, context);
+                if (!type) {
+                    return {};
+                }
+                types.push_back(type);
+            }
+            params.emplace_back(paramName.str(), std::move(types));
+        }
+
+        // The wire arguments with their number of wires, e.g. `{wires:2}`.
+        std::optional<StringRef> wireGroup = takeGroup(rest);
+        if (!wireGroup) {
+            return {};
+        }
+        for (StringRef entry : splitTopLevel(*wireGroup)) {
+            auto [wireName, lengthText] = entry.split(':');
+            size_t length = kDynamicNumWires;
+            if (lengthText != "?" && lengthText.getAsInteger(10, length)) {
+                return {};
+            }
+            wires.emplace_back(wireName.str(), length);
+        }
+
+        // The static data, an MLIR dictionary.
+        if (!rest.starts_with("{")) {
+            return {};
+        }
+        size_t numRead = 0;
+        auto dict =
+            dyn_cast_or_null<DictionaryAttr>(mlir::parseAttribute(rest, context, Type(), &numRead));
+        if (!dict) {
+            return {};
+        }
+        staticData.assign(dict.getValue());
+        rest = rest.drop_front(numRead);
+
+        // The UID, e.g. `[42]`.
+        if (rest.consume_front("[")) {
+            uint64_t value;
+            if (!rest.consume_back("]") || rest.getAsInteger(10, value)) {
+                return {};
+            }
+            uid = value;
+            rest = {};
+        }
+        if (!rest.empty()) {
+            return {};
+        }
+    }
+
+    extractControlWorkWires(wires, staticData, modifiers);
+    return get(context, name, params, wires, staticData.getDictionary(context), uid, modifiers);
+}
+
+void catalyst::quantum::extractControlWorkWires(WireLens &wires, NamedAttrList &staticData,
+                                                OpModifiers &modifiers) {
+    for (const auto &[name, length] : wires) {
+        if (name == catalyst::CTRL_WORK_WIRES) {
+            modifiers.numWorkWires = length;
+        }
+    }
+    llvm::erase_if(wires,
+                   [](const auto &entry) { return entry.first == catalyst::CTRL_WORK_WIRES; });
+    Attribute workWireType = staticData.erase(catalyst::CTRL_WORK_WIRE_TYPE);
+    if (modifiers.numWorkWires > 0) {
+        auto type = dyn_cast_or_null<StringAttr>(workWireType);
+        modifiers.borrowedWorkWires =
+            !type || type.getValue() != catalyst::CTRL_WORK_WIRE_TYPE_ZEROED;
+    }
 }

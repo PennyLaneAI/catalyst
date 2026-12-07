@@ -25,7 +25,12 @@ namespace quantum {
 namespace DecompUtils {
 
 OpSignatureAttr getTargetSignature(func::FuncOp func) {
-    return func->getAttrOfType<OpSignatureAttr>(target_gate_attr_name);
+    Attribute target = func->getAttr(target_gate_attr_name);
+    if (auto id = dyn_cast_or_null<StringAttr>(target)) {
+        // A rule may name its target by graph op id, or by gate name alone.
+        return OpSignatureAttr::parseGraphOpId(func.getContext(), id.getValue());
+    }
+    return dyn_cast_or_null<OpSignatureAttr>(target);
 }
 
 bool isInDecompRule(Operation *op) {

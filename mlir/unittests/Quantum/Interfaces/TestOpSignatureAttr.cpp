@@ -132,6 +132,50 @@ TEST_F(OpSignatureAttrTest, DynamicNumberOfWires) {
     EXPECT_EQ(signature.getGraphOpId(), "Measure{}{a:1,wires:?}{}");
 }
 
+TEST_F(OpSignatureAttrTest, ParseGraphOpId) {
+    NamedAttribute label(StringAttr::get(&context, "label"), StringAttr::get(&context, "hi"));
+    OpModifiers modifiers{.adjoint = true, .numCtrls = 2, .numWorkWires = 1};
+    for (OpSignatureAttr signature : {
+             OpSignatureAttr::get(&context, "RX", {{"0", {f64()}}}, {{"wires", 1}}),
+             OpSignatureAttr::get(&context, "MyOp", {{"alpha", {f64(), f64()}}, {"zeta", {f64()}}},
+                                  {{"a_wires", 1}, {"x_wires", 2}},
+                                  DictionaryAttr::get(&context, {label}), 42),
+             OpSignatureAttr::get(&context, "RX", {{"0", {f64()}}}, {{"wires", 1}}, {},
+                                  std::nullopt, modifiers),
+             OpSignatureAttr::get(&context, "Measure", {}, {{"wires", kDynamicNumWires}}),
+         }) {
+        EXPECT_EQ(OpSignatureAttr::parseGraphOpId(&context, signature.getGraphOpId()), signature)
+            << signature.getGraphOpId();
+    }
+
+    // A gate name alone has no arguments.
+    EXPECT_EQ(OpSignatureAttr::parseGraphOpId(&context, "Hadamard"),
+              OpSignatureAttr::get(&context, "Hadamard", {}, {}));
+
+    // The graph op id keeps no operand order, so the parameters come out in name order.
+    auto reordered =
+        OpSignatureAttr::get(&context, "MyOp", {{"zeta", {f64()}}, {"alpha", {f64()}}}, {});
+    EXPECT_EQ(OpSignatureAttr::parseGraphOpId(&context, reordered.getGraphOpId()),
+              OpSignatureAttr::get(&context, "MyOp", {{"alpha", {f64()}}, {"zeta", {f64()}}}, {}));
+}
+
+TEST_F(OpSignatureAttrTest, ParseMalformedGraphOpId) {
+    // Silence the diagnostics of the expected failures.
+    ScopedDiagnosticHandler handler(&context, [](Diagnostic &) { return success(); });
+    for (const char *id : {
+             "",
+             "RX{0:f64}{wires:1}{}",
+             "RX{0:[notatype]}{wires:1}{}",
+             "RX{0:[f64,]}{wires:1}{}",
+             "RX{0:[f64]}{wires:one}{}",
+             "RX{0:[f64]}{wires:1}",
+             "RX{0:[f64]}{wires:1}{}[x]",
+             "RX{0:[f64]}{wires:1}{}junk",
+         }) {
+        EXPECT_FALSE(OpSignatureAttr::parseGraphOpId(&context, id)) << id;
+    }
+}
+
 TEST_F(OpSignatureAttrTest, ParseInAnyFieldOrder) {
     Attribute attr =
         parseAttribute(R"sig(#quantum.op_signature<"Op", ctrls = 1, wires = [b: 1, a: )sig"

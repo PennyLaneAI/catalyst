@@ -24,6 +24,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/OperationSupport.h"
 #include "mlir/IR/Types.h"
 
 namespace catalyst {
@@ -48,6 +49,11 @@ struct OpModifiers {
 
     bool operator==(const OpModifiers &) const = default;
 };
+
+/// Move the work wires available to the controls into `modifiers`. Operators and graph op ids
+/// spell them as a `ctrl_work_wires` wire argument and a `ctrl_work_wire_type` static argument.
+void extractControlWorkWires(WireLens &wires, mlir::NamedAttrList &staticData,
+                             OpModifiers &modifiers);
 
 } // namespace quantum
 } // namespace catalyst
