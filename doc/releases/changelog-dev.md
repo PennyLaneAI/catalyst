@@ -1078,7 +1078,7 @@
   it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
   conditional changed measurement results and the quantum state. Both passes now leave such PPRs in
   place.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
