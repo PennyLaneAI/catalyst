@@ -1044,6 +1044,10 @@
 
 <h3>Deprecations 👋</h3>
 
+* Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
+  registered using `@register_resources` in using PennyLane.
+  [(#3568)](https://github.com/PennyLaneAI/catalyst/pull/3568)
+
 <h3>Bug fixes 🐛</h3>
 
 * Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
