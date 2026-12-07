@@ -53,7 +53,10 @@ class MessageWorker {
     using ThreadInit = std::function<void()>;
 
     explicit MessageWorker(common::frame::RingGeometry ring = common::frame::BL16_RING)
-        : ring_(ring) {}
+        : ring_(ring) {
+        TP_CHECK(!common::frame::signaled(ring.mode),
+                 "memcpy: CUQR frames need a transport that signals their arrival, such as RDMA");
+    }
     ~MessageWorker();
     MessageWorker(const MessageWorker &) = delete;
     MessageWorker &operator=(const MessageWorker &) = delete;

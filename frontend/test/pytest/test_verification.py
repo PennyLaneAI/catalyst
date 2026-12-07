@@ -18,11 +18,11 @@ import platform
 from copy import deepcopy
 from unittest.mock import patch
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
-from pennylane.devices.capabilities import OperatorProperties
-from pennylane.measurements import ExpectationMP, VarianceMP
-from pennylane.ops import Adjoint, Controlled
+from pennylane2.devices.capabilities import OperatorProperties
+from pennylane2.measurements import ExpectationMP, VarianceMP
+from pennylane2.ops import Adjoint, Controlled
 
 from catalyst import (
     CompileError,
@@ -39,6 +39,8 @@ from catalyst.compiler import get_lib_path
 from catalyst.device import get_device_capabilities
 from catalyst.device.qjit_device import RUNTIME_OPERATIONS, get_qjit_device_capabilities
 from catalyst.device.verification import validate_measurements, verify_operations
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 # pylint: disable = unused-argument, unnecessary-lambda-assignment, unnecessary-lambda
 
@@ -136,7 +138,7 @@ class PauliX2(qp.PauliX):
 def test_unsupported_ops_raise_an_error():
     """Test that an unsupported op raises an error"""
 
-    class MyOp(qp.operation.Operator):
+    class MyOp(LegacyOperator):
         """An unsupported operation"""
 
         @property

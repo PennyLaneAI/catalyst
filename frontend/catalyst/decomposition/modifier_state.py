@@ -21,12 +21,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import ClassVar
 
-import pennylane as qp
-from pennylane.decomposition.resources import resolve_work_wire_type
-from pennylane.ops.op_math.adjoint2 import Adjoint2
-from pennylane.ops.op_math.controlled2 import ControlledOp2
+import pennylane2 as qp
+from pennylane2.decomposition.resources import resolve_work_wire_type
+from pennylane2.ops.op_math.adjoint2 import Adjoint2
+from pennylane2.ops.op_math.controlled2 import ControlledOp2
 
 from catalyst.decomposition.type_utils import SerializedGraphOpID
+
+Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
 @dataclass(frozen=True)
@@ -257,7 +259,7 @@ class ModifierState:
         return SerializedGraphOpID(op_name + op_id[len(prefix) :]), n_ctrl
 
     @staticmethod
-    def peel_modifiers(op: qp.core.Operator2) -> tuple[qp.core.Operator2, ModifierState]:
+    def peel_modifiers(op: Operator) -> tuple[Operator, ModifierState]:
         """Return the innermost base of ``op`` together with the modifiers wrapping it.
 
         A *generic* symbolic operator (``Adjoint2``/``ControlledOp2``, as opposed to a concrete
@@ -273,10 +275,10 @@ class ModifierState:
         counts add, and work-wire types merge as they do in PennyLane.
 
         Args:
-            op (Operator2): the operator to unwrap
+            op (Operator): the operator to unwrap
 
         Returns:
-            Operator2: the innermost base operator
+            Operator: the innermost base operator
             ModifierState: the modifiers wrapping the base
         """
         modifiers = ModifierState()

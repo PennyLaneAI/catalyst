@@ -20,7 +20,7 @@ import json
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 from jax.core import ShapedArray
 from operator2_dummy_gates import (
@@ -41,18 +41,18 @@ from operator2_dummy_gates import (
     TestQubitUnitary,
     hybrid_op_args_decomp,
 )
-from pennylane import qnode
-from pennylane.core.operator import abstractify
-from pennylane.decomposition import (
+from pennylane2 import qnode
+from pennylane2.core.operator import abstractify
+from pennylane2.decomposition import (
     add_decomps,
     local_decomps,
     register_condition,
     register_resources,
 )
-from pennylane.ops.op_math.adjoint2 import Adjoint2
-from pennylane.ops.op_math.controlled2 import ControlledOp2
-from pennylane.typing import Bool, Complex, Float, Int, Wire
-from pennylane.wires import Wires
+from pennylane2.ops.op_math.adjoint2 import Adjoint2
+from pennylane2.ops.op_math.controlled2 import ControlledOp2
+from pennylane2.typing import Bool, Complex, Float, Int, Wire
+from pennylane2.wires import Wires
 
 from catalyst import qjit
 from catalyst.compiler import _quantum_opt
@@ -99,6 +99,8 @@ from catalyst.decomposition.type_utils import (
 from catalyst.passes import graph_decomposition
 from catalyst.utils.exceptions import CompileError
 from catalyst.utils.runtime_environment import get_precompiled_manifest_path
+
+Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
 class TestGenericUtilities:
@@ -832,7 +834,7 @@ class TestGenericUtilities:
         mock_decomp.get_work_wire_spec.return_value.total = 0
         mock_decomp.compute_resources.side_effect = ValueError("Fake Resource Related Error")
 
-        mocker.patch("pennylane.decomposition.list_decomps", return_value=[mock_decomp])
+        mocker.patch("pennylane2.decomposition.list_decomps", return_value=[mock_decomp])
 
         with pytest.warns(RuleLoweringWarning, match="Failed to get resources"):
             res = compile_on_demand_decomposition_rules(
@@ -858,7 +860,7 @@ class TestGenericUtilities:
             lambda *, wires, a, b, thing: a and b == 3.14 and thing == "string"
         )
 
-        mocker.patch("pennylane.decomposition.list_decomps", return_value=[mock_decomp])
+        mocker.patch("pennylane2.decomposition.list_decomps", return_value=[mock_decomp])
 
         res = compile_on_demand_decomposition_rules(
             [
@@ -1041,7 +1043,7 @@ class TestPrecompiled:
     def test_precompile_writes_hash_to_manifest(self, mocker, tmp_path):
         """The manifest contains the hash of the associated bytecode."""
         # this test doesn't need any actual rules
-        mocker.patch("pennylane.decomposition.signature_registry", return_value={})
+        mocker.patch("pennylane2.decomposition.signature_registry", return_value={})
         compiler = mocker.patch(
             "catalyst.decomposition.precompile_decomposition_rules._quantum_opt",
             return_value=b"bytecode",
@@ -1067,7 +1069,7 @@ class TestPrecompiled:
             raise RuntimeError("intentional capture failure")
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "rules.mlirbc"
@@ -1095,7 +1097,7 @@ class TestPrecompiled:
             raise RuntimeError("intentional capture failure")
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "rules.mlirbc"
@@ -1130,7 +1132,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
 
@@ -1176,7 +1178,7 @@ class TestPrecompiled:
             ((SerializedGraphOpID("SingleParam{x:[tensor<f64>]}{reg:1}{}"), 1),),
         )
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         load_cache = mocker.patch(
@@ -1207,7 +1209,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "bytecode.mlirbc"
@@ -1242,7 +1244,7 @@ class TestPrecompiled:
             NoParamsCustomOp(wires=reg)
 
         mocker.patch(
-            "pennylane.decomposition.signature_registry",
+            "pennylane2.decomposition.signature_registry",
             return_value={NoParams: {NoParams(reg=Wire[1])}},
         )
         bytecode_path = tmp_path / "bytecode.mlirbc"
@@ -1303,7 +1305,7 @@ class TestStandaloneCompilation:
             )
 
         mocker.patch(
-            "pennylane.decomposition.list_decomps",
+            "pennylane2.decomposition.list_decomps",
             side_effect=AssertionError("Compilation must consume the prepared rules"),
         )
         rule_string = str(capture_target(target_spec))
@@ -2566,7 +2568,7 @@ class TestSymbolicRules:
     def test_controlled_rule_is_wired_up_correctly(self):
         """Test a rule registered on ``C(op)`` acts on the wires it was given by executing it."""
 
-        class CtrlWired(qp.core.Operator2):
+        class CtrlWired(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2805,7 +2807,7 @@ class TestSymbolicRules:
         """Test a rule registered on ``C(op)`` and lowered for several controls is given all of
         them by executing it and the op must fire only when every control is on."""
 
-        class MultiCtrlWired(qp.core.Operator2):
+        class MultiCtrlWired(Operator):
             """An operator whose controlled form is a Toffoli onto its wire."""
 
             def __init__(self, wires):
@@ -2845,7 +2847,7 @@ class TestSymbolicRules:
         """Test an operator with a zero control value decomposes to the right state, when
         the rule is natively registered on C(gate)"""
 
-        class ZeroCtrl(qp.core.Operator2):
+        class ZeroCtrl(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2883,7 +2885,7 @@ class TestSymbolicRules:
         """Test an operator with a zero control value decomposes to the right state, when
         the rule is registered on the base op and the control variant rule is synthesized."""
 
-        class ZeroCtrl(qp.core.Operator2):
+        class ZeroCtrl(Operator):
             """An operator whose controlled form is a CNOT from the control onto its wire."""
 
             def __init__(self, wires):
@@ -2943,7 +2945,7 @@ class TestSymbolicRules:
         wires.
         """
 
-        class DisjointRegisters(qp.core.Operator2):
+        class DisjointRegisters(Operator):
             """An operator that rejects overlapping registers, as QROM does."""
 
             wire_argnames = ("control", "target")
@@ -3344,7 +3346,7 @@ class TestVerboseSolution:
     def _compile(verbose):
         """Compile, all the way to a binary, a circuit whose operator decomposes into Hadamard."""
 
-        class DecomposesToH(qp.core.Operator2):
+        class DecomposesToH(Operator):
             """An operator whose only rule produces a Hadamard."""
 
             def __init__(self, wires):
@@ -3439,15 +3441,15 @@ def test_cyclic_decompositions_find_cheapest_solution(reverse):
     Both root orders should use the cheaper exit through A.
     """
 
-    class A(qp.core.Operator2):
+    class A(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 
-    class B(qp.core.Operator2):
+    class B(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 
-    class Target(qp.core.Operator2):
+    class Target(Operator):
         def __init__(self, wires):
             super().__init__(wires=wires)
 
