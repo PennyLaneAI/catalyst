@@ -1291,6 +1291,9 @@
   by something other than a single insert, the pass now reports an error instead of aborting.
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
 
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
@@ -1656,6 +1659,7 @@ Yushao Chen,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
+Pragati Gupta,
 Sengthai Heng,
 David Ittah,
 Harshal Janjani,
