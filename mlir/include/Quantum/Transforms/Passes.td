@@ -206,36 +206,6 @@ def MergeRotationsPass : Pass<"merge-rotations"> {
     let dependentDialects = ["math::MathDialect"];
 }
 
-def CommuteCliffordsPass : Pass<"commute-cliffords"> {
-    let summary = "Move single-qubit Clifford gates towards the end of the circuit.";
-    let description = [{
-        Pushes each uncontrolled single-qubit Clifford gate `C` (`Hadamard`, `PauliX`, `PauliY`,
-        `PauliZ`, `S`, `SX`, and adjoints) past the next gate `G` on its wire, by applying
-        `G C = C (C^† G C)`. The gate `G` is replaced by its conjugate `C^† G C` whenever the
-        conjugate is again a gate of the same family, so that the gate count and gate set are
-        preserved:
-
-        - `C` passes unchanged through gates that it commutes with on its wire, such as `S` on a
-          control qubit, `PauliX` on the target of a `CNOT`, or `PauliZ` on an `RZ`.
-        - Rotations (`RX`, `RY`, `RZ`, `CRX`, `CRY`, `CRZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
-          `quantum.multirz`, `quantum.paulirot`) have their angle negated and, where a gate exists
-          for the new axis, their axis changed, e.g. `RZ(t) Hadamard = Hadamard RX(t)`.
-        - Controlled Paulis change type, e.g. a `Hadamard` on the target of a `CNOT` turns it
-          into a `CZ`.
-        - `PhaseShift` and `T` conjugated by `PauliX` or `PauliY` flip their angle and emit a
-          `quantum.gphase`, so that the circuit is preserved exactly.
-        - `SWAP` moves `C` onto the other wire.
-
-        Each Clifford stops at the first operation it cannot pass: another single-qubit Clifford,
-        a gate whose conjugate would leave its family or spawn new gates (such as `PauliX` on the
-        control of a `CNOT`), a measurement, a region-holding operation, or the end of the block.
-        Running `cancel-inverses` afterwards removes Cliffords that meet and cancel at the end of
-        the circuit, and `merge-rotations` merges rotations that became adjacent.
-    }];
-
-    let dependentDialects = ["arith::ArithDialect"];
-}
-
 def GraphDecompositionPass : Pass<"graph-decomposition", "mlir::ModuleOp"> {
     let summary = "Decompose gates using an MLIR-native graph-based framework.";
 

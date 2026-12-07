@@ -473,68 +473,6 @@ merge_rotations = qp.transform(
 )
 
 
-def commute_cliffords_setup_inputs():
-    r"""A peephole pass that moves single-qubit Clifford gates towards the end of the circuit.
-
-    Each uncontrolled :class:`~.Hadamard`, :class:`~.PauliX`, :class:`~.PauliY`,
-    :class:`~.PauliZ`, :class:`~.S`, or :class:`~.SX` gate :math:`C`, or its adjoint, is pushed
-    past the next gate :math:`G` on its wire using :math:`G C = C (C^\dagger G C)`. The gate
-    :math:`G` is replaced by its conjugate only if the conjugate is a gate of the same family, so
-    that the gate count and gate set are preserved. For example, a rotation changes its axis or
-    the sign of its angle, a ``Hadamard`` on the target of a ``CNOT`` turns it into a ``CZ``, and
-    a ``PauliX`` turns a ``T`` gate into ``adjoint(T)`` together with a global phase.
-
-    A Clifford stops at the first operation it cannot pass, such as another single-qubit
-    Clifford, a measurement, control flow, or a gate whose conjugate would require additional
-    gates, like a ``PauliX`` on the control of a ``CNOT``.
-
-    Applying :func:`~.passes.cancel_inverses` and :func:`~.passes.merge_rotations` afterwards
-    removes Cliffords that cancel at the end of the circuit and merges rotations that became
-    adjacent.
-
-    .. note::
-
-        This transform requires decorating the workflow with :func:`~.qjit`.
-
-    Args:
-        fn (QNode): the QNode to apply the pass to
-
-    Returns:
-        :class:`QNode <pennylane2.QNode>`
-
-    **Example**
-
-    In the circuit below, the ``Hadamard`` gates are moved past the rotations, turning
-    ``RZ(x)`` into ``RX(x)``. The two ``Hadamard`` gates then cancel, and the two ``RX`` gates
-    merge into a single ``RX(x + y)``.
-
-    .. code-block:: python
-
-        import pennylane2 as qp
-        from catalyst.passes import cancel_inverses, commute_cliffords, merge_rotations
-
-        dev = qp.device("lightning.qubit", wires=1)
-
-        @qp.qjit
-        @merge_rotations
-        @cancel_inverses
-        @commute_cliffords
-        @qp.qnode(dev)
-        def circuit(x: float, y: float):
-            qp.Hadamard(0)
-            qp.RZ(x, 0)
-            qp.Hadamard(0)
-            qp.RX(y, 0)
-            return qp.expval(qp.PauliZ(0))
-    """
-    return (), {}
-
-
-commute_cliffords = qp.transform(
-    pass_name="commute-cliffords", setup_inputs=commute_cliffords_setup_inputs
-)
-
-
 def parity_synth_setup_inputs():
     r"""Pass for synthesizing phase polynomials in a circuit.
 
@@ -1241,6 +1179,75 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
 
 
 commute_ppr = qp.transform(pass_name="commute-ppr", setup_inputs=commute_ppr_setup_inputs)
+
+
+def push_single_qubit_cliffords_setup_inputs():
+    r"""A quantum compilation pass that moves single-qubit Clifford and Pauli Pauli product
+    rotations (PPRs), :math:`\exp(-iP\tfrac{\pi}{4})` and :math:`\exp(-iP\tfrac{\pi}{2})` with
+    :math:`P \in \{X, Y, Z\}`, towards the end of the circuit.
+
+    .. note::
+
+        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`.
+        The :func:`pennylane2.transforms.to_ppr` transform must be applied before
+        ``push_single_qubit_cliffords``.
+
+    A single-qubit Clifford :math:`C` is moved past an operation :math:`G` using
+    :math:`G C = C (C^\dagger G C)`. Conjugation only changes the Pauli letter of :math:`G` on the
+    Clifford's qubit, and possibly its sign, so the passed operation keeps its support and its
+    rotation angle magnitude. Cliffords are moved past
+
+    - Clifford, non-Clifford and arbitrary-angle PPRs (of any weight),
+    - Pauli product measurements (PPMs), whose outcome sign is flipped when needed,
+    - ``for`` loops and ``if`` statements, whose bodies are conjugated, provided the qubit is
+      carried through the region as the same loop argument or result.
+
+    Adjacent single-qubit Cliffords on the same qubit are fused into a shortest equivalent sequence
+    of at most two PPRs, with a global phase correction. The pass stops at qubit insertions into a
+    register, operations that are not PBC operations, ``while`` loops, and the end of a block.
+    Conditional Cliffords are not moved but are conjugated when another Clifford is moved past them.
+
+    For more information on PPRs, check out the
+    `Compilation Hub <https://pennylane.ai/compilation/pauli-product-rotations>`_.
+
+    Args:
+        fn (QNode): QNode to apply the pass to
+
+    Returns:
+        :class:`QNode <pennylane2.QNode>`
+
+    .. seealso::
+        :func:`pennylane2.transforms.to_ppr`, :func:`pennylane2.transforms.commute_ppr`,
+        :func:`pennylane2.transforms.merge_ppr_ppm`
+
+    **Example**
+
+    .. code-block:: python
+
+        import pennylane2 as qp
+
+        @qp.qjit(capture=True)
+        @qp.transforms.push_single_qubit_cliffords
+        @qp.transforms.to_ppr
+        @qp.qnode(qp.device("lightning.qubit", wires=2))
+        def circuit():
+            qp.H(0)
+            qp.T(0)
+            qp.CNOT([0, 1])
+            return qp.expval(qp.Z(0))
+
+    The Hadamard gate is moved past the ``T`` gate, turning it into a :math:`\pi/8` rotation about
+    :math:`X`, and past the :math:`ZX` part of the ``CNOT`` gate, turning it into an :math:`XX`
+    rotation.
+    """
+
+    return (), {}
+
+
+push_single_qubit_cliffords = qp.transform(
+    pass_name="push-single-qubit-cliffords",
+    setup_inputs=push_single_qubit_cliffords_setup_inputs,
+)
 
 
 def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
@@ -2008,13 +2015,13 @@ __all__ = [
     "disentangle_cnot",
     "disentangle_swap",
     "merge_rotations",
-    "commute_cliffords",
     "parity_synth",
     "decompose_lowering",
     "ions_decomposition",
     "to_ppr",
     "gridsynth",
     "commute_ppr",
+    "push_single_qubit_cliffords",
     "merge_ppr_ppm",
     "ppr_to_ppm",
     "ppm_compilation",

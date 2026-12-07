@@ -41,7 +41,6 @@ void populateGridsynthPatterns(mlir::RewritePatternSet &patterns, double epsilon
 void populateQIRConversionPatterns(mlir::TypeConverter &, mlir::RewritePatternSet &, bool);
 void populateCancelInversesPatterns(mlir::RewritePatternSet &);
 void populateMergeRotationsPatterns(mlir::RewritePatternSet &);
-void populateCommuteCliffordsPatterns(mlir::RewritePatternSet &);
 void populateResolveStatePrepOperatorPatterns(mlir::RewritePatternSet &);
 void populateIonsDecompositionPatterns(mlir::RewritePatternSet &);
 void populateLoopBoundaryPatterns(mlir::RewritePatternSet &, unsigned int mode);

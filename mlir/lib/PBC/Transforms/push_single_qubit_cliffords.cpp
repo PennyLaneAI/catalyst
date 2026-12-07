@@ -12,37 +12,38 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#define DEBUG_TYPE "commute-cliffords"
+#define DEBUG_TYPE "push-single-qubit-cliffords"
 
-#include "llvm/Support/Debug.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 
-#include "Quantum/IR/QuantumOps.h"
-#include "Quantum/Transforms/Patterns.h"
+#include "PBC/Transforms/Patterns.h"
+#include "Quantum/IR/QuantumDialect.h"
 
 using namespace llvm;
 using namespace mlir;
-using namespace catalyst::quantum;
+using namespace catalyst;
+using namespace catalyst::pbc;
 
 namespace catalyst {
-namespace quantum {
+namespace pbc {
 
-#define GEN_PASS_DEF_COMMUTECLIFFORDSPASS
-#include "Quantum/Transforms/Passes.h.inc"
+#define GEN_PASS_DECL_PUSHSINGLEQUBITCLIFFORDSPASS
+#define GEN_PASS_DEF_PUSHSINGLEQUBITCLIFFORDSPASS
+#include "PBC/Transforms/Passes.h.inc"
 
-struct CommuteCliffordsPass : impl::CommuteCliffordsPassBase<CommuteCliffordsPass> {
-    using CommuteCliffordsPassBase::CommuteCliffordsPassBase;
+struct PushSingleQubitCliffordsPass
+    : public impl::PushSingleQubitCliffordsPassBase<PushSingleQubitCliffordsPass> {
+    using PushSingleQubitCliffordsPassBase::PushSingleQubitCliffordsPassBase;
 
     void runOnOperation() final {
-        LLVM_DEBUG(dbgs() << "commute cliffords pass\n");
-
         RewritePatternSet patterns(&getContext());
-        populateCommuteCliffordsPatterns(patterns);
+        populatePushSingleQubitCliffordsPatterns(patterns);
 
-        // Every rewrite moves a single-qubit Clifford strictly later on its wire, so the driver
-        // reaches a fixed point without an iteration limit.
+        // Pushing moves a Clifford strictly later on its qubit and fusing strictly reduces the
+        // number of Cliffords, so the driver reaches a fixed point without an iteration limit.
         GreedyRewriteConfig config;
         config.setMaxIterations(GreedyRewriteConfig::kNoLimit);
 
@@ -52,5 +53,5 @@ struct CommuteCliffordsPass : impl::CommuteCliffordsPassBase<CommuteCliffordsPas
     }
 };
 
-} // namespace quantum
+} // namespace pbc
 } // namespace catalyst

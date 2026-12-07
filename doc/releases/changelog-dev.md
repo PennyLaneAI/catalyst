@@ -2,12 +2,11 @@
 
 <h3>New features since last release</h3>
 
-* The new `commute_cliffords` pass (`commute-cliffords` in MLIR) moves single-qubit Clifford gates
-  towards the end of the circuit with standard commutation rules, keeping the gate count and gate
-  set unchanged. The gates they pass are conjugated: for example, `RZ(x)` after a `Hadamard`
-  becomes `RX(x)`, and a `CNOT` with a `Hadamard` on its target becomes a `CZ`. Combined with
-  `cancel_inverses` and `merge_rotations`, this exposes cancellations and merges that are hidden
-  behind Cliffords.
+* The new `push-single-qubit-cliffords` PBC pass, available in Python as
+  `catalyst.passes.push_single_qubit_cliffords`, moves single-qubit Clifford and Pauli PPRs
+  towards the end of the circuit. It moves them past PPRs of any weight and angle, PPMs, `for`
+  loops and `if` statements by conjugating what they pass, which never changes that operation's
+  support. Adjacent single-qubit Cliffords on a qubit are fused into at most two PPRs.
   [(#3559)](https://github.com/PennyLaneAI/catalyst/pull/3559)
 
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
