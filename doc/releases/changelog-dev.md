@@ -1063,6 +1063,7 @@
 
 * Compiling operator powers now discovers decomposition rules using the base operator and exponent.
   Circuits containing powers such as `qp.T(0) ** 3` and `qp.RX(angle, 0) ** 3` can now compile.
+  [(#3569)](https://github.com/PennyLaneAI/catalyst/pull/3569)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
