@@ -12,19 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The device ABI loader against devices that null.qubit does not cover. The devices are in
-// stubs/stub_extension_device.cpp.
+// The device ABI loader against the stub device libraries in stubs/stub_extension_device.cpp:
+// a library built before device ABI 1, and ABI 1 devices with and without extension tables.
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/matchers/catch_matchers_string.hpp"
 
-#include "DeviceExtensions.h"
 #include "RuntimeCAPI.h"
-#include "Types.h"
+
+#include "stubs/stub_extension_device.h"
 
 using namespace Catch::Matchers;
 
@@ -44,19 +43,8 @@ struct StubDevice {
     }
 };
 
-void require(const char *name, int32_t min_version) {
-    __catalyst__rt__device_require((int8_t *)name, min_version);
-}
-
-auto allocateWire() -> QubitIdType {
-    QirArray *reg = __catalyst__rt__qubit_allocate_array(1);
-    return (*reinterpret_cast<std::vector<QubitIdType> *>(reg))[0];
-}
-
-/// Without a usable Delegated table, the runtime applies the sign of a Pauli measurement itself.
-void checkHostSidePauliMeasure(QubitIdType wire) {
-    CHECK(*__catalyst__qis__PauliMeasure("Z", true, nullptr, false, true, 1, wire) == true);
-    CHECK(*__catalyst__qis__PauliMeasure("Z", false, nullptr, false, true, 1, wire) == false);
+auto require(const char *name, int32_t min_version) -> const void * {
+    return __catalyst__rt__device_require((int8_t *)name, min_version);
 }
 
 } // namespace
@@ -66,60 +54,49 @@ TEST_CASE("Test a device library without the version symbol is ABI 0 and never q
     StubDevice device("StubLegacyDevice", "");
 
     // The stub fails if QueryInterface is called.
-    REQUIRE_THROWS_WITH(require("Delegated", 1),
-                        ContainsSubstring("device StubLegacyDevice (device ABI 0) does not"));
-    REQUIRE_THROWS_WITH(__catalyst__qis__ResultConstant(true),
-                        ContainsSubstring("needs the device extension Delegated >= 1"));
-
-    QubitIdType wire = allocateWire();
-    checkHostSidePauliMeasure(wire);
-    REQUIRE_NOTHROW(__catalyst__qis__BeginGadget("Z", 0.5, CATALYST_GADGET_VERIFIED, 1, wire));
-    REQUIRE_NOTHROW(__catalyst__qis__EndGadget());
+    REQUIRE_THROWS_WITH(require("Stub", 1),
+                        ContainsSubstring("needs the device extension Stub >= 1") &&
+                            ContainsSubstring("device StubLegacyDevice (device ABI 0) does not"));
 }
 
 TEST_CASE("Test an ABI 1 device without tables", "[DeviceExtensions]") {
     StubDevice device("StubExtensionDevice", "none");
 
-    REQUIRE_THROWS_WITH(require("Delegated", 1),
+    REQUIRE_THROWS_WITH(require("Stub", 1),
                         ContainsSubstring("device StubExtensionDevice (device ABI 1) does not"));
-    REQUIRE_THROWS_WITH(__catalyst__qis__BeginDelegatedProgram(CATALYST_POSTSELECT_FILL_SHOTS),
-                        ContainsSubstring("needs the device extension Delegated >= 1"));
+}
 
-    QubitIdType wire = allocateWire();
-    checkHostSidePauliMeasure(wire);
-    REQUIRE_NOTHROW(__catalyst__qis__BeginGadget("Z", 0.5, CATALYST_GADGET_VERIFIED, 1, wire));
-    REQUIRE_NOTHROW(__catalyst__qis__EndGadget());
+TEST_CASE("Test the runtime returns the active device's table to its caller",
+          "[DeviceExtensions]") {
+    StubDevice device("StubExtensionDevice", "table");
+
+    const auto *table = static_cast<const StubExtensionTable *>(require("Stub", 1));
+    REQUIRE(table != nullptr);
+    CHECK(table->header.abi_version == 1);
+    CHECK(table->answer(table->header.self) == STUB_EXTENSION_ANSWER);
+
+    REQUIRE_THROWS_WITH(require("Stub", 2),
+                        ContainsSubstring("needs the device extension Stub >= 2"));
+    REQUIRE_THROWS_WITH(require("Other", 1),
+                        ContainsSubstring("needs the device extension Other >= 1"));
 }
 
 TEST_CASE("Test a table older than requested is refused", "[DeviceExtensions]") {
     StubDevice device("StubExtensionDevice", "stale");
 
-    REQUIRE_THROWS_WITH(require("Delegated", 1), ContainsSubstring("older than requested"));
-}
-
-TEST_CASE("Test a Delegated table without pauli_measure keeps the host-side sign",
-          "[DeviceExtensions]") {
-    StubDevice device("StubExtensionDevice", "no_pauli_measure");
-
-    REQUIRE_NOTHROW(require("Delegated", 1));
-    CHECK(*__catalyst__qis__ResultConstant(true) == false); // The stub's table answers.
-    checkHostSidePauliMeasure(allocateWire());
+    REQUIRE_THROWS_WITH(require("Stub", 1), ContainsSubstring("older than requested"));
 }
 
 TEST_CASE("Test invalid device extension requirements", "[DeviceExtensions]") {
     {
-        StubDevice device("StubExtensionDevice", "none");
+        StubDevice device("StubExtensionDevice", "table");
         REQUIRE_THROWS_WITH(require(nullptr, 1),
                             ContainsSubstring("Invalid device extension requirement"));
-        REQUIRE_THROWS_WITH(require("Delegated", 0),
+        REQUIRE_THROWS_WITH(require("Stub", 0),
                             ContainsSubstring("Invalid device extension requirement"));
     }
 
     __catalyst__rt__initialize(nullptr);
-    REQUIRE_THROWS_WITH(require("Delegated", 1), ContainsSubstring("without an active device"));
-    REQUIRE_THROWS_WITH(__catalyst__qis__ResultConstant(true),
-                        ContainsSubstring("without an active device"));
-    REQUIRE_THROWS_WITH(__catalyst__qis__EndGadget(),
-                        ContainsSubstring("without an active device"));
+    REQUIRE_THROWS_WITH(require("Stub", 1), ContainsSubstring("without an active device"));
     __catalyst__rt__finalize();
 }

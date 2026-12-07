@@ -24,13 +24,23 @@
 #include "Exception.hpp"
 #include "Types.h"
 
-/// The device ABI: 1 adds `<Name>DeviceAbiVersion` and `QuantumDevice::QueryInterface`. Later
-/// device features are extension tables (`DeviceExtensions.h`), and the vtable stays fixed.
+/**
+ * The device ABI that `GENERATE_DEVICE_FACTORY` stamps into a device library.
+ *
+ * - 0: no `<Name>DeviceAbiVersion` symbol. Every library built before version 1.
+ * - 1: adds `<Name>DeviceAbiVersion` and the `QuantumDevice::QueryInterface` virtual.
+ *
+ * Without a version, the runtime cannot tell which virtuals a library's vtable has, so it can
+ * never add one safely. With it, new device features become extension tables
+ * (`DeviceExtensions.h`) and the vtable stays fixed.
+ */
 #define CATALYST_DEVICE_ABI_VERSION 1u
 
 // A helper template macro to generate the <IDENTIFIER>Factory function by
 // calling <CONSTRUCTOR>(kwargs), and the <IDENTIFIER>DeviceAbiVersion function
-// that tells the runtime which device ABI the library was built against.
+// that tells the runtime which device ABI the library was built against. The
+// version is a plain C function, not a virtual, so the runtime can read it
+// before it relies on any part of the vtable.
 // Check the Custom Devices guideline for details:
 // https://docs.pennylane.ai/projects/catalyst/en/stable/dev/custom_devices.html
 #define GENERATE_DEVICE_FACTORY(IDENTIFIER, CONSTRUCTOR)                                           \
@@ -594,11 +604,15 @@ struct QuantumDevice {
     /**
      * @brief (Optional) Look up an extension table by name.
      *
-     * Added in device ABI version 1, and kept as the last virtual: the runtime
-     * never calls it on a device library without `<Name>DeviceAbiVersion`.
-     * The tables and their rules are in `DeviceExtensions.h`.
+     * Extension tables let a device offer an optional feature without a new virtual here,
+     * which would break every device library already built. The tables and their rules are in
+     * `DeviceExtensions.h`.
      *
-     * @param name The table's name, such as "Delegated".
+     * Added in device ABI 1, and the last virtual. The runtime calls it only on a library that
+     * exports `<Name>DeviceAbiVersion`, so a library built earlier, whose vtable has no such
+     * slot, is never asked. A device that offers no table need not override it.
+     *
+     * @param name The table's name.
      * @param min_version The lowest table version the caller accepts.
      * @return A table whose header's `abi_version` is at least `min_version`,
      * or null. The table stays valid for the device's lifetime.

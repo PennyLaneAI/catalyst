@@ -12,17 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Devices for testing the device ABI loader against libraries that null.qubit does not cover:
+// Devices for testing the device ABI loader:
 // - StubLegacyDevice has a factory but no `<Name>DeviceAbiVersion`, like a library built
 //   before device ABI 1, and fails if it is ever queried for a table.
-// - StubExtensionDevice is ABI 1, and returns the tables its kwargs name:
-//   "none" (no tables), "stale" (a table older than requested), or "no_pauli_measure" (a
-//   Delegated table whose optional `pauli_measure` is null).
+// - StubExtensionDevice is ABI 1. Its kwargs choose what it offers: "none" (no tables),
+//   "stale" (a table older than requested), or "table" (the "Stub" table, version 1).
+
+#include "stub_extension_device.h"
 
 #include <string>
 #include <vector>
 
-#include "DeviceExtensions.h"
 #include "QuantumDevice.hpp"
 
 using namespace Catalyst::Runtime;
@@ -66,23 +66,28 @@ struct StubLegacyDevice final : StubDevice {
 
 struct StubExtensionDevice final : StubDevice {
     std::string mode;
-    CatalystDelegatedTable delegated{};
+    int32_t answer{STUB_EXTENSION_ANSWER};
+    StubExtensionTable table{};
 
     explicit StubExtensionDevice(const std::string &kwargs) {
-        for (const char *m : {"none", "stale", "no_pauli_measure"}) {
+        for (const char *m : {"none", "stale", "table"}) {
             if (kwargs.find(m) != std::string::npos) {
                 mode = m;
             }
         }
-        delegated.header = {.abi_version = mode == "stale" ? 0u : 1u, .reserved = 0, .self = this};
-        delegated.result_constant = [](void *, bool) { return falseResult(); };
+        table.header = {.abi_version = mode == "stale" ? 0u : 1u, .reserved = 0, .self = this};
+        table.answer = [](void *self) { return static_cast<StubExtensionDevice *>(self)->answer; };
     }
 
-    auto QueryInterface(const char *name, uint32_t) -> const void * override {
-        if (mode == "none" || std::string(name) != "Delegated") {
+    auto QueryInterface(const char *name, uint32_t min_version) -> const void * override {
+        if (mode == "none" || std::string(name) != "Stub") {
             return nullptr;
         }
-        return &delegated;
+        // A "stale" device breaks the contract and returns its old table whatever is asked.
+        if (mode == "table" && min_version > table.header.abi_version) {
+            return nullptr;
+        }
+        return &table;
     }
 };
 
