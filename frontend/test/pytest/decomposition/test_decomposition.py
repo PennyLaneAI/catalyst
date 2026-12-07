@@ -1272,7 +1272,7 @@ class TestPrecompiled:
     def test_precompiled_with_decomposition_E2E(self):
         """Test that precompiled rules are used in E2E decomposition."""
 
-        @qp.qjit(target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(target="mlir", collect_decomp_rules=False)
         @qp.decompose(gate_set={qp.RZ, qp.GlobalPhase})
         @qp.qnode(qp.device("null.qubit", wires=2))
         def test_phaseshift():
