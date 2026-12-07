@@ -1046,6 +1046,10 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
+  pass.
+  [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
