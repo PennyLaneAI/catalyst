@@ -111,7 +111,7 @@ class TestCompilerOptions:
         monkeypatch.delenv("DIAGNOSTICS_RESULTS_PATH", raising=False)
         session_path = tmp_path / "session.yml"
 
-        with instrumentation(filename=str(session_path)):
+        with instrumentation("session", filename=str(session_path)):
             pass
 
         assert os.environ.get("DIAGNOSTICS_RESULTS_PATH") is None
