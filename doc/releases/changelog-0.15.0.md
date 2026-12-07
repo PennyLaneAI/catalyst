@@ -1,4 +1,4 @@
-# Release 0.15.0 (current release)
+# Release 0.15.0
 
 <h3>New features since last release</h3>
 
@@ -667,7 +667,7 @@
 * Fixed a bug where `postselect_mode` was not propagated through higher-order ops and control flow
   when tracing with :func:`~.qjit`.
   [(#2787)](https://github.com/PennyLaneAI/catalyst/pull/2787)
-  
+
 * Fixed a bug where the `path_to_plugin` never be forwarded in :func:`~.passes.apply_pass_plugin`. The plugin path is now registered with the compiler during tracing.
   [(#2790)](https://github.com/PennyLaneAI/catalyst/pull/2790)
 * Fixed a bug where the ``work_wire_type`` argument of `qp.ctrl` was silently dropped inside `@qjit`
