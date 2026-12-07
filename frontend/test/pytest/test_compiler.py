@@ -106,12 +106,13 @@ class TestCompilerOptions:
 
     def test_compilation_with_instrumentation_environ_restore(self, backend, tmp_path, monkeypatch):
         """Test if environment remains unchanged after debug session"""
-        
+
         @qp.qnode(qp.device(backend, wires=1))
         def circuit():
             return qp.state()
 
         monkeypatch.setenv("ENABLE_DIAGNOSTICS", "ON")
+        monkeypatch.delenv("DIAGNOSTICS_RESULTS_PATH", raising=False)
         session_path = tmp_path / "session.yml"
 
         with instrumentation(circuit.__name__, filename=str(session_path)):
