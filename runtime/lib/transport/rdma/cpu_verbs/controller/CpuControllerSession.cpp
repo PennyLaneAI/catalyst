@@ -127,23 +127,53 @@ void *CpuControllerSession::reply_slot() {
 
 int CpuControllerSession::collect(void *const *replies, const std::uint64_t *replies_bytes,
                                   std::size_t n) {
-    // Blocking wait for this round's reply, which the coprocessor writes into slot next_recv_ of
-    // the local ring, seq last.
+    CATALYST_FRAME_DISPATCH(ring_.mode, collect_frame, replies, replies_bytes, n);
+}
+
+// Wait for this round's reply in slot next_recv_ of the local ring. The link reports a signaled
+// reply, which must answer this round's request without an error.
+template <frame::Mode M>
+int CpuControllerSession::collect_frame(void *const *replies, const std::uint64_t *replies_bytes,
+                                        std::size_t n) {
     void *slot = ring_buf_ + ring_.slot_offset(next_recv_);
     const auto seq = static_cast<std::uint32_t>(next_recv_ + 1);
     frame::FrameView r;
-    while (!frame::poll(ring_, slot, seq, r)) {
-        cpu_relax();
+    if constexpr (frame::signaled(M)) {
+        std::uint32_t landed = 0;
+        while (!link_.arrived(landed)) {
+            cpu_relax();
+        }
+        // RC delivers in order, so the reply is in this round's slot.
+        TP_CHECK(landed == (next_recv_ & (ring_.slots - 1)),
+                 "cpu_verbs: a reply arrived in slot %u, expected slot %llu", landed,
+                 static_cast<unsigned long long>(next_recv_ & (ring_.slots - 1)));
+        TP_CHECK(frame::poll<M>(ring_, slot, seq, r) && r.reply,
+                 "cpu_verbs: the coprocessor's frame is not a reply");
+        TP_CHECK(r.seq == seq, "cpu_verbs: a reply answers request %u, expected %u", r.seq, seq);
+    } else {
+        while (!frame::poll<M>(ring_, slot, seq, r)) {
+            cpu_relax();
+        }
     }
     rtt_ns_ = now_ns() - kick_ns_;
     ++next_recv_;
-    if (n > 0 && replies && replies[0] && replies[0] != r.data) {
-        // The coprocessor zero-fills the reply's payload area, so all of `cap` is defined.
+    if constexpr (frame::has_status(M)) {
+        // Checked after the round advances: the reply is consumed, so the next collect() expects
+        // the next slot even when this one reports a failed function.
+        TP_CHECK(r.status == 0, "cpu_verbs: the coprocessor answered with status %d", r.status);
+    }
+    if (n > 0 && replies && replies[0]) {
         const std::size_t cap = replies_bytes ? replies_bytes[0] : out_bytes_;
-        TP_CHECK(cap <= frame::data_capacity(ring_),
+        TP_CHECK(cap <= frame::data_capacity<M>(ring_),
                  "reply capacity (%zu) exceeds the %zu B a frame of this session carries", cap,
-                 frame::data_capacity(ring_));
-        std::memcpy(replies[0], r.data, cap);
+                 frame::data_capacity<M>(ring_));
+        // Copy what the reply carries and zero the rest, even in place (reply_slot()): a CUQR frame
+        // carries only its own bytes, so the slot past them may hold an older frame's.
+        const std::size_t len = std::min<std::size_t>(r.len, cap);
+        if (replies[0] != r.data) {
+            std::memcpy(replies[0], r.data, len);
+        }
+        std::memset(static_cast<std::uint8_t *>(replies[0]) + len, 0, cap - len);
     }
     return 0;
 }

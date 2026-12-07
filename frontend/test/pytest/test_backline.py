@@ -25,9 +25,9 @@ from unittest import mock
 
 import jax.numpy as jnp
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
-from pennylane.backline import Transport
+from pennylane2.backline import Transport
 
 from catalyst import Executor, compiled_functions, qjit
 from catalyst.backline import (
@@ -66,14 +66,14 @@ from catalyst.utils.exceptions import CompileError
 from catalyst.utils.runtime_environment import get_lib_path
 
 if hasattr(qp, "backline"):
-    from pennylane.backline import Transport
+    from pennylane2.backline import Transport
 
 
 @pytest.fixture(autouse=True)
 def _net_transport():
     """Register a test-only ``"net"`` transport per test; unregister on teardown."""
-    from pennylane import backline as _bl
-    from pennylane.backline import register_transport
+    from pennylane2 import backline as _bl
+    from pennylane2.backline import register_transport
 
     register_transport("net")(lambda: Transport("net"))
     try:
@@ -792,12 +792,40 @@ class TestBacklineDemoIntegration:
         @qp.qnode(dev)
         def echo():
             payload = jnp.arange(64, dtype=jnp.uint8)
-            reply = qp.backline.decode(payload, bitpack=False)
+            reply = qp.backline.decode(payload)
             qp.cond(jnp.all(reply == payload), qp.X)(wires=0)
             return qp.expval(qp.Z(0))
 
         assert "frame=blv;frame_payload=64" in echo.mlir
         assert echo() == pytest.approx(-1.0)
+
+    def test_the_steane_decoder_reads_one_byte_per_check(self, use_capture):
+        """``decode`` sends the Steane decoder the syndrome's bytes as they are, one per check.
+
+        The decoder reads check 0 as the most significant bit, so ``[1, 0, 1]`` is syndrome 5, an
+        error on qubit 3. Bit-packed, the same syndrome arrives as ``[5, 0, 0]``, which reads as
+        syndrome 4 and points at qubit 0. A zero syndrome decodes the same either way.
+        """
+        steane_lib = str(
+            Path(get_lib_path("runtime", "RUNTIME_LIB_DIR")) / "libsteane_coprocessor_cpu.so"
+        )
+        ctrl = qp.Controller(name="cpu-controller", device=qp.device("lightning.qubit", wires=1))
+        coproc = qp.Coprocessor(
+            name="cpu-coproc",
+            coprocessor_fn=qp.CoprocessorFunction("steane_coprocessor", lib_path=steane_lib),
+        )
+        dev = qp.Backline(controller=ctrl, coprocessors=[coproc], transport="memcpy")
+        # The decoder replies with the qubit's index as an int64.
+        qubit_3 = np.array([3], dtype=np.int64).view(np.uint8)
+
+        @qjit(capture=True)
+        @qp.qnode(dev)
+        def decode_steane():
+            reply = qp.backline.decode(jnp.array([1, 0, 1], dtype=jnp.uint8))
+            qp.cond(jnp.all(reply == qubit_3), qp.X)(wires=0)
+            return qp.expval(qp.Z(0))
+
+        assert decode_steane() == pytest.approx(-1.0)
 
     def test_an_out_of_tree_backend_from_a_manifest_runs_demo_1(
         self, use_capture, isolated_registry, tmp_path, monkeypatch
@@ -2125,6 +2153,91 @@ class TestBackendRegistry:
         d = serialize_backline(dev.placement)
         assert "frame=blv;frame_payload=64" in d["coprocessors"][0]["config"]
 
+    @staticmethod
+    def _with_frame(transport, frame, in_bytes=8, controller_frame=None):
+        """A placement whose coprocessor's config asks for ``frame``."""
+        controller_config = {"config": f"frame={controller_frame}"} if controller_frame else {}
+        return qp.Backline(
+            controller=_controller(init_args=controller_config, in_bytes=in_bytes),
+            coprocessors=[_coproc("cop0", init_args={"config": f"frame={frame}"})],
+            transport=transport,
+        ).placement
+
+    @pytest.mark.parametrize(
+        "transport, lib, frame", [("rdma", "cpu_verbs", "cuqr"), ("memcpy", "memcpy", "blv")]
+    )
+    def test_a_node_config_can_ask_for_a_frame_layout(self, transport, lib, frame, flat_lib_dir):
+        """``frame=`` in one node's config overrides the size-based choice, and every node gets
+        it."""
+        flat_lib_dir(
+            f"libcatalyst_transport_{lib}_controller.so",
+            f"libcatalyst_transport_{lib}_coprocessor.so",
+        )
+        d = serialize_backline(self._with_frame(transport, frame))
+        assert d["controller"]["config"] == f"frame={frame};frame_payload=8"
+        # The coprocessor asked for the layout itself, so it is not passed to it a second time.
+        assert d["coprocessors"][0]["config"].startswith(f"frame={frame};frame_payload=8;")
+        assert d["coprocessors"][0]["config"].count("frame=") == 1
+
+    def test_nodes_must_ask_for_the_same_frame_layout(self, flat_lib_dir):
+        """Both ends of a session read the same layout, so the nodes cannot disagree."""
+        flat_lib_dir(
+            "libcatalyst_transport_cpu_verbs_controller.so",
+            "libcatalyst_transport_cpu_verbs_coprocessor.so",
+        )
+        with pytest.raises(CompileError, match="ask for different frames: \\['blv', 'cuqr'\\]"):
+            serialize_backline(self._with_frame("rdma", "cuqr", controller_frame="blv"))
+        with pytest.raises(CompileError, match="frame must be one of"):
+            serialize_backline(self._with_frame("rdma", "cuqrr"))
+
+    def test_cuqr_frames_need_backends_that_carry_them(self, flat_lib_dir):
+        """memcpy speaks only Backline's own frames."""
+        flat_lib_dir(
+            "libcatalyst_transport_memcpy_controller.so",
+            "libcatalyst_transport_memcpy_coprocessor.so",
+        )
+        with pytest.raises(CompileError, match="'memcpy' carries \\['bl16', 'blv'\\] frames"):
+            serialize_backline(self._with_frame("memcpy", "cuqr"))
+
+    def test_bl16_frames_cannot_carry_larger_messages(self, flat_lib_dir):
+        """A placement asking for the 16 B frame keeps its messages to 8 B."""
+        flat_lib_dir(
+            "libcatalyst_transport_memcpy_controller.so",
+            "libcatalyst_transport_memcpy_coprocessor.so",
+        )
+        with pytest.raises(CompileError, match="64 B messages do not fit 'bl16' frames"):
+            serialize_backline(self._with_frame("memcpy", "bl16", in_bytes=64))
+
+    def test_an_hsb_controller_carries_cuqr_frames_of_up_to_40_bytes(self, flat_lib_dir):
+        """hsb_hwhs sends each CUQR request as one 64 B beat, so 40 B of payload each way."""
+        flat_lib_dir(
+            "libcatalyst_transport_hsb_hwhs_controller.so",
+            "libcatalyst_transport_cpu_verbs_coprocessor.so",
+        )
+
+        def placement(in_bytes, config="frame=cuqr"):
+            return qp.Backline(
+                controller=_controller(
+                    hardware="fpga",
+                    backend="hsb_hwhs",
+                    init_args={"config": config},
+                    in_bytes=in_bytes,
+                ),
+                coprocessors=[_coproc("cop0", init_args={"config": "dev=mlx5_0;gid=3;peer=hsb"})],
+                transport="rdma",
+            ).placement
+
+        d = serialize_backline(placement(40))
+        assert d["controller"]["config"].endswith("frame=cuqr;frame_payload=40")
+        assert "peer=hsb;frame=cuqr;frame_payload=40" in d["coprocessors"][0]["config"]
+        with pytest.raises(ValueError, match="no transport backend"):
+            serialize_backline(placement(41))
+        with pytest.raises(
+            CompileError,
+            match="'hsb_hwhs' carries \\['bl16', 'cuqr'\\] frames.*set frame=cuqr .* 16 B messages",
+        ):
+            serialize_backline(placement(16, config=""))
+
     def test_the_launcher_abi_version_matches_the_runtime(self):
         """PennyLane reads the Python constant; the runtime enforces the C one."""
         header = Path(__file__).parents[3] / "runtime" / "include" / "TransportABI.h"
@@ -2183,14 +2296,14 @@ class TestBackendRegistry:
             with pytest.raises(CompileError, match="'fpga' hardware is only tested with a ring"):
                 serialize_backline(dev.placement)
 
-    def test_a_node_config_cannot_set_the_frame_layout(self):
-        """The frame layout is the compiler's to choose, from the placement's message sizes."""
+    def test_a_node_config_cannot_size_the_frames(self):
+        """The frame size is the compiler's to choose, from the placement's message sizes."""
         dev = qp.Backline(
-            controller=_controller(init_args={"config": "frame=blv"}),
+            controller=_controller(init_args={"config": "frame_payload=64"}),
             coprocessors=[_coproc("cop0", init_args={})],
             transport="memcpy",
         )
-        with pytest.raises(CompileError, match="'frame' is reserved"):
+        with pytest.raises(CompileError, match="'frame_payload' is reserved"):
             serialize_backline(dev.placement)
 
     def test_built_in_rows_match_what_the_built_libraries_report(self):

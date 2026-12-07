@@ -499,6 +499,8 @@ jobs:
     # To check all wheels for supported python3 versions
     name: Test Wheels (Python ${{ matrix.python_version }}) on Linux x86
     runs-on: ${{ needs.determine_runner.outputs.runner_group }}
+    env:
+      PYTEST_ADDOPTS: --dist=worksteal
 
     steps:
     - name: Checkout Catalyst repo
@@ -548,8 +550,8 @@ jobs:
 
     - name: Install PennyLane Plugins
       run: |
-        python${{ matrix.python_version }} -m pip install PennyLane-Lightning-Kokkos
-        python${{ matrix.python_version }} -m pip install 'amazon-braket-pennylane-plugin>=1.31.0'
+        python${{ matrix.python_version }} -m pip install --extra-index-url https://test.pypi.org/simple 'pennylane-lightning-kokkos>=0.46.0.dev0'
+        # Temporary: Braket installation is paused until PennyLane2 support.
 
     - name: Install OQC client
       run: |
@@ -560,7 +562,11 @@ jobs:
 
     - name: Install Catalyst
       run: |
-        python${{ matrix.python_version }} -m pip install dist/*.whl --extra-index-url https://test.pypi.org/simple
+        # PennyLane depends on pennylane-catalyst, so the plugin/PL installs above can pull the nightly
+        # from TestPyPI with the same version string as the wheel in dist/. pip then skips dist/*.whl
+        # ("already installed with the same version"), so force-reinstall the freshly built wheel.
+        python${{ matrix.python_version }} -m pip install --force-reinstall --no-deps dist/*.whl
+        make install-pl-deps PYTHON=python${{ matrix.python_version }}
 
     - name: Install Standalone Plugin
       # Run only on Thursday at the given time
@@ -573,7 +579,7 @@ jobs:
         python${{ matrix.python_version }} -m pytest frontend/test/pytest -n auto
         python${{ matrix.python_version }} -m pytest frontend/test/pytest --backend="lightning.kokkos" -n auto -m "not xdsl" -k "lightning.kokkos"
         python${{ matrix.python_version }} -m pytest frontend/test/async_tests
-        python${{ matrix.python_version }} -m pytest frontend/test/pytest --runbraket=LOCAL -n auto -m "not xdsl" || true
+        # Temporary: Braket tests are paused until its plugin supports PennyLane2.
         python${{ matrix.python_version }} -m pytest frontend/test/test_oqc/oqc -n auto
 
     - name: Run Standalone Plugin Tests
