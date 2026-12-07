@@ -1046,15 +1046,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
-* Fixed a bug where the `to-ppr` pass applied the wrong global phase to adjoint Clifford+T gates
-  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`). The phase of an adjoint gate now has
-  the opposite sign of the phase of the non-adjoint gate.
-  [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
-
-* Fixed a bug where the `to-ppr` pass dropped a global phase of -1 when it reduced the angle of a
-  rotation gate (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`, `MultiRZ` and `PauliRot`)
-  by an odd multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a
-  global phase.
+* Fixed two bugs where the `to-ppr` pass applied the wrong global phase. Adjoint Clifford+T gates
+  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`) received the phase of the non-adjoint gate
+  instead of its negation. Rotation gates (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
+  `MultiRZ` and `PauliRot`) lost a global phase of -1 when their angle was reduced by an odd
+  multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
   [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
