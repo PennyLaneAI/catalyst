@@ -314,8 +314,8 @@
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
 
 * With `ppr_basis=True` and `method="mixed-fallback"`, :func:`pennylane.transforms.gridsynth` no
-  longer emits single-qubit Clifford Pauli product rotations around its ancilla. This removes four
-  :math:`\pi/4` rotations per decomposed rotation.
+  longer emits the single-qubit Clifford Pauli product rotations of its two CY gates. This removes
+  four :math:`\pi/4` rotations per decomposed rotation.
   [(#3572)](https://github.com/PennyLaneAI/catalyst/pull/3572)
 
 * Controlled :class:`~pennylane.GlobalPhase` operations now decompose to

@@ -24,7 +24,8 @@
 // COM: The projective rotation acts on an ancilla between two CY gates controlled by the target,
 // COM: and the fallback is applied if measuring the ancilla returns 1. In the PPR basis, the
 // COM: single-qubit Cliffords of the two CY gates cancel, and the projective rotations are
-// COM: conjugated by (Y)-pi/4: X(k) -> Z(-k), Z(k) -> X(k).
+// COM: conjugated by (Y)-pi/4: X(k) -> Z(-k), Z(k) -> X(k). The fallback rotations on the target
+// COM: are not conjugated.
 
 // CHECK-LABEL: func.func private @__catalyst_decompose_RZ_mixed_fallback
 // CHECK-SAME:  ([[QBIT:%.+]]: !quantum.bit, [[ANGLE:%.+]]: f64)
@@ -57,6 +58,10 @@
 // CHECK:         [[EPS2:%.+]] = func.call @rs_fallback_recovery_epsilon([[ANGLE]], {{%.+}}, [[SAMPLE]])
 // CHECK:         func.call @rs_mixed_decomposition_get_gates({{%.+}}, [[ANGLE2]], [[EPS2]], {{%.+}}, {{%.+}})
 // CHECK:         scf.for
+// PPR:           case 1 {
+// PPR-NEXT:        pbc.ppr ["X"](2)
+// PPR:           case 13 {
+// PPR-NEXT:        pbc.ppr ["Z"](2)
 // CHECK:       } else {
 // CHECK:       } {catalyst.estimated_probability = 2.440000e-02 : f64}
 // CHECK:       [[TOTAL_PHASE:%.+]] = arith.addf [[PHASE]], [[IF]]#1

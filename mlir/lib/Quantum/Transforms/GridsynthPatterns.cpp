@@ -228,7 +228,8 @@ struct SequenceStatistics {
 
 // The switch cases are the runtime's gate enums (`GateType` and `PPRGateType` in
 // runtime/lib/RSDecompRuntime/CliffordData.hpp), in enum order. The switch population above and
-// the arrays below must follow the same order.
+// the arrays below must follow the same order. The arrays are indexed by the runtime enum, not by
+// the emitted rotation, which differs from the enum name for the conjugated projective sequence.
 constexpr int64_t numCliffordTCases = 10;
 constexpr int64_t numPPRCases = 19;
 
