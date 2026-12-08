@@ -16,4 +16,4 @@ pennylane=2.0.0rc2
 # For a custom LQ/LK version, update the package version here and at
 # 'doc/requirements.txt'
 # Revert to tracking dev versions when merging RC back to main
-lightning=0.46.0rc1
+lightning=0.46.0rc2
