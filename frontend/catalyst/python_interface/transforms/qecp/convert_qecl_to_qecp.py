@@ -35,6 +35,7 @@ The convert-qecl-to-qecp pass has the following known limitations:
     Shor code, but it should be generalizable to other k=1 CSS stabilizer codes.
 """
 
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -49,6 +50,7 @@ from xdsl.dialects.builtin import (
     ArrayAttr,
     DenseArrayBase,
     IndexType,
+    IntegerType,
     StringAttr,
     SymbolRefAttr,
     TensorType,
@@ -819,19 +821,69 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
 
     # MARK: Encode subroutine
 
+    @staticmethod
+    def _mres_to_index(mres):
+        """Zero-extend an i1 measurement result to i64, then cast to index."""
+        ext_i64 = arith.ExtUIOp(mres, IntegerType(64)).result
+        return arith.IndexCastOp(ext_i64, target_type=IndexType()).result
+
+    def _apply_encoding_correction_steane(
+        self, measure_ops, encoded_codeblock
+    ) -> OpResult[qecp.PhysicalCodeblockType]:
+        """Apply syndrome-based Pauli-Z correction for Steane code (0-indexed qubits 0..6)."""
+        m0_idx = self._mres_to_index(measure_ops[0].mres)
+        m1_idx = self._mres_to_index(measure_ops[1].mres)
+        m2_idx = self._mres_to_index(measure_ops[2].mres)
+
+        c2 = arith.ConstantOp.from_int_and_width(2, IndexType()).result
+        c4 = arith.ConstantOp.from_int_and_width(4, IndexType()).result
+
+        # s = 4*m0 + 2*m1 + m2
+        syndrome = arith.AddiOp(
+            arith.AddiOp(
+                arith.MuliOp(c4, m0_idx).result,
+                arith.MuliOp(c2, m1_idx).result,
+            ).result,
+            m2_idx,
+        ).result
+
+        lut = [-1, 6, 4, 5, 0, 3, 1, 2]
+        lut_op = arith.ConstantOp(
+            builtin.DenseIntOrFPElementsAttr.from_list(
+                type=TensorType(IndexType(), shape=(len(lut),)), data=lut
+            )
+        )
+
+        corr_idx = tensor.ExtractOp(lut_op.result, [syndrome], result_type=IndexType()).result
+
+        minus_one_idx = arith.ConstantOp.from_int_and_width(-1, IndexType()).result
+        do_corr = arith.CmpiOp(corr_idx, minus_one_idx, "ne").result
+
+        codeblock_type = encoded_codeblock.type
+
+        true_block = Block()
+        with ImplicitBuilder(true_block):
+            q = qecp.ExtractQubitOp(codeblock=encoded_codeblock, idx=corr_idx).qubit
+            q_z = qecp.PauliZOp(in_qubit=q).out_qubit
+            cb_corr = qecp.InsertQubitOp(
+                in_codeblock=encoded_codeblock,
+                idx=corr_idx,
+                qubit=q_z,
+            ).out_codeblock
+            scf.YieldOp(cb_corr)
+
+        false_block = Block()
+        with ImplicitBuilder(false_block):
+            scf.YieldOp(encoded_codeblock)
+
+        return scf.IfOp(
+            do_corr,
+            [codeblock_type],
+            Region(true_block),
+            Region(false_block),
+        ).results[0]
+
     def create_encode_subroutine(self) -> func.FuncOp:
-        """Create a subroutine that takes in a codeblock, encodes it in the zero state for
-        the QEC code (based on the tanner graph), and returns the encoded codeblock. This
-        encoding procedure follows the example shown in arXiv: 0905.2794, Section VIII.A.
-        It does not include Z-corrections; this is because the encode op is followed directly
-        by a full cycle of error correction when lowering to the qecl dialect.
-
-        The subroutine allocates auxiliary qubits for use in encoding based on the number of
-        rows in the X tanner graph, and deallocates them once encoding is complete.
-
-        Note that this method does not insert the subroutine into the module op. Instead it returns
-        the built func.FuncOp object that can then be subsequently inserted where desired.
-        """
         codeblock_type = qecp.PhysicalCodeblockType(self.qec_code.k, self.qec_code.n)
         input_types = (codeblock_type,)
         output_types = (codeblock_type,)
@@ -842,29 +894,37 @@ class ConvertQecLogicalToQecPhysicalPass(ModulePass):
             (codeblock,) = block.args
 
             # allocate auxiliary qubits
-            aux_allocate_ops = (qecp.AllocAuxQubitOp() for row in self.qec_code.x_tanner)
-            aux_qubits = [op.results[0] for op in aux_allocate_ops]
 
+            aux_allocate_ops = (qecp.AllocAuxQubitOp() for _ in self.qec_code.x_tanner)
+            aux_qubits = [op.results[0] for op in aux_allocate_ops]
             # apply X-check gate+measurement pattern
             measure_ops, encoded_codeblock = self.check_pattern(
                 aux_qubits, codeblock, check_type=CheckType.X
             )
-
             # deallocate the auxiliary qubits
             for meas_op in measure_ops:
                 qecp.DeallocAuxQubitOp(meas_op.results[1])
 
-            # return the encoded codeblock
-            func.ReturnOp(encoded_codeblock)
+            # apply correction for steane code
+            if self.qec_code.name.lower() == "steane":
+                result_codeblock = self._apply_encoding_correction_steane(
+                    measure_ops, encoded_codeblock
+                )
+            else:
+                warnings.warn(
+                    f"The encoding protocol for code '{self.qec_code.name}' is not fully implemented",
+                    UserWarning,
+                )
+                result_codeblock = encoded_codeblock
 
-        funcOp = func.FuncOp(
+            func.ReturnOp(result_codeblock)
+
+        return func.FuncOp(
             name=f"encode_zero_{self.qec_code.name}",
             function_type=(input_types, output_types),
             visibility="private",
             region=Region([block]),
         )
-
-        return funcOp
 
     # MARK: Fabricate subroutines
 
