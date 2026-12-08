@@ -71,14 +71,16 @@ def detect_measurement_process(jaxpr):
     """Walk the inner jaxpr for a probs/sample/counts primitive; return its name or None.
 
     Used by :func:`_rem_abstract_eval` and by ``mitigate_with_rem`` to select the REM
-    post-processing.
+    post-processing. Under program capture the circuit is the ``qfunc_jaxpr`` of PennyLane's
+    qnode primitive, and the measurements are ``probs_wires``, ``sample_wires`` and
+    ``counts_wires``.
     """
     for eqn in jaxpr.eqns:
-        inner = eqn.params.get("call_jaxpr", None)
+        inner = eqn.params.get("call_jaxpr", eqn.params.get("qfunc_jaxpr", None))
         if inner is None:
             continue
         for op_eq in inner.eqns:
-            pname = str(op_eq.primitive)
+            pname = str(op_eq.primitive).removesuffix("_wires")
             if pname in ("probs", "sample", "counts"):
                 return pname
     return None

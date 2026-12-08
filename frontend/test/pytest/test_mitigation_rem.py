@@ -56,12 +56,12 @@ def _ghz_qnode(n_qubits, shots, return_kind):
 
 
 @pytest.mark.parametrize("n_qubits", [1, 2, 11])
-def test_probs(n_qubits):
+def test_probs(n_qubits, capture_mode):
     """With no readout noise the mitigated probs must equal the analytic GHZ probs."""
     shots = 2000
     circuit = _ghz_qnode(n_qubits, shots, "probs")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated():
         return mitigate_with_rem(circuit)()
 
@@ -73,12 +73,12 @@ def test_probs(n_qubits):
 
 
 @pytest.mark.parametrize("n_qubits", [1, 2, 11])
-def test_counts(n_qubits):
+def test_counts(n_qubits, capture_mode):
     """Mitigated counts on a noiseless GHZ state must concentrate on |0...0> and |1...1>."""
     shots = 2000
     circuit = _ghz_qnode(n_qubits, shots, "counts")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated():
         return mitigate_with_rem(circuit)()
 
@@ -93,7 +93,7 @@ def test_counts(n_qubits):
 
 
 @pytest.mark.parametrize("n_qubits", [1, 2, 11])
-def test_sample(n_qubits):
+def test_sample(n_qubits, capture_mode):
     """Mitigated sample histogram on a noiseless GHZ state must match the analytic distribution.
 
     Note that for `n_qubits == 11`, 2^n_qubits > shots (2000), which covers the shot-count bounded
@@ -102,7 +102,7 @@ def test_sample(n_qubits):
     shots = 2000
     circuit = _ghz_qnode(n_qubits, shots, "sample")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated():
         return mitigate_with_rem(circuit)()
 
@@ -121,12 +121,12 @@ def test_sample(n_qubits):
     assert histogram[0] + histogram[-1] > 0.9 * shots
 
 
-def test_return_calibration_matrices():
+def test_return_calibration_matrices(capture_mode):
     """return_calibration_matrices=True wraps the mitigated probs in a (result, cm) tuple."""
     n_qubits, shots = 2, 2000
     circuit = _ghz_qnode(n_qubits, shots, "probs")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated():
         return mitigate_with_rem(circuit, return_calibration_matrices=True)()
 
@@ -142,18 +142,18 @@ def test_return_calibration_matrices():
     assert np.allclose(np.asarray(result), expected, atol=5e-2)
 
 
-def test_caching_probs_roundtrip():
+def test_caching_probs_roundtrip(capture_mode):
     """Compute calibration once, reuse it on a second qjit call, get matching GHZ probs."""
     n_qubits, shots = 2, 2000
     circuit = _ghz_qnode(n_qubits, shots, "probs")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def fresh():
         return mitigate_with_rem(circuit, return_calibration_matrices=True)()
 
     _, cm = fresh()
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def cached(cm_in):
         return mitigate_with_rem(circuit, calibration_matrices=cm_in)()
 
@@ -164,18 +164,18 @@ def test_caching_probs_roundtrip():
     assert np.allclose(out, expected, atol=5e-2)
 
 
-def test_caching_counts_roundtrip():
+def test_caching_counts_roundtrip(capture_mode):
     """Counts MP: cached calibration matrices yield concentrated GHZ peaks on a noiseless device."""
     n_qubits, shots = 2, 2000
     circuit = _ghz_qnode(n_qubits, shots, "counts")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def fresh():
         return mitigate_with_rem(circuit, return_calibration_matrices=True)()
 
     _, cm = fresh()
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def cached(cm_in):
         return mitigate_with_rem(circuit, calibration_matrices=cm_in)()
 
@@ -186,18 +186,18 @@ def test_caching_counts_roundtrip():
     assert np.allclose(np.asarray(eigvals), np.arange(2**n_qubits))
 
 
-def test_caching_sample_roundtrip():
+def test_caching_sample_roundtrip(capture_mode):
     """Sample MP histogram-path cache reuse on a noiseless GHZ device."""
     n_qubits, shots = 2, 2000
     circuit = _ghz_qnode(n_qubits, shots, "sample")
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def fresh():
         return mitigate_with_rem(circuit, return_calibration_matrices=True)()
 
     _, cm = fresh()
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def cached(cm_in):
         return mitigate_with_rem(circuit, calibration_matrices=cm_in)()
 
@@ -212,13 +212,13 @@ def test_caching_sample_roundtrip():
     assert histogram[0] + histogram[-1] > 0.9 * shots
 
 
-def test_caching_skips_rem_calibrate_in_ir():
+def test_caching_skips_rem_calibrate_in_ir(capture_mode):
     """Cached path must not emit _rem_calibrate_* helpers in the traced MLIR."""
     n_qubits, shots = 2, 200
     circuit = _ghz_qnode(n_qubits, shots, "probs")
     cm = jnp.broadcast_to(jnp.eye(2, dtype=jnp.float64), (n_qubits, 2, 2))
 
-    @catalyst.qjit(target="mlir")
+    @catalyst.qjit(target="mlir", capture=capture_mode)
     def cached():
         return mitigate_with_rem(circuit, calibration_matrices=cm)()
 
@@ -480,7 +480,7 @@ def test_apply_samples_per_wire_asymmetric(n_qubits, n_shots):
 
 
 @pytest.mark.parametrize("kind", ["probs", "counts"])
-def test_cached_matrices_wire_order(kind):
+def test_cached_matrices_wire_order(kind, capture_mode):
     """mitigate_with_rem pairs calibration_matrices[k] with wire k of the device."""
     n_qubits, shots = 3, 100
     cm = _per_qubit_asymmetric_confusion(n_qubits)
@@ -491,7 +491,7 @@ def test_cached_matrices_wire_order(kind):
         qp.PauliX(wires=0)  # noiseless |100>
         return qp.probs() if kind == "probs" else qp.counts()
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated(cm_in):
         return mitigate_with_rem(circuit, calibration_matrices=cm_in)()
 
@@ -504,7 +504,7 @@ def test_cached_matrices_wire_order(kind):
 
 
 @pytest.mark.parametrize("kind", ["probs", "counts", "sample"])
-def test_subset_of_wires(kind):
+def test_subset_of_wires(kind, capture_mode):
     """Measuring wires (2, 0) of a 3-wire device without noise mitigates to the measured |10>.
     All device wires are calibrated."""
     n_wires, shots = 3, 100
@@ -515,7 +515,7 @@ def test_subset_of_wires(kind):
         qp.PauliX(wires=2)  # |001>, which reads |10> on the wires (2, 0)
         return getattr(qp, kind)(wires=[2, 0])
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated():
         return mitigate_with_rem(circuit, return_calibration_matrices=True)()
 
@@ -532,7 +532,7 @@ def test_subset_of_wires(kind):
 
 
 @pytest.mark.parametrize("kind", ["probs", "counts"])
-def test_cached_matrices_subset_of_wires(kind):
+def test_cached_matrices_subset_of_wires(kind, capture_mode):
     """For the measured wires (2, 0), calibration_matrices[2] and [0] are applied in that order."""
     n_wires, shots = 3, 100
     cm = _per_qubit_asymmetric_confusion(n_wires)
@@ -543,7 +543,7 @@ def test_cached_matrices_subset_of_wires(kind):
         qp.PauliX(wires=2)  # noiseless |10> on the wires (2, 0)
         return qp.probs(wires=[2, 0]) if kind == "probs" else qp.counts(wires=[2, 0])
 
-    @catalyst.qjit
+    @catalyst.qjit(capture=capture_mode)
     def mitigated(cm_in):
         return mitigate_with_rem(circuit, calibration_matrices=cm_in)()
 
@@ -555,7 +555,7 @@ def test_cached_matrices_subset_of_wires(kind):
     assert np.allclose(result, expected)
 
 
-def test_cached_matrices_wrong_shape():
+def test_cached_matrices_wrong_shape(capture_mode):
     """calibration_matrices must hold one matrix per device wire, also when fewer are measured."""
     dev = qp.device("lightning.qubit", wires=3)
 
@@ -568,8 +568,10 @@ def test_cached_matrices_wrong_shape():
     def mitigated():
         return mitigate_with_rem(circuit, calibration_matrices=cm)()
 
+    qjitted = catalyst.qjit(mitigated, capture=capture_mode)
+
     with pytest.raises(ValueError, match=r"must have shape \(3, 2, 2\)"):
-        catalyst.qjit(mitigated)
+        qjitted()
 
 
 @pytest.mark.parametrize(
@@ -589,7 +591,7 @@ def test_rem_check_calibration_matrices_malformed(bad, message):
     rem_check_calibration_matrices(_per_qubit_asymmetric_confusion(3), 3)
 
 
-def test_cached_matrices_malformed_rejected_at_trace_time():
+def test_cached_matrices_malformed_rejected_at_trace_time(capture_mode):
     """mitigate_with_rem runs the sanity checks on concrete cached matrices."""
     dev = qp.device("lightning.qubit", wires=2)
 
@@ -603,8 +605,10 @@ def test_cached_matrices_malformed_rejected_at_trace_time():
     def mitigated():
         return mitigate_with_rem(circuit, calibration_matrices=cm)()
 
+    qjitted = catalyst.qjit(mitigated, capture=capture_mode)
+
     with pytest.raises(ValueError, match=r"NaN or infinite entries for the wires \[0\]"):
-        catalyst.qjit(mitigated)
+        qjitted()
 
 
 def test_rem_apply_selects_wires():
@@ -615,7 +619,7 @@ def test_rem_apply_selects_wires():
     assert np.allclose(rem_apply("probs", probs, cm, (2, 0)), expected)
 
 
-def test_unsupported_measurement():
+def test_unsupported_measurement(capture_mode):
     """REM rejects non-sample/counts/probs measurements with a clear trace-time error."""
     dev = qp.device("lightning.qubit", wires=2)
 
@@ -628,8 +632,47 @@ def test_unsupported_measurement():
     def mitigated():
         return mitigate_with_rem(qnode)()
 
+    qjitted = catalyst.qjit(mitigated, capture=capture_mode)
+
     with pytest.raises(NotImplementedError, match="Measurement process must be one of"):
-        catalyst.qjit(mitigated)
+        qjitted()
+
+
+def test_multiple_measurements_rejected(capture_mode):
+    """REM rejects a QNode that returns more than one measurement process."""
+    dev = qp.device("lightning.qubit", wires=2)
+
+    def circuit():
+        qp.Hadamard(wires=0)
+        return qp.probs(wires=[0]), qp.probs(wires=[1])
+
+    qnode = qp.set_shots(qp.QNode(circuit, dev), shots=200)
+
+    def mitigated():
+        return mitigate_with_rem(qnode)()
+
+    qjitted = catalyst.qjit(mitigated, capture=capture_mode)
+
+    with pytest.raises(NotImplementedError, match="single measurement process"):
+        qjitted()
+
+
+def test_dynamic_measurement_wires_rejected_with_capture():
+    """Under program capture, REM rejects measurement wires that are only known at run time."""
+    dev = qp.device("lightning.qubit", wires=2)
+
+    def circuit(wire):
+        qp.Hadamard(wires=0)
+        return qp.probs(wires=[wire])
+
+    qnode = qp.set_shots(qp.QNode(circuit, dev), shots=200)
+
+    @catalyst.qjit(capture=True)
+    def mitigated(wire: int):
+        return mitigate_with_rem(qnode)(wire)
+
+    with pytest.raises(NotImplementedError, match="known at compile time"):
+        mitigated(0)
 
 
 def test_rem_calibrate_apply_reject_unknown_mp_kind():

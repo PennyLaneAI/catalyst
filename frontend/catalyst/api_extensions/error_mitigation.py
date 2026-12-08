@@ -26,6 +26,8 @@ import jax
 import jax.numpy as jnp
 import pennylane2 as qp
 from jax._src.tree_util import tree_flatten
+from jax.extend.core import Literal
+from pennylane2.capture import qnode_prim
 from pennylane2.measurements import MeasurementProcess
 
 from catalyst.api_extensions.rem_postprocessing import (
@@ -33,6 +35,7 @@ from catalyst.api_extensions.rem_postprocessing import (
     rem_calibrate,
     rem_check_calibration_matrices,
 )
+from catalyst.jax_extras import ClosedJaxpr, convert_constvars_jaxpr
 from catalyst.jax_primitives import Folding, func_p, quantum_kernel_p, rem_p, zne_p
 from catalyst.jax_primitives_utils import detect_measurement_process
 from catalyst.jax_tracer import Function
@@ -467,23 +470,38 @@ class RemCallable(CatalystCallable):
         self._mp_kind = None
 
     def __call__(self, *args, **kwargs):
-        # The measurement process, and with it the measured wires, only exists while Catalyst
-        # traces the quantum function; it is not stored in the jaxpr. Record it instead.
-        recorded_results = []
-        callable_fn = _record_results(_wrap_callable(self.fn), recorded_results)
-        jaxpr = jax.make_jaxpr(callable_fn)(*args)
-
         args_data, _ = tree_flatten(args)
+        capture_enabled = qp.capture.enabled()
 
-        assert jaxpr.eqns, "expected non-empty jaxpr for rem target"
-        assert jaxpr.eqns[0].primitive in {
-            func_p,
-            quantum_kernel_p,
-        }, "expected func_p or quantum_kernel_p as first operation in rem target"
-        callable_fn = jaxpr.eqns[0].params.get("fn", callable_fn)
-        assert callable(
-            callable_fn
-        ), "expected callable set as param on the first operation in rem target"
+        if capture_enabled:
+            # Program capture traces the QNode into PennyLane's qnode primitive (plxpr). The
+            # from_plxpr handler of rem_p converts it to Catalyst primitives.
+            callable_fn = self.fn
+            jaxpr = jax.make_jaxpr(callable_fn)(*args)
+            assert (
+                len(jaxpr.eqns) == 1 and jaxpr.eqns[0].primitive is qnode_prim
+            ), "REM post-processing requires a QNode target"
+            # Closed-over values can be tracers from the surrounding workflow. Carry them as
+            # operands so that the workflow interpreter can resolve them.
+            args_data = [*jaxpr.consts, *args_data]
+            jaxpr = ClosedJaxpr(convert_constvars_jaxpr(jaxpr.jaxpr), ())
+        else:
+            # The measurement process, and with it the measured wires, only exists while Catalyst
+            # traces the quantum function; it is not stored in the jaxpr. Record it instead.
+            recorded_results = []
+            callable_fn = _record_results(_wrap_callable(self.fn), recorded_results)
+            jaxpr = jax.make_jaxpr(callable_fn)(*args)
+
+            assert jaxpr.eqns, "expected non-empty jaxpr for rem target"
+            assert jaxpr.eqns[0].primitive in {
+                func_p,
+                quantum_kernel_p,
+            }, "expected func_p or quantum_kernel_p as first operation in rem target"
+            callable_fn = jaxpr.eqns[0].params.get("fn", callable_fn)
+            assert callable(
+                callable_fn
+            ), "expected callable set as param on the first operation in rem target"
+
         mp_kind = detect_measurement_process(jaxpr)
         if mp_kind is None:
             raise NotImplementedError(
@@ -499,12 +517,16 @@ class RemCallable(CatalystCallable):
         n_wires = len(device_wires)
         # Register positions of the measured wires, in the order of the result. A measurement
         # without wires, e.g. qp.probs(), measures all device wires in order.
-        mp = recorded_results[-1]
-        if not isinstance(mp, MeasurementProcess):
-            raise NotImplementedError(
-                "REM requires the QNode to return a single measurement process."
-            )
-        wires = tuple(device_wires.indices(mp.wires)) if mp.wires else tuple(range(n_wires))
+        if capture_enabled:
+            mp_wires = _captured_measurement_wires(jaxpr.eqns[0].params["qfunc_jaxpr"])
+        else:
+            mp = recorded_results[-1]
+            if not isinstance(mp, MeasurementProcess):
+                raise NotImplementedError(
+                    "REM requires the QNode to return a single measurement process."
+                )
+            mp_wires = mp.wires
+        wires = tuple(device_wires.indices(mp_wires)) if mp_wires else tuple(range(n_wires))
 
         run_calibration = self.calibration_matrices is None
         if not run_calibration:
@@ -686,3 +708,27 @@ def _record_results(fn, results):
     recording_qnode = copy.copy(fn)
     recording_qnode.func = recording_func
     return recording_qnode
+
+
+def _captured_measurement_wires(qfunc_jaxpr):
+    """Return the wires of the measurement process that a captured quantum function returns.
+
+    Under program capture the measurement process is an equation of the quantum function's jaxpr
+    (``probs_wires``, ``counts_wires`` or ``sample_wires``) instead of an object. Its operands are
+    the wires, in the order of the result; a measurement without wires, e.g. ``qp.probs()``, has
+    none.
+    """
+    if any(isinstance(var, Literal) for var in qfunc_jaxpr.outvars):
+        raise NotImplementedError("REM requires the QNode to return a single measurement process.")
+    returned = set(qfunc_jaxpr.outvars)
+    producers = [eqn for eqn in qfunc_jaxpr.eqns if returned.intersection(eqn.outvars)]
+    if len(producers) != 1 or set(producers[0].outvars) != returned:
+        raise NotImplementedError("REM requires the QNode to return a single measurement process.")
+    wires = []
+    for var in producers[0].invars:
+        if not isinstance(var, Literal):
+            raise NotImplementedError(
+                "REM requires measurement wires that are known at compile time."
+            )
+        wires.append(int(var.val))
+    return wires
