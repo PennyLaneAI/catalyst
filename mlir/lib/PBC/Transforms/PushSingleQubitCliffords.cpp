@@ -198,9 +198,9 @@ const std::map<CliffordKey, CanonicalClifford> &getCanonicalCliffords() {
 //                       Tracing a qubit through operations
 //===----------------------------------------------------------------------===//
 
-/// A PBC operation acting on the traced qubit, at position `qubitIdx` of its Pauli product.
+/// A PBC operation acting on the traced qubit, at position `qubitIdx` of its Pauli product(s).
 struct ConjugationSite {
-    PBCOpInterface op;
+    Operation *op;
     unsigned qubitIdx;
 };
 
@@ -223,7 +223,8 @@ Operation *getUniqueUserIn(Value value, Block *block) {
 LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<ConjugationSite> &sites,
                              Value &exit);
 
-/// Follow `qubit` through `block` up to its terminator, and return its position in the yield.
+/// Follow `qubit` through `block` up to its terminator, and return its position among the values
+/// forwarded by the terminator (`scf.yield` or `scf.condition`).
 FailureOr<unsigned> traceToYield(Value qubit, Block *block,
                                  SmallVectorImpl<ConjugationSite> &sites) {
     while (true) {
@@ -232,12 +233,16 @@ FailureOr<unsigned> traceToYield(Value qubit, Block *block,
             return failure();
         }
         if (user == block->getTerminator()) {
-            auto yield = dyn_cast<scf::YieldOp>(user);
-            if (!yield || llvm::count(yield.getOperands(), qubit) != 1) {
+            OperandRange forwarded = user->getOperands();
+            if (auto condition = dyn_cast<scf::ConditionOp>(user)) {
+                forwarded = condition.getArgs();
+            } else if (!isa<scf::YieldOp>(user)) {
                 return failure();
             }
-            return static_cast<unsigned>(llvm::find(yield.getOperands(), qubit) -
-                                         yield.getOperands().begin());
+            if (llvm::count(forwarded, qubit) != 1) {
+                return failure();
+            }
+            return static_cast<unsigned>(llvm::find(forwarded, qubit) - forwarded.begin());
         }
         Value next;
         if (failed(traceOperation(user, qubit, sites, next))) {
@@ -251,16 +256,21 @@ FailureOr<unsigned> traceToYield(Value qubit, Block *block,
 /// `op` in `exit`. Fails if `op` uses the qubit in any other way.
 LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<ConjugationSite> &sites,
                              Value &exit) {
-    if (isa<PPRotationOp, PPRotationArbitraryOp, PPMeasurementOp>(op)) {
-        auto pbcOp = cast<PBCOpInterface>(op);
-        auto inQubits = pbcOp.getInQubits();
+    auto traceThrough = [&](ValueRange inQubits, ValueRange outQubits) -> LogicalResult {
         if (llvm::count(inQubits, qubit) != 1) {
             return failure();
         }
         unsigned idx = llvm::find(inQubits, qubit) - inQubits.begin();
-        sites.push_back({pbcOp, idx});
-        exit = pbcOp.getOutQubits()[idx];
+        sites.push_back({op, idx});
+        exit = outQubits[idx];
         return success();
+    };
+    if (isa<PPRotationOp, PPRotationArbitraryOp, PPMeasurementOp>(op)) {
+        auto pbcOp = cast<PBCOpInterface>(op);
+        return traceThrough(pbcOp.getInQubits(), pbcOp.getOutQubits());
+    }
+    if (auto selectPPM = dyn_cast<SelectPPMeasurementOp>(op)) {
+        return traceThrough(selectPPM.getInQubits(), selectPPM.getOutQubits());
     }
 
     if (auto forOp = dyn_cast<scf::ForOp>(op)) {
@@ -295,43 +305,82 @@ LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<Conjuga
         return success();
     }
 
+    // The wire runs  init[i] -> before -> condition[j] -> after -> yield[i]  and exits as
+    // result[j], so the loop implements B (A B)^n and both regions are conjugated.
+    if (auto whileOp = dyn_cast<scf::WhileOp>(op)) {
+        if (!qubit.hasOneUse()) {
+            return failure();
+        }
+        unsigned idx = qubit.getUses().begin()->getOperandNumber();
+        FailureOr<unsigned> conditionIdx =
+            traceToYield(whileOp.getBeforeArguments()[idx], whileOp.getBeforeBody(), sites);
+        if (failed(conditionIdx)) {
+            return failure();
+        }
+        FailureOr<unsigned> yieldIdx =
+            traceToYield(whileOp.getAfterArguments()[*conditionIdx], whileOp.getAfterBody(), sites);
+        if (failed(yieldIdx) || *yieldIdx != idx) {
+            return failure();
+        }
+        exit = whileOp.getResult(*conditionIdx);
+        return success();
+    }
+
     return failure();
+}
+
+/// Conjugate the letter at `qubitIdx` of the Pauli word `product` by `clifford`. Returns the new
+/// word and whether its sign flips.
+std::pair<ArrayAttr, bool> conjugateWord(ArrayAttr product, unsigned qubitIdx,
+                                         const SingleQubitClifford &clifford, Builder &builder) {
+    std::optional<Pauli> letter = parsePauli(product[qubitIdx]);
+    assert(letter && "PBC operations act with Pauli operators");
+    SignedPauli image = conjugate(clifford, *letter);
+    SmallVector<Attribute> word(product.getValue());
+    word[qubitIdx] = builder.getStringAttr(pauliName(image.pauli));
+    return {builder.getArrayAttr(word), image.negative};
 }
 
 /// Replace the operation at `site` by its conjugate C^† G C.
 void conjugateSite(const ConjugationSite &site, const SingleQubitClifford &clifford,
                    PatternRewriter &rewriter) {
-    PBCOpInterface op = site.op;
-    std::optional<Pauli> letter = parsePauli(op.getPauliProduct()[site.qubitIdx]);
-    assert(letter && "PBC operations act with Pauli operators");
-    SignedPauli image = conjugate(clifford, *letter);
-    if (image.pauli == *letter && !image.negative) {
+    if (auto selectPPM = dyn_cast<SelectPPMeasurementOp>(site.op)) {
+        auto [product0, negative0] =
+            conjugateWord(selectPPM.getPauliProduct_0(), site.qubitIdx, clifford, rewriter);
+        auto [product1, negative1] =
+            conjugateWord(selectPPM.getPauliProduct_1(), site.qubitIdx, clifford, rewriter);
+        rewriter.modifyOpInPlace(selectPPM, [&] {
+            selectPPM.setPauliProduct_0Attr(product0);
+            selectPPM.setPauliProduct_1Attr(product1);
+            selectPPM.setNegated_0(selectPPM.getNegated_0() != negative0);
+            selectPPM.setNegated_1(selectPPM.getNegated_1() != negative1);
+        });
         return;
     }
 
+    auto op = cast<PBCOpInterface>(site.op);
+    auto [product, negative] =
+        conjugateWord(op.getPauliProduct(), site.qubitIdx, clifford, rewriter);
+
     Value negatedAngle;
-    if (auto arbitrary = dyn_cast<PPRotationArbitraryOp>(op.getOperation());
-        arbitrary && image.negative) {
+    if (auto arbitrary = dyn_cast<PPRotationArbitraryOp>(site.op); arbitrary && negative) {
         rewriter.setInsertionPoint(arbitrary);
         negatedAngle =
             arith::NegFOp::create(rewriter, arbitrary.getLoc(), arbitrary.getArbitraryAngle());
     }
 
-    SmallVector<Attribute> product(op.getPauliProduct().getValue());
-    product[site.qubitIdx] = rewriter.getStringAttr(pauliName(image.pauli));
-
     rewriter.modifyOpInPlace(op, [&] {
-        op.setPauliProductAttr(rewriter.getArrayAttr(product));
-        if (!image.negative) {
+        op.setPauliProductAttr(product);
+        if (!negative) {
             return;
         }
-        if (auto ppr = dyn_cast<PPRotationOp>(op.getOperation())) {
+        if (auto ppr = dyn_cast<PPRotationOp>(site.op)) {
             ppr.setRotationKindAttr(rewriter.getIntegerAttr(
                 rewriter.getIntegerType(8, /*isSigned=*/true), -ppr.getRotationKind()));
-        } else if (auto arbitrary = dyn_cast<PPRotationArbitraryOp>(op.getOperation())) {
+        } else if (auto arbitrary = dyn_cast<PPRotationArbitraryOp>(site.op)) {
             arbitrary.getArbitraryAngleMutable().assign(negatedAngle);
         } else {
-            auto ppm = cast<PPMeasurementOp>(op.getOperation());
+            auto ppm = cast<PPMeasurementOp>(site.op);
             ppm.setNegated(!ppm.getNegated());
         }
     });
@@ -444,13 +493,137 @@ struct FuseSingleQubitCliffords : public OpRewritePattern<PPRotationOp> {
     }
 };
 
+/// Collect the measurement processes reading the observable `obs`. They must be expectation values
+/// or variances, possibly of tensor products containing `obs`. Expectation values are added to
+/// `expvals`.
+LogicalResult collectObservableReaders(Value obs,
+                                       SmallVectorImpl<catalyst::quantum::ExpvalOp> &expvals) {
+    for (Operation *user : obs.getUsers()) {
+        if (auto expval = dyn_cast<catalyst::quantum::ExpvalOp>(user)) {
+            expvals.push_back(expval);
+        } else if (auto tensor = dyn_cast<catalyst::quantum::TensorOp>(user)) {
+            if (failed(collectObservableReaders(tensor.getObs(), expvals))) {
+                return failure();
+            }
+        } else if (!isa<catalyst::quantum::VarianceOp>(user)) {
+            return failure();
+        }
+    }
+    return success();
+}
+
+/// Whether the qubit inserted by `insert` is never read again: the register is only deallocated,
+/// or used to insert or extract qubits at other static indices.
+bool isDiscarded(catalyst::quantum::InsertOp insert) {
+    std::optional<uint64_t> idx = insert.getIdxAttr();
+    if (!idx) {
+        return false;
+    }
+    auto isOtherIndex = [&](std::optional<uint64_t> other) { return other && *other != *idx; };
+
+    SmallVector<Value> registers{insert.getOutQreg()};
+    while (!registers.empty()) {
+        Value reg = registers.pop_back_val();
+        for (Operation *user : reg.getUsers()) {
+            if (isa<catalyst::quantum::DeallocOp>(user)) {
+                continue;
+            }
+            if (auto extract = dyn_cast<catalyst::quantum::ExtractOp>(user);
+                extract && isOtherIndex(extract.getIdxAttr())) {
+                continue;
+            }
+            if (auto next = dyn_cast<catalyst::quantum::InsertOp>(user);
+                next && isOtherIndex(next.getIdxAttr())) {
+                registers.push_back(next.getOutQreg());
+                continue;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Removes a single-qubit Clifford PPR C whose qubit is afterwards only measured by terminal
+/// measurement processes or discarded. A Pauli observable P is replaced by C^† P C, negating the
+/// expectation values if needed, and computational basis samples or probabilities are kept if C is
+/// diagonal. The runtime applies operations in program order, so C must be removed entirely.
+struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
+    using OpRewritePattern::OpRewritePattern;
+
+    LogicalResult matchAndRewrite(PPRotationOp op, PatternRewriter &rewriter) const override {
+        namespace quantum = catalyst::quantum;
+
+        std::optional<SingleQubitClifford> clifford = getSingleQubitClifford(op);
+        if (!clifford) {
+            return failure();
+        }
+        bool diagonal = clifford->axis == Pauli::Z || clifford->axis == Pauli::I;
+
+        SmallVector<std::pair<quantum::NamedObsOp, Pauli>> observables;
+        SmallVector<quantum::ExpvalOp> negatedExpvals;
+        Value qubit = op.getOutQubits()[0];
+        for (Operation *user : qubit.getUsers()) {
+            if (user->getBlock() != op->getBlock()) {
+                return failure();
+            }
+            if (auto namedObs = dyn_cast<quantum::NamedObsOp>(user)) {
+                if (namedObs.getType() == quantum::NamedObservable::Hadamard) {
+                    return failure();
+                }
+                SmallVector<quantum::ExpvalOp> expvals;
+                if (failed(collectObservableReaders(namedObs.getObs(), expvals))) {
+                    return failure();
+                }
+                SignedPauli image = conjugate(*clifford, static_cast<Pauli>(namedObs.getType()));
+                if (image.negative) {
+                    negatedExpvals.append(expvals);
+                }
+                observables.push_back({namedObs, image.pauli});
+                continue;
+            }
+            if (auto compbasis = dyn_cast<quantum::ComputationalBasisOp>(user)) {
+                bool onlySampled = llvm::all_of(compbasis.getObs().getUsers(), [](Operation *u) {
+                    return isa<quantum::ProbsOp, quantum::SampleOp, quantum::CountsOp>(u);
+                });
+                if (!diagonal || !onlySampled) {
+                    return failure();
+                }
+                continue;
+            }
+            if (isa<quantum::DeallocQubitOp>(user)) {
+                continue;
+            }
+            if (auto insert = dyn_cast<quantum::InsertOp>(user); insert && isDiscarded(insert)) {
+                continue;
+            }
+            return failure();
+        }
+
+        LLVM_DEBUG(dbgs() << "Absorbing terminal " << op << "\n");
+
+        for (auto &[namedObs, pauli] : observables) {
+            auto type = static_cast<quantum::NamedObservable>(pauli);
+            rewriter.modifyOpInPlace(namedObs, [&] { namedObs.setType(type); });
+        }
+        for (quantum::ExpvalOp expval : negatedExpvals) {
+            rewriter.setInsertionPointAfter(expval);
+            auto negated = arith::NegFOp::create(rewriter, expval.getLoc(), expval.getExpval());
+            rewriter.replaceAllUsesExcept(expval.getExpval(), negated, negated);
+        }
+        rewriter.replaceAllUsesWith(qubit, op.getInQubits()[0]);
+        rewriter.eraseOp(op);
+        return success();
+    }
+};
+
 } // namespace
 
 namespace catalyst {
 namespace pbc {
 
 void populatePushSingleQubitCliffordsPatterns(RewritePatternSet &patterns) {
-    patterns.add<PushSingleQubitClifford, FuseSingleQubitCliffords>(patterns.getContext());
+    patterns.add<PushSingleQubitClifford, FuseSingleQubitCliffords, AbsorbTerminalClifford>(
+        patterns.getContext());
 }
 
 } // namespace pbc

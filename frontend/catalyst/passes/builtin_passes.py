@@ -1198,14 +1198,21 @@ def push_single_qubit_cliffords_setup_inputs():
     rotation angle magnitude. Cliffords are moved past
 
     - Clifford, non-Clifford and arbitrary-angle PPRs (of any weight),
-    - Pauli product measurements (PPMs), whose outcome sign is flipped when needed,
-    - ``for`` loops and ``if`` statements, whose bodies are conjugated, provided the qubit is
-      carried through the region as the same loop argument or result.
+    - Pauli product measurements (PPMs), including multiplexed ones, whose outcome sign is flipped
+      when needed,
+    - ``for`` loops, ``while`` loops and ``if`` statements, whose bodies are conjugated, provided
+      the qubit is carried through the region as the same loop argument or result.
 
     Adjacent single-qubit Cliffords on the same qubit are fused into a shortest equivalent sequence
-    of at most two PPRs, with a global phase correction. The pass stops at qubit insertions into a
-    register, operations that are not PBC operations, ``while`` loops, and the end of a block.
-    Conditional Cliffords are not moved but are conjugated when another Clifford is moved past them.
+    of at most two PPRs, with a global phase correction. A run of three or more Cliffords is always
+    fused, and a pair only if both act about the same axis or both are Paulis.
+
+    The pass stops at operations that are not PBC operations and at the end of a block. If the
+    qubit is then only measured by terminal measurements or discarded, the Clifford is removed:
+    Pauli observables of expectation values and variances are conjugated, negating expectation
+    values if needed, and computational basis samples, counts and probabilities absorb Cliffords
+    about the :math:`Z` axis. Conditional Cliffords are not moved but are conjugated when another
+    Clifford is moved past them.
 
     For more information on PPRs, check out the
     `Compilation Hub <https://pennylane.ai/compilation/pauli-product-rotations>`_.
@@ -1238,7 +1245,9 @@ def push_single_qubit_cliffords_setup_inputs():
 
     The Hadamard gate is moved past the ``T`` gate, turning it into a :math:`\pi/8` rotation about
     :math:`X`, and past the :math:`ZX` part of the ``CNOT`` gate, turning it into an :math:`XX`
-    rotation.
+    rotation. The single-qubit Cliffords that end up on qubit 0 are absorbed into the measured
+    observable, which becomes :math:`X`, and the one on qubit 1 is removed because qubit 1 is not
+    measured.
     """
 
     return (), {}
