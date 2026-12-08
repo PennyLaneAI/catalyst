@@ -379,13 +379,10 @@ struct REMReplacerPattern : public OpRewritePattern<catalyst::mitigation::RemOp>
     using OpRewritePattern<catalyst::mitigation::RemOp>::OpRewritePattern;
 
     REMReplacerPattern(MLIRContext *context, const DenseMap<SymbolRefAttr, SymbolRefAttr> *map)
-        : OpRewritePattern<catalyst::mitigation::RemOp>::OpRewritePattern(context), _map(map)
-    {
-    }
+        : OpRewritePattern<catalyst::mitigation::RemOp>::OpRewritePattern(context), _map(map) {}
 
     LogicalResult matchAndRewrite(catalyst::mitigation::RemOp op,
-                                  PatternRewriter &rewriter) const override
-    {
+                                  PatternRewriter &rewriter) const override {
         auto found = _map->find(op.getCallee()) != _map->end();
         if (!found) {
             return failure();

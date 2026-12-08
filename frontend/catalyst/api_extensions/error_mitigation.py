@@ -26,7 +26,7 @@ import jax
 import jax.numpy as jnp
 import pennylane2 as qp
 from jax._src.tree_util import tree_flatten
-from pennylane.measurements import MeasurementProcess
+from pennylane2.measurements import MeasurementProcess
 
 from catalyst.api_extensions.rem_postprocessing import (
     rem_apply,
@@ -220,16 +220,16 @@ def mitigate_with_rem(
     measured wires is the tensor product of their per-qubit matrices, and the mitigated result
     is obtained by solving the linear system it defines.
 
-    For :func:`~pennylane.sample` measurements, when :math:`2^n` exceeds the number of shots, this
+    For :func:`~pennylane2.sample` measurements, when :math:`2^n` exceeds the number of shots, this
     system is restricted to the sampled bitstrings, as proposed by
     `Nation et al. <https://doi.org/10.1103/PRXQuantum.2.040326>`__. Its size is then bounded by
     :math:`\text{shots} \times \text{shots}` instead of growing exponentially with :math:`n`.
-    :func:`~pennylane.probs` and :func:`~pennylane.counts` always use the full
+    :func:`~pennylane2.probs` and :func:`~pennylane2.counts` always use the full
     :math:`2^n \times 2^n` system.
 
     Args:
         fn (qp.QNode): the circuit to be mitigated. It must return a single
-            :func:`~pennylane.probs`, :func:`~pennylane.counts` or :func:`~pennylane.sample`
+            :func:`~pennylane2.probs`, :func:`~pennylane2.counts` or :func:`~pennylane2.sample`
             measurement, on all device wires or on a subset of them. Expectation values and
             other observables are not supported.
         calibration_matrices (Array): confusion matrices of shape ``(d, 2, 2)``, one per device
@@ -248,10 +248,10 @@ def mitigate_with_rem(
 
         Here :math:`n` is the number of measured wires.
 
-        * :func:`~pennylane.probs`: the :math:`2^n` mitigated probabilities.
-        * :func:`~pennylane.counts`: a tuple ``(basis_states, counts)`` over all :math:`2^n`
+        * :func:`~pennylane2.probs`: the :math:`2^n` mitigated probabilities.
+        * :func:`~pennylane2.counts`: a tuple ``(basis_states, counts)`` over all :math:`2^n`
           basis states.
-        * :func:`~pennylane.sample`: a tuple ``(bitstrings, counts)`` instead of the individual
+        * :func:`~pennylane2.sample`: a tuple ``(bitstrings, counts)`` instead of the individual
           samples. If :math:`2^n \leq \text{shots}`, it lists all :math:`2^n` bitstrings, with
           zero counts for those that were not sampled. Otherwise, it has one row per shot: the
           sorted samples, with the count of each unique bitstring at its first occurrence and
@@ -270,7 +270,7 @@ def mitigate_with_rem(
     .. code-block:: python
 
         import jax.numpy as jnp
-        import pennylane as qp
+        import pennylane2 as qp
         from catalyst import qjit, mitigate_with_rem
 
         # qrack requires shots on the device when readout_noise_prob is set
@@ -309,7 +309,7 @@ def mitigate_with_rem(
         probs, calibration_matrices = calibrate(0.5)
         probs = mitigated_circuit(1.0, calibration_matrices)
 
-    For a :func:`~pennylane.sample` measurement on 20 qubits with 1000 shots, :math:`2^{20}`
+    For a :func:`~pennylane2.sample` measurement on 20 qubits with 1000 shots, :math:`2^{20}`
     exceeds the number of shots, so the system is restricted to the sampled bitstrings and the
     result has one row per shot:
 

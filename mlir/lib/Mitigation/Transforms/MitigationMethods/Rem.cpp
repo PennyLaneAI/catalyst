@@ -46,8 +46,7 @@ namespace {
 // values (drops the eigvals half of CountsOp).
 ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func::FuncOp calleeOp,
                                   RankedTensorType tensorTyF64, RankedTensorType tensorTyI64,
-                                  bool applyPauliX)
-{
+                                  bool applyPauliX) {
     const char *tag = applyPauliX ? "(ones)" : "(zeros)";
 
     const int64_t qubitCount =
@@ -106,8 +105,7 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.probs " << tag
                                 << " addition OK, op=" << insertedMP << "\n");
         calibratedResult = insertedMP->getResults();
-    }
-    else if (isa<quantum::CountsOp>(measurementProcess)) {
+    } else if (isa<quantum::CountsOp>(measurementProcess)) {
         auto insertedMP =
             quantum::CountsOp::create(rewriter, loc, TypeRange{tensorTyF64, tensorTyI64},
                                       compbasis.getResult(), Value(), Value(), Value());
@@ -115,8 +113,7 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
                                 << " addition OK, op=" << insertedMP << "\n");
         // Drop the eigvals half; only the counts tensor feeds calibration.
         calibratedResult = insertedMP->getResults().drop_front();
-    }
-    else if (isa<quantum::SampleOp>(measurementProcess)) {
+    } else if (isa<quantum::SampleOp>(measurementProcess)) {
         auto insertedMP = quantum::SampleOp::create(rewriter, loc, TypeRange{tensorTyF64},
                                                     compbasis.getResult(), ValueRange{}, Value());
         LLVM_DEBUG(llvm::dbgs() << "[mitigation.rem] quantum.sample " << tag
@@ -127,8 +124,7 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
         // differ from the calibrated ones, and the REM post-processing converts
         // the calibration samples itself.
         calibratedResult = insertedMP->getResults();
-    }
-    else {
+    } else {
         // matchAndRewrite emits an error for any other measurement process before creating IR.
         llvm_unreachable("unsupported measurement process in the REM calibration circuit");
     }
@@ -144,8 +140,7 @@ ValueRange emitCalibrationCircuit(PatternRewriter &rewriter, Location loc, func:
 
 } // namespace
 
-LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter &rewriter) const
-{
+LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter &rewriter) const {
     // The Rem lowering will produce three groups of results:
     //  1) the original callee results
     //  2) probabilities from an all-zeroes calibration circuit
@@ -229,8 +224,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
         const int64_t calibrationTensorShape = static_cast<int64_t>(1ULL << qubitCount);
         tensorTyF64 = RankedTensorType::get({calibrationTensorShape}, rewriter.getF64Type());
         tensorTyI64 = RankedTensorType::get({calibrationTensorShape}, rewriter.getI64Type());
-    }
-    else if (isa<quantum::SampleOp>(measurementProcess)) {
+    } else if (isa<quantum::SampleOp>(measurementProcess)) {
         auto shotsConstOp = llvm::dyn_cast<arith::ConstantOp>(shots);
         // shots must be a compile-time arith.constant with a non-zero value. (dynamic shots not
         // supported)
@@ -249,8 +243,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
                    << shotCount << "\n");
         tensorTyI64 = RankedTensorType::get({shotCount, qubitCount}, rewriter.getI64Type());
         tensorTyF64 = RankedTensorType::get({shotCount, qubitCount}, rewriter.getF64Type());
-    }
-    else {
+    } else {
         return op.emitOpError("supported measurement processes are quantum.counts, quantum.probs "
                               "and quantum.sample, ")
                << measurementProcess->getName() << " is not supported";
@@ -281,8 +274,9 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
                                /*applyPauliX=*/true);
 
     // 1) original callee results
-    for (Value v : results)
+    for (Value v : results) {
         completeResults.push_back(v);
+    }
     // 2) zeros calibration result
     completeResults.push_back(*calibratedZeroResult.begin());
     // 3) ones calibration result
@@ -292,8 +286,7 @@ LogicalResult RemLowering::matchAndRewrite(mitigation::RemOp op, PatternRewriter
     return success();
 }
 
-void populateRemLoweringPatterns(RewritePatternSet &patterns)
-{
+void populateRemLoweringPatterns(RewritePatternSet &patterns) {
     patterns.add<RemLowering>(patterns.getContext());
 }
 

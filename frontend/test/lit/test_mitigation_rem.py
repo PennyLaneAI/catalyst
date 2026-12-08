@@ -21,7 +21,7 @@ on the call sites and on the private func.func definitions.
 # RUN: %PYTHON %s | FileCheck %s
 
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 
 from catalyst import mitigate_with_rem, qjit
 

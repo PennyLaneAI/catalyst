@@ -71,8 +71,7 @@ MutableOperandRange ZneOp::getArgOperandsMutable() { return getArgsMutable(); }
 
 CallInterfaceCallable RemOp::getCallableForCallee() { return getCalleeAttr(); }
 
-void RemOp::setCalleeFromCallable(CallInterfaceCallable callee)
-{
+void RemOp::setCalleeFromCallable(CallInterfaceCallable callee) {
     (*this)->setAttr("callee", cast<SymbolRefAttr>(callee));
 };
 
@@ -82,8 +81,7 @@ Operation::operand_range RemOp::getArgOperands() { return getOperands(); }
 // RemOp, SymbolUserOpInterface
 //===----------------------------------------------------------------------===//
 
-LogicalResult RemOp::verifySymbolUses(SymbolTableCollection &symbolTable)
-{
+LogicalResult RemOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
     // Check that the callee attribute refers to a valid function.
     auto callee = this->getCalleeAttr();
     func::FuncOp fn =
@@ -112,8 +110,7 @@ LogicalResult RemOp::verifySymbolUses(SymbolTableCollection &symbolTable)
 // RemOp, verifier
 //===----------------------------------------------------------------------===//
 
-LogicalResult RemOp::verify()
-{
+LogicalResult RemOp::verify() {
     // The lowering replaces the op with the callee results, followed by one all-zeros and one
     // all-ones calibration result when runCalibration is true.
     const size_t numZeros = this->getZeros().size();
