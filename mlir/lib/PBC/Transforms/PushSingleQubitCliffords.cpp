@@ -25,6 +25,7 @@
 #include "llvm/Support/Debug.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/Utils/StaticValueUtils.h"
 #include "mlir/IR/PatternMatch.h"
 
 #include "PBC/IR/PBCOpInterfaces.h"
@@ -192,6 +193,46 @@ const std::map<CliffordKey, CanonicalClifford> &getCanonicalCliffords() {
         return result;
     }();
     return table;
+}
+
+/// The unitary of a run of single-qubit Cliffords, given in the order they are applied.
+Matrix getRunMatrix(ArrayRef<SingleQubitClifford> run) {
+    Matrix product{1, 0, 0, 1};
+    for (const SingleQubitClifford &c : run) {
+        product = multiply(pprMatrix(c), product);
+    }
+    return product;
+}
+
+Matrix power(Matrix base, int64_t exponent) {
+    Matrix result{1, 0, 0, 1};
+    for (; exponent > 0; exponent >>= 1) {
+        if (exponent & 1) {
+            result = multiply(base, result);
+        }
+        base = multiply(base, base);
+    }
+    return result;
+}
+
+/// Apply the single-qubit Clifford `matrix` to `qubit` as its shortest PPR sequence and a global
+/// phase, and return the resulting qubit.
+Value createClifford(PatternRewriter &rewriter, Location loc, Value qubit, const Matrix &matrix) {
+    const CanonicalClifford &canonical = getCanonicalCliffords().at(getKey(matrix));
+
+    // matrix = exp(i alpha) canonical, and GlobalPhase(theta) = exp(-i theta).
+    double alpha = std::arg(leadingPhase(matrix) / leadingPhase(canonical.matrix));
+    if (std::abs(alpha) > 1e-12) {
+        Value phase = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(-alpha));
+        catalyst::quantum::GlobalPhaseOp::create(rewriter, loc, phase);
+    }
+
+    for (const SingleQubitClifford &g : canonical.word) {
+        qubit = PPRotationOp::create(rewriter, loc, ArrayRef<StringRef>{pauliName(g.axis)},
+                                     g.rotationKind, ValueRange{qubit})
+                    .getOutQubits()[0];
+    }
+    return qubit;
 }
 
 //===----------------------------------------------------------------------===//
@@ -386,6 +427,37 @@ void conjugateSite(const ConjugationSite &site, const SingleQubitClifford &cliff
     });
 }
 
+/// The Pauli letters of the operation at `site` on the traced qubit.
+SmallVector<Pauli, 2> getSiteLetters(const ConjugationSite &site) {
+    SmallVector<ArrayAttr, 2> products;
+    if (auto selectPPM = dyn_cast<SelectPPMeasurementOp>(site.op)) {
+        products = {selectPPM.getPauliProduct_0(), selectPPM.getPauliProduct_1()};
+    } else {
+        products = {cast<PBCOpInterface>(site.op).getPauliProduct()};
+    }
+    return llvm::map_to_vector(products,
+                               [&](ArrayAttr p) { return *parsePauli(p[site.qubitIdx]); });
+}
+
+/// Compute D^† P D for the run D of single-qubit Cliffords, given in the order they are applied.
+SignedPauli conjugateByRun(ArrayRef<SingleQubitClifford> run, SignedPauli p) {
+    for (const SingleQubitClifford &c : llvm::reverse(run)) {
+        SignedPauli image = conjugate(c, p.pauli);
+        p = {image.pauli, p.negative != image.negative};
+    }
+    return p;
+}
+
+/// Whether the run D of single-qubit Cliffords commutes with the operations at all `sites`.
+bool commutesWithSites(ArrayRef<ConjugationSite> sites, ArrayRef<SingleQubitClifford> run) {
+    return llvm::all_of(sites, [&](const ConjugationSite &site) {
+        return llvm::all_of(getSiteLetters(site), [&](Pauli letter) {
+            SignedPauli image = conjugateByRun(run, {letter, /*negative=*/false});
+            return image.pauli == letter && !image.negative;
+        });
+    });
+}
+
 //===----------------------------------------------------------------------===//
 //                                Patterns
 //===----------------------------------------------------------------------===//
@@ -467,24 +539,8 @@ struct FuseSingleQubitCliffords : public OpRewritePattern<PPRotationOp> {
         LLVM_DEBUG(dbgs() << "Fusing " << run.size() << " Cliffords into " << canonical.word.size()
                           << "\n");
 
-        Location loc = op.getLoc();
         rewriter.setInsertionPoint(op);
-
-        // product = exp(i alpha) canonical, and GlobalPhase(theta) = exp(-i theta).
-        double alpha = std::arg(leadingPhase(product) / leadingPhase(canonical.matrix));
-        if (std::abs(alpha) > 1e-12) {
-            Value phase =
-                arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(-alpha));
-            catalyst::quantum::GlobalPhaseOp::create(rewriter, loc, phase);
-        }
-
-        Value qubit = input;
-        for (const SingleQubitClifford &g : canonical.word) {
-            qubit = PPRotationOp::create(rewriter, loc, ArrayRef<StringRef>{pauliName(g.axis)},
-                                         g.rotationKind, ValueRange{qubit})
-                        .getOutQubits()[0];
-        }
-
+        Value qubit = createClifford(rewriter, op.getLoc(), input, product);
         rewriter.replaceAllUsesWith(run.back().getOutQubits()[0], qubit);
         for (PPRotationOp member : llvm::reverse(run)) {
             rewriter.eraseOp(member);
@@ -616,14 +672,91 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
     }
 };
 
+/// Moves the single-qubit Cliffords D at the end of the body V of an `scf.for` loop with a static
+/// trip count n out of the loop, if D commutes with the operations of V on the qubit. Then
+/// (D V)^n = D^n V^n, and D^n is applied after the loop. The loop itself is left unchanged.
+struct PullCliffordsOutOfLoop : public OpRewritePattern<scf::ForOp> {
+    using OpRewritePattern::OpRewritePattern;
+
+    LogicalResult matchAndRewrite(scf::ForOp forOp, PatternRewriter &rewriter) const override {
+        std::optional<int64_t> lb = getConstantIntValue(forOp.getLowerBound());
+        std::optional<int64_t> ub = getConstantIntValue(forOp.getUpperBound());
+        std::optional<int64_t> step = getConstantIntValue(forOp.getStep());
+        if (!lb || !ub || !step || *step <= 0) {
+            return failure();
+        }
+        int64_t tripCount = *ub > *lb ? (*ub - *lb + *step - 1) / *step : 0;
+
+        Block *body = forOp.getBody();
+        auto yield = cast<scf::YieldOp>(body->getTerminator());
+        for (auto [idx, iterArg] : llvm::enumerate(forOp.getRegionIterArgs())) {
+            if (!isa<catalyst::quantum::QubitType>(iterArg.getType())) {
+                continue;
+            }
+
+            SmallVector<PPRotationOp> runOps;
+            Value value = yield.getOperand(idx);
+            while (auto ppr = dyn_cast_or_null<PPRotationOp>(value.getDefiningOp())) {
+                if (!getSingleQubitClifford(ppr) || ppr->getBlock() != body || !value.hasOneUse()) {
+                    break;
+                }
+                runOps.push_back(ppr);
+                value = ppr.getInQubits()[0];
+            }
+            if (runOps.empty()) {
+                continue;
+            }
+            std::reverse(runOps.begin(), runOps.end());
+
+            SmallVector<ConjugationSite> sites;
+            FailureOr<unsigned> yieldIdx = traceToYield(iterArg, body, sites);
+            if (failed(yieldIdx) || *yieldIdx != idx) {
+                continue;
+            }
+            llvm::erase_if(sites, [&](const ConjugationSite &site) {
+                return llvm::any_of(runOps,
+                                    [&](PPRotationOp op) { return op.getOperation() == site.op; });
+            });
+
+            SmallVector<SingleQubitClifford> run = llvm::map_to_vector(
+                runOps, [](PPRotationOp op) { return *getSingleQubitClifford(op); });
+            // D^0 is the identity, so a body that never runs can always drop D.
+            if (tripCount > 0 && !commutesWithSites(sites, run)) {
+                continue;
+            }
+
+            LLVM_DEBUG(dbgs() << "Pulling " << run.size() << " Cliffords out of a loop with "
+                              << tripCount << " iterations\n");
+
+            rewriter.modifyOpInPlace(
+                yield, [&] { yield->setOperand(idx, runOps.front().getInQubits()[0]); });
+            for (PPRotationOp op : llvm::reverse(runOps)) {
+                rewriter.eraseOp(op);
+            }
+
+            Value result = forOp.getResult(idx);
+            SmallVector<OpOperand *> uses =
+                llvm::map_to_vector(result.getUses(), [](OpOperand &use) { return &use; });
+            rewriter.setInsertionPointAfter(forOp);
+            Value qubit = createClifford(rewriter, forOp.getLoc(), result,
+                                         power(getRunMatrix(run), tripCount));
+            for (OpOperand *use : uses) {
+                rewriter.modifyOpInPlace(use->getOwner(), [&] { use->set(qubit); });
+            }
+            return success();
+        }
+        return failure();
+    }
+};
+
 } // namespace
 
 namespace catalyst {
 namespace pbc {
 
 void populatePushSingleQubitCliffordsPatterns(RewritePatternSet &patterns) {
-    patterns.add<PushSingleQubitClifford, FuseSingleQubitCliffords, AbsorbTerminalClifford>(
-        patterns.getContext());
+    patterns.add<PushSingleQubitClifford, FuseSingleQubitCliffords, AbsorbTerminalClifford,
+                 PullCliffordsOutOfLoop>(patterns.getContext());
 }
 
 } // namespace pbc

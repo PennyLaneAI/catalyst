@@ -123,6 +123,11 @@ def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
         value. The operations on the qubit inside the regions are conjugated, which is valid for
         any number of loop iterations.
 
+        Single-qubit Cliffords `D` left at the end of the body `V` of an `scf.for` loop with a
+        static trip count `n` are moved out of the loop as `D^n` if `D` commutes with the
+        operations of `V` on its qubit, since then `(D V)^n = D^n V^n`. Otherwise they stay at the
+        end of the body, as loops are never unrolled.
+
         Adjacent single-qubit Clifford PPRs on the same qubit are fused into the shortest
         equivalent sequence of at most two PPRs, if that is shorter, with a `quantum.gphase`
         for the global phase.

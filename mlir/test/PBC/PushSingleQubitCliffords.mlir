@@ -108,6 +108,97 @@ func.func @through_for(%q0: !quantum.bit, %n: index) -> !quantum.bit {
 
 // -----
 
+// Cliffords at the end of a loop body that commute with the body leave the loop as D^n, here
+// (X(-pi/4))^3 = -X(pi/4).
+
+// CHECK-LABEL: @pull_commuting_out_of_loop
+func.func @pull_commuting_out_of_loop(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    // CHECK: [[r:%.+]]:2 = scf.for {{.*}} = %c0 to %c3 step %c1
+    // CHECK:   [[t:%.+]] = pbc.ppr ["X"](8)
+    // CHECK:   [[c:%.+]]:2 = pbc.ppr ["X", "X"](4) [[t]]
+    // CHECK:   scf.yield [[c]]#0, [[c]]#1
+    // CHECK: quantum.gphase
+    // CHECK: [[b:%.+]] = pbc.ppr ["X"](4) [[r]]#1
+    // CHECK: quantum.gphase
+    // CHECK: [[a:%.+]] = pbc.ppr ["X"](4) [[r]]#0
+    // CHECK: return [[a]], [[b]]
+    %r:2 = scf.for %i = %c0 to %c3 step %c1 iter_args(%a = %q0, %b = %q1) -> (!quantum.bit, !quantum.bit) {
+        %t = pbc.ppr ["X"](8) %a : !quantum.bit
+        %c:2 = pbc.ppr ["X", "X"](4) %t, %b : !quantum.bit, !quantum.bit
+        %d = pbc.ppr ["X"](-4) %c#0 : !quantum.bit
+        %e = pbc.ppr ["X"](-4) %c#1 : !quantum.bit
+        scf.yield %d, %e : !quantum.bit, !quantum.bit
+    }
+    return %r#0, %r#1 : !quantum.bit, !quantum.bit
+}
+
+// -----
+
+// A body that never runs drops its trailing Cliffords, as D^0 is the identity.
+
+// CHECK-LABEL: @drop_from_empty_loop
+func.func @drop_from_empty_loop(%q0: !quantum.bit) -> !quantum.bit {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    // CHECK: [[r:%.+]] = scf.for
+    // CHECK:   [[t:%.+]] = pbc.ppr ["Z"](8)
+    // CHECK:   scf.yield [[t]]
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[r]]
+    %r = scf.for %i = %c1 to %c0 step %c1 iter_args(%a = %q0) -> (!quantum.bit) {
+        %t = pbc.ppr ["Z"](8) %a : !quantum.bit
+        %x = pbc.ppr ["X"](2) %t : !quantum.bit
+        scf.yield %x : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
+// Cliffords that do not commute with the body would require unrolling the loop, so they stay.
+
+// CHECK-LABEL: @keep_noncommuting_in_loop
+func.func @keep_noncommuting_in_loop(%q0: !quantum.bit) -> !quantum.bit {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c5 = arith.constant 5 : index
+    // CHECK: scf.for {{.*}} = %c0 to %c5 step %c1
+    // CHECK:   pbc.ppr ["Z"](8)
+    // CHECK:   [[x:%.+]] = pbc.ppr ["X"](2)
+    // CHECK:   scf.yield [[x]]
+    %r = scf.for %i = %c0 to %c5 step %c1 iter_args(%a = %q0) -> (!quantum.bit) {
+        %t = pbc.ppr ["Z"](8) %a : !quantum.bit
+        %x = pbc.ppr ["X"](2) %t : !quantum.bit
+        scf.yield %x : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
+// Without a static trip count, D^n is unknown and the Cliffords stay in the loop.
+
+// CHECK-LABEL: @keep_in_dynamic_loop
+func.func @keep_in_dynamic_loop(%q0: !quantum.bit, %n: index) -> !quantum.bit {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    // CHECK: scf.for
+    // CHECK:   pbc.ppr ["X"](8)
+    // CHECK:   [[x:%.+]] = pbc.ppr ["X"](2)
+    // CHECK:   scf.yield [[x]]
+    %r = scf.for %i = %c0 to %n step %c1 iter_args(%a = %q0) -> (!quantum.bit) {
+        %t = pbc.ppr ["X"](8) %a : !quantum.bit
+        %x = pbc.ppr ["X"](2) %t : !quantum.bit
+        scf.yield %x : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
 // Both branches of an scf.if are conjugated.
 
 // CHECK-LABEL: @through_if

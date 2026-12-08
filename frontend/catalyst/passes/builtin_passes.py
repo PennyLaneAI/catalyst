@@ -1203,6 +1203,10 @@ def push_single_qubit_cliffords_setup_inputs():
     - ``for`` loops, ``while`` loops and ``if`` statements, whose bodies are conjugated, provided
       the qubit is carried through the region as the same loop argument or result.
 
+    Cliffords :math:`D` left at the end of the body :math:`V` of a ``for`` loop with a fixed number
+    of iterations :math:`n` are moved out of the loop as :math:`D^n` if they commute with the body,
+    since then :math:`(DV)^n = D^n V^n`. Loops are never unrolled.
+
     Adjacent single-qubit Cliffords on the same qubit are fused into a shortest equivalent sequence
     of at most two PPRs, with a global phase correction. A run of three or more Cliffords is always
     fused, and a pair only if both act about the same axis or both are Paulis.
