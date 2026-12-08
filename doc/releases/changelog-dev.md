@@ -1050,6 +1050,12 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
+  capture, such as a shared observable, failed in every QNode after the first with
+  `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so
+  PennyLane captures the operator again instead of reusing a tracer from an earlier trace.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
 * Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
   pass.
   [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
