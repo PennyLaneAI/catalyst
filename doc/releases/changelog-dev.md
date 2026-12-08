@@ -313,6 +313,11 @@
   :math:`\pi/8` rotations. The number of :math:`\pi/8` rotations is unchanged.
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
 
+* With `ppr_basis=True` and `method="mixed-fallback"`, :func:`pennylane.transforms.gridsynth` no
+  longer emits the single-qubit Clifford Pauli product rotations of its two CY gates. This removes
+  four :math:`\pi/4` rotations per decomposed rotation.
+  [(#3572)](https://github.com/PennyLaneAI/catalyst/pull/3572)
+
 * Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
   :class:`~pennylane.PhaseShift` on the control wire when possible (or
   :class:`~pennylane.ControlledPhaseShift` for multiple controls), via an updated
