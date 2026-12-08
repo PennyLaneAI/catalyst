@@ -40,6 +40,29 @@
   [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
   [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
 
+* Mid-circuit feed-forward can now be handed to the device as data, with
+  `mcm_method="device"` under `qjit(capture=True)`, on a device that lists `"device"` among its
+  qjit `supported_mcm_methods`. The program runs once for all shots.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
+
+  - The new `delegate-feedforward` pass makes measurements return `!quantum.res` result handles,
+    turns conditions on them into `quantum.predicated` regions and `quantum.result.*` ops, and
+    marks the program with `quantum.delegate`.
+  - The program checks at load that the device provides the new "Delegated" extension table
+    (`DeviceExtensions.h`).
+  - `null.qubit` provides it.
+
+* PBC decompositions can record the rotation each gadget implements, and the compiler can check it.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
+
+  - `ppr_to_ppm` and `ppm_compilation` take `emit_gadgets=True`, which wraps each decomposed
+    rotation in a `pbc.gadget` region.
+  - The new `verify_pbc_gadgets` pass runs each gadget on a Choi state, along every measurement
+    outcome. It marks the gadget `verified` or `mismatch`, and with `strict=True` it fails on a
+    mismatch.
+  - Gadgets reach a device with the new "Gadget" extension as brackets that carry the source
+    rotation and the verdict.
+
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
   PennyLane's
@@ -1116,6 +1139,11 @@
   `Operator2`. The unused decomposition rules captured with the circuit are now removed before
   `convert-quantum-to-qecl`, which could not convert them.
   [(#3472)](https://github.com/PennyLaneAI/catalyst/pull/3472)
+
+* The postselection of a Pauli product measurement is no longer dropped. Under capture,
+  `qp.pauli_measure(postselect=...)` keeps it, as do `to-ppr` (from `quantum.measure`) and
+  `merge-ppr-ppm`, and `pbc.ppm` carries it to the device.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
 
 * Runtime functions that take a boolean argument are now declared with `zeroext` on it. Before, a
   computed `i1`, such as a negated measurement result in the condition of a conditional Pauli
