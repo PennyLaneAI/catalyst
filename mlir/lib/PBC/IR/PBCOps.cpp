@@ -46,28 +46,36 @@ using namespace catalyst::pbc;
 // PBC op canonicalizers/verifiers helper methods.
 //===----------------------------------------------------------------------===//
 
-// An unconditional identity PPR exp(-iθI) is the global phase exp(-iθ), i.e. gphase(θ).
-// Conditional ones are kept, as their phase only applies on one branch.
-template <typename OpType> bool isUnconditionalIdentityPPR(OpType op) {
-    return !op.getCondition() && llvm::all_of(op.getPauliProduct(), [](mlir::Attribute attr) {
+template <typename OpType> bool isIdentityPPR(OpType op) {
+    return llvm::all_of(op.getPauliProduct(), [](mlir::Attribute attr) {
         return llvm::cast<mlir::StringAttr>(attr).getValue() == "I";
     });
 }
 
-template <typename OpType> Value getPPRAngle(OpType op, PatternRewriter &rewriter) {
+// An identity PPR exp(-iθI) is the global phase exp(-iθ), i.e. gphase(θ). If the PPR is
+// conditional, the phase angle is θ when the condition holds and 0 otherwise.
+template <typename OpType> Value getIdentityPPRPhase(OpType op, PatternRewriter &rewriter) {
+    Location loc = op.getLoc();
+    Value angle;
     if constexpr (std::is_same_v<OpType, PPRotationArbitraryOp>) {
-        return op.getArbitraryAngle();
+        angle = op.getArbitraryAngle();
     } else {
-        double angle = llvm::numbers::pi / op.getRotationKind();
-        return arith::ConstantOp::create(rewriter, op.getLoc(), rewriter.getF64FloatAttr(angle));
+        double angleValue = llvm::numbers::pi / op.getRotationKind();
+        angle = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(angleValue));
     }
+    if (Value condition = op.getCondition()) {
+        Value zero = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(0.0));
+        angle = arith::SelectOp::create(rewriter, loc, condition, angle, zero);
+    }
+    return angle;
 }
 
 template <typename OpType> LogicalResult canonicalizePPROp(OpType op, PatternRewriter &rewriter) {
-    if (!isUnconditionalIdentityPPR(op)) {
+    if (!isIdentityPPR(op)) {
         return mlir::failure();
     }
-    catalyst::quantum::GlobalPhaseOp::create(rewriter, op.getLoc(), getPPRAngle(op, rewriter));
+    catalyst::quantum::GlobalPhaseOp::create(rewriter, op.getLoc(),
+                                             getIdentityPPRPhase(op, rewriter));
     rewriter.replaceOp(op, op.getInQubits());
     return mlir::success();
 }
@@ -172,10 +180,10 @@ LogicalResult PPRotationArbitraryOp::canonicalize(PPRotationArbitraryOp op,
 }
 
 LogicalResult RefPPRotationOp::canonicalize(RefPPRotationOp op, PatternRewriter &rewriter) {
-    if (!isUnconditionalIdentityPPR(op)) {
+    if (!isIdentityPPR(op)) {
         return mlir::failure();
     }
-    catalyst::qref::GlobalPhaseOp::create(rewriter, op.getLoc(), getPPRAngle(op, rewriter),
+    catalyst::qref::GlobalPhaseOp::create(rewriter, op.getLoc(), getIdentityPPRPhase(op, rewriter),
                                           /*adjoint=*/false, /*ctrl_qubits=*/ValueRange{},
                                           /*ctrl_values=*/ValueRange{});
     rewriter.eraseOp(op);

@@ -49,11 +49,42 @@ func.func @test_ppr_arbitrary_canonicalize_identity(%q1 : !quantum.bit, %q2 : !q
 // -----
 
 // CHECK-LABEL: @test_ppr_canonicalize_conditional_identity
+// CHECK-SAME: [[COND:%[a-z0-9]+]]: i1
 func.func @test_ppr_canonicalize_conditional_identity(%q1 : !quantum.bit, %c : i1) -> !quantum.bit {
-    // CHECK-NOT: quantum.gphase
-    // CHECK: pbc.ppr ["I"](4) {{.*}} cond(
+    // CHECK-DAG: [[PI4:%.+]] = arith.constant 0.78539816339744828 : f64
+    // CHECK-DAG: [[ZERO:%.+]] = arith.constant 0.000000e+00 : f64
+    // CHECK: [[PHASE:%.+]] = arith.select [[COND]], [[PI4]], [[ZERO]] : f64
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK-NOT: pbc.ppr
     %0 = pbc.ppr ["I"](4) %q1 cond(%c) : !quantum.bit
     return %0 : !quantum.bit
+}
+
+// -----
+
+// CHECK-LABEL: @test_ppr_arbitrary_canonicalize_conditional_identity
+// CHECK-SAME: [[ANGLE:%[a-z0-9]+]]: f64, [[COND:%[a-z0-9]+]]: i1
+func.func @test_ppr_arbitrary_canonicalize_conditional_identity(%q1 : !quantum.bit, %angle : f64, %c : i1) -> !quantum.bit {
+    // CHECK: [[ZERO:%.+]] = arith.constant 0.000000e+00 : f64
+    // CHECK: [[PHASE:%.+]] = arith.select [[COND]], [[ANGLE]], [[ZERO]] : f64
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK-NOT: pbc.ppr.arbitrary
+    %0 = pbc.ppr.arbitrary ["I"](%angle) %q1 cond(%c) : !quantum.bit
+    return %0 : !quantum.bit
+}
+
+// -----
+
+// CHECK-LABEL: @test_ref_ppr_canonicalize_conditional_identity
+// CHECK-SAME: [[COND:%[a-z0-9]+]]: i1
+func.func @test_ref_ppr_canonicalize_conditional_identity(%q1 : !qref.bit, %c : i1) {
+    // CHECK-DAG: [[PI2:%.+]] = arith.constant 1.5707963267948966 : f64
+    // CHECK-DAG: [[ZERO:%.+]] = arith.constant 0.000000e+00 : f64
+    // CHECK: [[PHASE:%.+]] = arith.select [[COND]], [[PI2]], [[ZERO]] : f64
+    // CHECK: qref.gphase([[PHASE]])
+    // CHECK-NOT: pbc.ref.ppr
+    pbc.ref.ppr ["I"](2) %q1 cond(%c)
+    return
 }
 
 // -----
