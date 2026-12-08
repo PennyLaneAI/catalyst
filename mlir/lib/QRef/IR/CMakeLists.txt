@@ -8,5 +8,6 @@ add_mlir_library(MLIRQRef
 
     DEPENDS
     MLIRQRefOpsIncGen
+    MLIRQuantumAttrDefsIncGen
     MLIRQuantumInterfacesIncGen
 )

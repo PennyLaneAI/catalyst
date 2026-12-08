@@ -162,8 +162,7 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
  * @brief Parse a graphOpId string into an OperatorNode.
  *
  * The graphOpId format is "<name>{params}{wires}{static}[uid]", where <name> already
- * carries any name-wrapped op-level modifiers produced by `defaultGetGraphOpId`, e.g.
- * "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
+ * carries any name-wrapped op-level modifiers, e.g. "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
  */
 OperatorNode parseOperator(llvm::StringRef id) {
     OperatorNode node;
@@ -174,15 +173,61 @@ OperatorNode parseOperator(llvm::StringRef id) {
     return node;
 }
 
+/// The graph node of an operator signature.
+OperatorNode getOperatorNode(OpSignatureAttr signature) {
+    return parseOperator(signature.getGraphOpId());
+}
+
+using RuleOperations = llvm::SmallVector<std::pair<OpSignatureAttr, int64_t>>;
+
+/// The operators a rule produces with their counts: the `operations` entry of its resources, a
+/// list of `[signature, count]` pairs.
+FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
+    RuleOperations result;
+
+    // A rule may list its resources by graph op id or by gate name, as a dictionary of counts.
+    if (auto ids = dyn_cast_or_null<DictionaryAttr>(resources.get("operations"))) {
+        for (NamedAttribute entry : ids) {
+            auto signature =
+                OpSignatureAttr::parseGraphOpId(resources.getContext(), entry.getName());
+            auto count = dyn_cast<IntegerAttr>(entry.getValue());
+            if (!signature || !count || count.getType().isInteger(1)) {
+                return failure();
+            }
+            result.emplace_back(signature, count.getInt());
+        }
+        return result;
+    }
+
+    auto operations = dyn_cast_or_null<ArrayAttr>(resources.get("operations"));
+    if (!operations) {
+        return failure();
+    }
+    for (Attribute entry : operations) {
+        auto pair = dyn_cast<ArrayAttr>(entry);
+        if (!pair || pair.size() != 2) {
+            return failure();
+        }
+        auto signature = dyn_cast<OpSignatureAttr>(pair[0]);
+        auto count = dyn_cast<IntegerAttr>(pair[1]);
+        if (!signature || !count || count.getType().isInteger(1)) {
+            return failure();
+        }
+        result.emplace_back(signature, count.getInt());
+    }
+    return result;
+}
+
 LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     llvm::StringRef ruleName = rule.getName();
 
     // 1. Mandatory Attribute Check (Target Gate and Resources)
-    auto targetGateAttr = rule->getAttrOfType<StringAttr>(DecompUtils::target_gate_attr_name);
+    OpSignatureAttr target = DecompUtils::getTargetSignature(rule);
     auto resourcesAttr = rule->getAttrOfType<DictionaryAttr>("resources");
-    if (!targetGateAttr) {
+    if (!target) {
         llvm::errs() << "Cannot parse decomposition rule " << ruleName
-                     << " without the `target_gate` attribute.\n";
+                     << " without an operator signature, graph op id or gate name as its "
+                        "`target_gate` attribute.\n";
         LDBG() << rule;
         return failure();
     }
@@ -204,11 +249,11 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
         return failure();
     }
 
-    // 2. Extract 'operations' dictionary from resources
-    auto operations = dyn_cast_or_null<DictionaryAttr>(resourcesAttr.get("operations"));
-    if (!operations) {
+    // 2. Extract the produced operations from resources
+    FailureOr<RuleOperations> operations = getRuleOperations(resourcesAttr);
+    if (failed(operations)) {
         llvm::errs() << "Cannot parse resource for decomposition rule " << ruleName
-                     << " without `operations` attribute.\n";
+                     << " without `operations`, a list of [signature, count] pairs.\n";
         LDBG() << rule;
         return failure();
     }
@@ -216,13 +261,10 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     // 3. Populate RuleNode
     RuleNode ruleNode;
     ruleNode.name = ruleName.str();
-    ruleNode.output = parseOperator(targetGateAttr.getValue());
+    ruleNode.output = getOperatorNode(target);
 
-    for (const auto &namedAttr : operations) {
-        if (auto intAttr = dyn_cast<IntegerAttr>(namedAttr.getValue())) {
-            ruleNode.inputs.push_back({parseOperator(namedAttr.getName().strref()),
-                                       static_cast<uint32_t>(intAttr.getInt())});
-        }
+    for (const auto &[signature, count] : *operations) {
+        ruleNode.inputs.push_back({getOperatorNode(signature), static_cast<uint32_t>(count)});
     }
 
     // 4. Add RuleNode
@@ -331,12 +373,13 @@ LogicalResult loadDecompositionRules(ModuleOp module,
 
     WalkResult walkResult = module.walk([&](mlir::func::FuncOp func) {
         if (func->hasAttr(DecompUtils::target_gate_attr_name)) {
-            // TODO: remove GOID inspection
-            llvm::StringRef targetGate =
-                func->getAttrOfType<mlir::StringAttr>(DecompUtils::target_gate_attr_name)
-                    .getValue()
-                    .take_until([](char c) { return c == '{'; }) // remove GOID data
-                    .drop_while(llvm::isDigit);                  // remove <n>C numeric prefix
+            // Fixed and excluded rules are chosen per operator name and modifiers, for any number
+            // of controls, e.g. "C(Adjoint(RX))" for "2C(Adjoint(RX))".
+            std::string targetGate;
+            if (OpSignatureAttr target = DecompUtils::getTargetSignature(func)) {
+                targetGate =
+                    llvm::StringRef(target.getModifiedName()).drop_while(llvm::isDigit).str();
+            }
 
             auto fixed = opToFixedDecompName.find(targetGate);
             auto excluded = opToExcludedDecompNames.find(targetGate);
@@ -377,62 +420,63 @@ LogicalResult loadDecompositionRules(ModuleOp module,
 }
 
 // Capture the combined closure of missing roots through Python and add it to the rule library.
-LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<std::string> opIDs,
+LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
+                                ArrayRef<OpSignatureAttr> signatures,
                                 const WeightedGateset &targetGateSet, llvm::StringRef libQPDPath,
                                 llvm::StringRef libpythonPath) {
     MLIRContext *context = module.getContext();
     SymbolTable circuitSymbols(module);
     SymbolTable librarySymbols(ruleLibrary);
 
-    llvm::StringSet<> handledOpIds;
+    llvm::StringSet<> handled;
     llvm::SmallVector<DictionaryAttr> availableRules;
-    // Add IDs from existing decomposable ops with decomposition rules
+    // Add the operators of existing decomposition rules
     // NOTE: if one decomposition rule for an op is available, a fetch for that op will not be
     // triggered. Additional rules for that op may be acquired as a result of the traversal of the
     // closure of the fetched rules.
     for (ModuleOp source : {module, ruleLibrary}) {
         source.walk([&](func::FuncOp func) {
-            if (auto target = func->getAttrOfType<StringAttr>("target_gate")) {
-                handledOpIds.insert(target.getValue());
-                auto name = func->getAttrOfType<StringAttr>("frontend_name");
-                auto resources = func->getAttrOfType<DictionaryAttr>("resources");
-                auto operations =
-                    resources ? dyn_cast_or_null<DictionaryAttr>(resources.get("operations"))
-                              : DictionaryAttr{};
-                // Incomplete identities cannot safely suppress a rule's body tracing.
-                if (!name || !operations || !llvm::all_of(operations, [](NamedAttribute entry) {
-                        auto count = dyn_cast<IntegerAttr>(entry.getValue());
-                        return count && !count.getType().isInteger(1);
-                    })) {
-                    return;
-                }
-                NamedAttrList entry;
-                entry.set("target_gate", target);
-                entry.set("frontend_name", name);
-                entry.set("resources", operations);
-                availableRules.push_back(entry.getDictionary(context));
+            OpSignatureAttr target = DecompUtils::getTargetSignature(func);
+            if (!target) {
+                return;
             }
+            handled.insert(target.getGraphOpId());
+            auto name = func->getAttrOfType<StringAttr>("frontend_name");
+            auto resources = func->getAttrOfType<DictionaryAttr>("resources");
+            // Incomplete identities cannot safely suppress a rule's body tracing.
+            FailureOr<RuleOperations> operations = failure();
+            if (resources) {
+                operations = getRuleOperations(resources);
+            }
+            if (!name || failed(operations)) {
+                return;
+            }
+            // Python identifies a rule by the graph op ids of its target and resources.
+            NamedAttrList resourceIds;
+            for (const auto &[signature, count] : *operations) {
+                resourceIds.set(signature.getGraphOpId(),
+                                IntegerAttr::get(IntegerType::get(context, 64), count));
+            }
+            NamedAttrList entry;
+            entry.set("target_gate", StringAttr::get(context, target.getGraphOpId()));
+            entry.set("frontend_name", name);
+            entry.set("resources", resourceIds.getDictionary(context));
+            availableRules.push_back(entry.getDictionary(context));
         });
     }
 
-    llvm::SmallVector<std::string> requestedIds;
-    for (const auto &opId : opIDs) {
-        if (!handledOpIds.contains(opId) && !targetGateSet.contains(parseOperator(opId))) {
-            requestedIds.push_back(opId);
+    llvm::SmallVector<OpSignatureAttr> requested;
+    for (OpSignatureAttr signature : signatures) {
+        // Rules can't be traced for a number of wires only known at run time.
+        bool dynamicWires = signature.getNumBaseWires() == kDynamicNumWires;
+        if (!dynamicWires && !handled.contains(signature.getGraphOpId()) &&
+            !targetGateSet.contains(getOperatorNode(signature))) {
+            requested.push_back(signature);
         }
     }
-    if (requestedIds.empty()) {
+    if (requested.empty()) {
         return success();
     }
-
-    // These operations supply argument metadata. Resource analysis supplies the identities,
-    // including modifiers inherited from regions and calls.
-    llvm::SmallVector<catalyst::quantum::DecomposableOp> decomposableOps;
-    module.walk([&](catalyst::quantum::DecomposableOp op) {
-        if (!DecompUtils::isInDecompRule(op)) {
-            decomposableOps.push_back(op);
-        }
-    });
 
     // Resolve Python only when gates need rules. Capture all missing roots together so shared
     // dependencies are discovered and traced once.
@@ -442,8 +486,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
 
     std::string mlirText;
     std::string errorMessage;
-    if (!pythonRuleLowering(decomposableOps, requestedIds, availableRules, mlirText,
-                            errorMessage)) {
+    if (!pythonRuleLowering(requested, availableRules, mlirText, errorMessage)) {
         return module.emitError() << "Failed to load on-demand decomposition rules: "
                                   << errorMessage;
     }
@@ -478,7 +521,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary, ArrayRef<
 /**
  * @brief Create RuleNodes for each rule available to be used in graph decomposition.
  */
-LogicalResult getRuleNodes(ModuleOp module, ArrayRef<std::string> opIDs,
+LogicalResult getRuleNodes(ModuleOp module, ArrayRef<OpSignatureAttr> signatures,
                            const WeightedGateset &targetGateSet, llvm::StringRef filename,
                            llvm::StringMap<std::string> &opToFixedDecompName,
                            llvm::StringMap<llvm::StringSet<>> &opToExcludedDecompNames,
@@ -494,7 +537,7 @@ LogicalResult getRuleNodes(ModuleOp module, ArrayRef<std::string> opIDs,
     if (!ruleLibrary) {
         ruleLibrary = ModuleOp::create(module.getLoc());
     }
-    if (failed(loadPythonDecomps(module, *ruleLibrary, opIDs, targetGateSet, libQPDPath,
+    if (failed(loadPythonDecomps(module, *ruleLibrary, signatures, targetGateSet, libQPDPath,
                                  libpythonPath))) {
         return failure();
     }
@@ -564,7 +607,8 @@ LogicalResult materializeSelectedLibraryRules(ModuleOp module, ModuleOp ruleLibr
     return success();
 }
 
-std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::string> opIDs,
+std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module,
+                                                 ArrayRef<OpSignatureAttr> signatures,
                                                  const PrepOptions &opts,
                                                  OwningOpRef<ModuleOp> &ruleLibrary) {
     LLVM_DEBUG(llvm::dbgs() << "Running GraphPrep with options:\n");
@@ -589,8 +633,8 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::
     });
 
     std::vector<OperatorNode> setOfOps;
-    for (const std::string &opID : opIDs) {
-        setOfOps.push_back(parseOperator(opID));
+    for (OpSignatureAttr signature : signatures) {
+        setOfOps.push_back(getOperatorNode(signature));
     }
 
     std::vector<RuleNode> setOfRules;
@@ -605,7 +649,7 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module, ArrayRef<std::
         return nullptr;
     }
 
-    if (failed(getRuleNodes(module, opIDs, targetGateSet, opts.bytecodeRulesFile,
+    if (failed(getRuleNodes(module, signatures, targetGateSet, opts.bytecodeRulesFile,
                             opToFixedDecompName, opToExcludedDecompNames, opts.libQPDPath,
                             opts.libpythonPath, setOfRules, ruleLibrary))) {
         return nullptr;

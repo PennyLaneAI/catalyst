@@ -2,6 +2,7 @@ add_mlir_library(MLIRQuantum
     QuantumDialect.cpp
     QuantumInterfaces.cpp
     QuantumOps.cpp
+    QuantumAttrDefs.cpp
 
     ADDITIONAL_HEADER_DIRS
     ${PROJECT_SOURCE_DIR}/include/Quantum
@@ -14,6 +15,7 @@ add_mlir_library(MLIRQuantum
     MLIRQRefOpsIncGen
 
     LINK_LIBS PRIVATE
+    MLIRAsmParser
     MLIRMBQC
     MLIRPBC
     MLIRQRef

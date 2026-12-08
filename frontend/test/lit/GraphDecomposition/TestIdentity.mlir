@@ -51,7 +51,7 @@ module @test_module {
         return
     }
 
-    func.func private @false_decomp(%q : !quantum.bit) -> !quantum.bit attributes {target_gate="testHadamard{}{wires:1}{}", frontend_name = "false_decomp"} {
+    func.func private @false_decomp(%q : !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_signature<"testHadamard", wires = [wires: 1]>, frontend_name = "false_decomp"} {
         %qout = quantum.custom "testPauliX"() %q : !quantum.bit
         return %qout : !quantum.bit
     }

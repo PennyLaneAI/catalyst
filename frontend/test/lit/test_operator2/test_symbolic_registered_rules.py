@@ -64,16 +64,16 @@ def test_registered_self_adjoint_rule_targets_the_adjoint_op():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "Adjoint(NoParams){}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},
+                        "adjoint": True,
                     }
                 ]
             )
         )
 
-    # CHECK-DAG: func.func private @__builtin_self_adjoint{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>){{.*}}"NoParams{}{reg:2}{}" = 1 : i64{{.*}}target_gate = "Adjoint(NoParams){}{reg:2}{}"
+    # CHECK-DAG: func.func private @__builtin_self_adjoint{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>){{.*}}[#quantum.op_signature<"NoParams", wires = [reg: 2]>, 1]{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
 
 
 test_registered_self_adjoint_rule_targets_the_adjoint_op()
@@ -96,17 +96,17 @@ def test_registered_symbolic_rule_accepts_mcm():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "Adjoint(NoParams){}{reg:1}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 1},
                         "static_data": {},
+                        "adjoint": True,
                     }
                 ]
             )
         )
 
     # CHECK-LABEL: func.func private @__builtin_rule_with_mcm{{(_[0-9]+)?}}
-    # CHECK-SAME: target_gate = "Adjoint(NoParams){}{reg:1}{}"
+    # CHECK-SAME: target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], adjoint>
 
 
 test_registered_symbolic_rule_accepts_mcm()
@@ -135,17 +135,17 @@ def test_registered_control_rule_targets_the_controlled_op():
                 [
                     {
                         "op_name": "NoParams",
-                        "op_id": "2C(NoParams){}{reg:2}{}",
                         "dynamic_shape": {},
                         "wire_lens": {"reg": 2},
                         "static_data": {},
+                        "num_ctrls": 2,
                     }
                 ]
             )
         )
 
-    # CHECK-DAG: func.func private @__builtin_controlled{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<2xi64>, %arg3: tensor<2xi1>){{.*}}target_gate = "2C(NoParams){}{reg:2}{}"
-    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}"2C(SingleParam){x:[tensor<f64>]}{reg:2}{}" = 1 : i64{{.*}}target_gate = "2C(NoParams){}{reg:2}{}"
+    # CHECK-DAG: func.func private @__builtin_controlled{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<2xi64>, %arg3: tensor<2xi1>){{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], ctrls = 2>
+    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}[#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2], ctrls = 2>, 1]{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], ctrls = 2>
 
 
 test_registered_control_rule_targets_the_controlled_op()

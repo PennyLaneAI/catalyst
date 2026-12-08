@@ -48,4 +48,4 @@ func.func @circuit(%theta: f64) attributes {quantum.node} {
   return
 }
 
-// CHECK: target_gate = "PCPhase{phi:[f64]}{wires:2}{dim = 2 : i64}"
+// CHECK: target_gate = #quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}>

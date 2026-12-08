@@ -214,31 +214,19 @@ def DecomposableOp : OpInterface<"DecomposableOp"> {
             "mlir::DictionaryAttr", "getStaticData"
         >,
         InterfaceMethod<
-            "Return a string representation of any additional data an operator may need to provide"
-            " for uniqueness (ex. UID), or emptystring if not applicable.",
-            "std::string", "getExtraData", (ins), [{}], [{ return ""; }]
+            "Return the unique ID that summarizes the operator's non-lowerable arguments, if any.",
+            "std::optional<uint64_t>", "getSignatureUID", (ins), [{}], [{ return std::nullopt; }]
         >,
         InterfaceMethod<
-            "Return the operation's ID for use with the graph. "
-            "This should be computed by the following convention:\n"
-            "```\n"
-            "name + {map params to list of types} + {map wire args to number of wires} + {static data} + [extra data]\n"
-            "```\n"
-            "Note that extra data is currently specific to `OperatorOp`s, and should only appear when present."
-            "Each of these maps should be sorted lexicographically by key."
-            "The static data map is spelled by MLIR's attribute printer, which the frontend also "
-            "depends on identical id generation."
+            "Return the operator signature of this operation, with its own modifiers. "
             "In general, this should be computed by the default here and not overridden.",
-            "std::string", "getGraphOpId", (ins), [{}], [{ return ::catalyst::quantum::defaultGetGraphOpId($_op.getOperation()); }]
+            "::catalyst::quantum::OpSignatureAttr", "getSignature", (ins), [{}],
+            [{ return ::catalyst::quantum::defaultGetSignature($_op.getOperation()); }]
         >,
         InterfaceMethod<
-            "Obtains the operation's ID in the same format as getGraphOpId, but with modifiers applied. "
-            "the actual modifiers attributes of the operation are disregarded, and the ID is computed based on the base operator id and explicit modifiers.",
-            "std::string", "getGraphOpIdExplicitModifiers",
-            (ins "bool":$is_adjoint, "unsigned":$num_control_qubits,
-                 "unsigned":$num_work_wires, "bool":$is_borrowed), [{}],
-            [{ return ::catalyst::quantum::defaultGetGraphOpIdExplicitModifiers(
-                   $_op.getOperation(), is_adjoint, num_control_qubits, num_work_wires, is_borrowed); }]
+            "Return the operation's ID for use with the graph, printed from its signature.",
+            "std::string", "getGraphOpId", (ins), [{}],
+            [{ return $_op.getSignature().getGraphOpId(); }]
         >
     ];
 }

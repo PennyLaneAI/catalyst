@@ -23,6 +23,7 @@
 #include "mlir/IR/Types.h"
 
 #include "Catalyst/Analysis/ResourceInterfaces.h"
+#include "Quantum/IR/QuantumAttrDefs.h"
 
 //===----------------------------------------------------------------------===//
 // QRef interface declarations.
@@ -31,13 +32,10 @@
 namespace catalyst {
 namespace qref {
 
-/// The dynamic parameter arguments of a DecomposableOp, in operand order.
-using DynamicShape = llvm::SmallVector<std::pair<std::string, llvm::SmallVector<mlir::Type>>>;
+using quantum::DynamicShape;
+using quantum::WireLens;
 
-/// Named wire-group lengths, excluding control wires. OperatorOp follows qubit_map order.
-using WireLens = llvm::SmallVector<std::pair<std::string, size_t>>;
-
-std::string defaultGetGraphOpId(mlir::Operation *op);
+quantum::OpSignatureAttr defaultGetSignature(mlir::Operation *op);
 
 } // namespace qref
 } // namespace catalyst

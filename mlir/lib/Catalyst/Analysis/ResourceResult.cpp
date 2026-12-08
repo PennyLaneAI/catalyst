@@ -20,6 +20,9 @@
 #include <utility>
 
 #include "llvm/ADT/Hashing.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
@@ -69,11 +72,12 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
     }
 
     mergeStringMap(measurements, other.measurements, method);
-    mergeStringMap(detailedOperations, other.detailedOperations, method);
-
-    for (const auto &opId : other.observedGraphOpIds) {
-        observedGraphOpIds.insert(opId.getKey());
+    for (const auto &[signature, count] : other.detailedOperations) {
+        auto &slot = detailedOperations[signature];
+        slot = applyMerge(slot, count, method);
     }
+
+    observedSignatures.insert_range(other.observedSignatures);
     for (const auto &[ctx, name] : other.modifierContexts) {
         modifierContexts.emplace(ctx, name);
     }
@@ -119,7 +123,7 @@ void ResourceResult::multiplyBy(double scalar) {
     }
 
     for (auto &entry : detailedOperations) {
-        entry.getValue() *= scalar;
+        entry.second *= scalar;
     }
 
     for (auto &entry : classicalInstructions) {
@@ -237,8 +241,8 @@ llvm::json::Object ResourceResult::toJson() const {
 
     // Detail operations
     llvm::json::Object detailedOperationsObject;
-    for (const auto &entry : detailedOperations) {
-        detailedOperationsObject[entry.getKey()] = countToJson(entry.getValue());
+    for (const auto &[signature, count] : detailedOperations) {
+        detailedOperationsObject[signature.getGraphOpId()] = countToJson(count);
     }
     if (collectDetailedOperations) {
         funcObj["quantum_operations_detailed"] = std::move(detailedOperationsObject);
@@ -251,7 +255,7 @@ llvm::json::Object ResourceResult::toJson() const {
  * @brief Build a DictionaryAttr from a ResourceResult for annotating functions.
  *
  * The structure of the DictionaryAttr will mirror the JSON output,
- * but with MLIR attributes.
+ * but with MLIR attributes. Operations are listed as [signature, count] pairs.
  *
  * Note that this is a simplified version of the ResourceResult
  * only including operations, measurements, and num_qubits,
@@ -269,16 +273,21 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
     assert(result.collectDetailedOperations && "detailedOperations should be collected");
 
     SmallVector<NamedAttribute> entries;
-    // operations
-    SmallVector<NamedAttribute> opsEntries;
-    for (const auto &opEntry : result.detailedOperations) {
-        llvm::StringRef opName = opEntry.getKey();
-        int64_t count = static_cast<int64_t>(std::llround(opEntry.getValue()));
-        opsEntries.push_back(NamedAttribute(StringAttr::get(ctx, opName),
-                                            IntegerAttr::get(IntegerType::get(ctx, 64), count)));
+    // operations, in graph op id order
+    SmallVector<std::pair<std::string, Attribute>> opsByGraphOpId;
+    for (const auto &[signature, count] : result.detailedOperations) {
+        auto countAttr =
+            IntegerAttr::get(IntegerType::get(ctx, 64), static_cast<int64_t>(std::llround(count)));
+        opsByGraphOpId.emplace_back(signature.getGraphOpId(),
+                                    ArrayAttr::get(ctx, {signature, countAttr}));
+    }
+    llvm::sort(opsByGraphOpId, llvm::less_first());
+    SmallVector<Attribute> opsEntries;
+    for (const auto &entry : opsByGraphOpId) {
+        opsEntries.push_back(entry.second);
     }
     entries.push_back(
-        NamedAttribute(StringAttr::get(ctx, "operations"), DictionaryAttr::get(ctx, opsEntries)));
+        NamedAttribute(StringAttr::get(ctx, "operations"), ArrayAttr::get(ctx, opsEntries)));
 
     // measurements
     SmallVector<NamedAttribute> measEntries;

@@ -396,6 +396,69 @@ llvm::StringRef RefSelectPPMeasurementOp::getResourceDetailedName() {
                                                      getPauliProduct_0(), getPauliProduct_1());
 }
 
+static std::string getPauliWord(ArrayAttr pauliProduct) {
+    std::string word;
+    for (Attribute attr : pauliProduct) {
+        word += cast<StringAttr>(attr).getValue();
+    }
+    return word;
+}
+
+static DictionaryAttr getInitStateStaticData(MLIRContext *ctx, LogicalInitKind initState) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(builder.getNamedAttr(
+        "init_state", builder.getStringAttr(stringifyLogicalInitKind(initState))));
+}
+
+static DictionaryAttr getPauliProductStaticData(MLIRContext *ctx, ArrayAttr pauliProduct) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(
+        builder.getNamedAttr("pauli_word", builder.getStringAttr(getPauliWord(pauliProduct))));
+}
+
+static DictionaryAttr getSelectPauliProductStaticData(MLIRContext *ctx, ArrayAttr pauliProduct0,
+                                                      ArrayAttr pauliProduct1) {
+    Builder builder(ctx);
+    return builder.getDictionaryAttr(
+        {builder.getNamedAttr("pauli_word_0", builder.getStringAttr(getPauliWord(pauliProduct0))),
+         builder.getNamedAttr("pauli_word_1", builder.getStringAttr(getPauliWord(pauliProduct1)))});
+}
+
+DictionaryAttr PrepareStateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
+}
+DictionaryAttr FabricateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
+}
+DictionaryAttr PPRotationOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
+}
+DictionaryAttr PPRotationArbitraryOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
+}
+DictionaryAttr PPMeasurementOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
+}
+DictionaryAttr SelectPPMeasurementOp::getResourceStaticData() {
+    return getSelectPauliProductStaticData(getContext(), getPauliProduct_0(), getPauliProduct_1());
+}
+
+DictionaryAttr RefPrepareStateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
+}
+DictionaryAttr RefFabricateOp::getResourceStaticData() {
+    return getInitStateStaticData(getContext(), getInitState());
+}
+DictionaryAttr RefPPRotationOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
+}
+DictionaryAttr RefPPMeasurementOp::getResourceStaticData() {
+    return getPauliProductStaticData(getContext(), getPauliProduct());
+}
+DictionaryAttr RefSelectPPMeasurementOp::getResourceStaticData() {
+    return getSelectPauliProductStaticData(getContext(), getPauliProduct_0(), getPauliProduct_1());
+}
+
 // TODO: Once PBC's interface is improved, we can remove these implementation
 // and only implement one in the interface definition.
 uint64_t PrepareStateOp::getResourceNumQubits() { return 0; }

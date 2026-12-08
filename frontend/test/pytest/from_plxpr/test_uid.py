@@ -285,4 +285,7 @@ class TestGenerateUID:
             assert graph_op_id.uid == base_uid
             assert graph_op_id.getGraphOpId() == f"{name}[{base_uid}]"
             # The modifiers peel away to leave one shared base identity.
-            assert graph_op_id.getBaseGraphOpId() == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"
+            assert (
+                graph_op_id.signature().base.graph_op_id
+                == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"
+            )

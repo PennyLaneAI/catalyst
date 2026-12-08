@@ -51,7 +51,7 @@ func.func @circuit() {
 // Exclusions match frontend names even when the symbol has been renamed.
 // KEEP-LABEL: func.func private @renamed_y_to_ry
 // KEEP-SAME: frontend_name = "y_to_ry"
-func.func private @renamed_y_to_ry(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate="testY{}{wires:1}{}", resources = { operations = {"testRY{0:[f64]}{wires:1}{}"=1}}, frontend_name = "y_to_ry"} {
+func.func private @renamed_y_to_ry(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_signature<"testY", wires = [wires: 1]>, resources = { operations = [[#quantum.op_signature<"testRY", params = [0: f64], wires = [wires: 1]>, 1]]}, frontend_name = "y_to_ry"} {
     %pi = arith.constant 3.14 : f64
     %negpiby2 = arith.constant -1.57 : f64
     %q1 = quantum.custom "testRY"(%pi) %q0 : !quantum.bit
@@ -59,7 +59,7 @@ func.func private @renamed_y_to_ry(%q0 : !quantum.bit) -> !quantum.bit attribute
 }
 
 // KEEP-LABEL: func.func private @y_to_x_z
-func.func private @y_to_x_z(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate="testY{}{wires:1}{}", resources = { operations = {"testX{}{wires:1}{}"=1, "testZ{}{wires:1}{}"=1}}, frontend_name = "y_to_x_z"} {
+func.func private @y_to_x_z(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_signature<"testY", wires = [wires: 1]>, resources = { operations = [[#quantum.op_signature<"testX", wires = [wires: 1]>, 1], [#quantum.op_signature<"testZ", wires = [wires: 1]>, 1]]}, frontend_name = "y_to_x_z"} {
     %q1 = quantum.custom "testX"() %q0 : !quantum.bit
     %q2 = quantum.custom "testZ"() %q1 : !quantum.bit
     return %q2 : !quantum.bit

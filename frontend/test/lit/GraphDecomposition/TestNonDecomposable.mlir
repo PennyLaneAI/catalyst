@@ -28,8 +28,8 @@ func.func @circuit() {
 
 // A decomposition rule that should not be attempted to be decomposed
 func.func private @sample_measurement_rule(%q: !quantum.bit) -> (!quantum.bit) attributes {
-    target_gate = "SampleMeasurement{}{wires:1}{}",
-    resources = {operations = {"testGate{}{wires:1}{}" = 1 : i64}}
+    target_gate = #quantum.op_signature<"SampleMeasurement", wires = [wires: 1]>,
+    resources = {operations = [[#quantum.op_signature<"testGate", wires = [wires: 1]>, 1]]}
 } {
     %0 = quantum.custom "testGate"() %q : !quantum.bit
     return %0 : !quantum.bit

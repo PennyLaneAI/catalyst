@@ -21,7 +21,7 @@ import pennylane2 as qp
 from jax.extend.core import ClosedJaxpr
 from pennylane2.core.operator import abstractify
 
-from catalyst.decomposition.graph_op_id import GraphOpID
+from catalyst.decomposition.graph_op_id import GraphOpID, OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.type_utils import SerializedGraphOpID
 
@@ -50,14 +50,25 @@ class RuleIdentity:
             sorted(self.resources)
         ), "RuleIdentity resources must be sorted for correctness."
 
+    @classmethod
+    def of(
+        cls, target_gate: OpSignature, frontend_name: str, resources: dict[OpSignature, int]
+    ) -> "RuleIdentity":
+        """Identify a rule by the graph op ids of its target and resources."""
+        return cls(
+            target_gate.graph_op_id,
+            frontend_name,
+            tuple(sorted((signature.graph_op_id, count) for signature, count in resources.items())),
+        )
+
 
 @dataclass(frozen=True)
 class OpDecompRequest:
     """Dataclass with information needed to discover decomposition rules for one operator (variant).
 
     Attributes:
-        base_id: Canonical GraphOpID of the unmodified base operator. Used as the traversal key and
-            as the starting point for adjoint/control target IDs. Intentionally excludes modifiers.
+        base: Signature of the unmodified base operator. Used as the traversal key and as the
+            starting point for adjoint/control targets. Intentionally excludes modifiers.
         op_name: Frontend operator name used to query PennyLane's decomposition registry.
         op_cls: Concrete Operator class used for registry lookup and to rebuild the base for
             registered symbolic rules.
@@ -74,7 +85,7 @@ class OpDecompRequest:
             adjoint and control transform regions around it.
     """
 
-    base_id: SerializedGraphOpID
+    base: OpSignature
     op_name: str
     op_cls: type | None
     dynamic_shape: dict
@@ -108,7 +119,7 @@ class OpDecompRequest:
             name: getattr(base, name) for name in (*base.compilable_argnames, *base.static_argnames)
         }
         return cls(
-            base_id=graph_op_id.getBaseGraphOpId(),
+            base=graph_op_id.signature().base,
             op_name=graph_op_id.get_operator_name(),
             op_cls=type(base),
             dynamic_shape={
@@ -135,23 +146,21 @@ class TracedRule:
         prepared_rule_fn: Adapted rule callable retained for naming and lowering the function.
         closed_jaxpr: Converted Catalyst JAXPR containing the rule body, or an empty JAXPR
             retaining only its signature when body compilation is skipped.
-        target_gate: Full GraphOpID of the operation decomposed by the rule.
-        resources: GraphOpID-to-multiplicity mapping produced by the rule.
+        target_gate: Signature of the operation decomposed by the rule, with its modifiers.
+        resources: Signatures of the operations produced by the rule, with their multiplicities.
         frontend_name: PennyLane rule name used for fixed and alternative rule selection.
     """
 
     prepared_rule_fn: Callable[..., None]
     closed_jaxpr: ClosedJaxpr
-    target_gate: SerializedGraphOpID
-    resources: dict[SerializedGraphOpID, int]
+    target_gate: OpSignature
+    resources: dict[OpSignature, int]
     frontend_name: str
 
     @property
     def identifier(self) -> RuleIdentity:
         """Rule identifier for deduplication."""
-        return RuleIdentity(
-            self.target_gate, self.frontend_name, tuple(sorted(self.resources.items()))
-        )
+        return RuleIdentity.of(self.target_gate, self.frontend_name, self.resources)
 
 
 @dataclass
@@ -159,12 +168,12 @@ class DecompositionScope:
     """A context to collect decomposition requests and the resulting traced rules.
 
     Attributes:
-        roots: Map of (base) GraphOpID to a request object and observed modifier states.
+        roots: Map of base signatures to a request object and observed modifier states.
         definitions: Map of rule identifiers to traced rules, in first-seen order.
         estimate_decomps: Whether to prepare rules for resource estimation without tracing bodies.
     """
 
-    roots: dict[SerializedGraphOpID, tuple[OpDecompRequest, set[ModifierState]]] = field(
+    roots: dict[OpSignature, tuple[OpDecompRequest, set[ModifierState]]] = field(
         default_factory=dict
     )
     definitions: dict[RuleIdentity, TracedRule] = field(default_factory=dict)
@@ -172,9 +181,9 @@ class DecompositionScope:
 
     def record_root(self, request: OpDecompRequest) -> None:
         """Record root nodes for later decomp rule capture, which are explored recursively."""
-        previous = self.roots.get(request.base_id)
+        previous = self.roots.get(request.base)
         if previous is None:
-            self.roots[request.base_id] = (request, {request.modifier_state})
+            self.roots[request.base] = (request, {request.modifier_state})
         else:
             previous[1].add(request.modifier_state)
 

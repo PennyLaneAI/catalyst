@@ -32,6 +32,7 @@
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
+#include "Quantum/IR/QuantumInterfaces.h"
 #include "Quantum/Transforms/Passes.h"
 
 #include "DGBuilder.hpp"
@@ -59,16 +60,14 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/true);
         llvm::StringRef entryFuncName = analysis.getEntryFunc();
 
-        std::vector<std::string> opIDs;
+        llvm::SmallVector<OpSignatureAttr> signatures;
         if (const catalyst::ResourceResult *flat = analysis.getFlattenedResource(entryFuncName)) {
-            for (const auto &opID : flat->observedGraphOpIds) {
-                opIDs.push_back(opID.getKey().str());
-            }
+            signatures.append(flat->observedSignatures.begin(), flat->observedSignatures.end());
         }
 
         OwningOpRef<ModuleOp> ruleLibrary;
         std::unique_ptr<DecompositionGraph> graph =
-            GraphPrep::prepareGraph(module, opIDs,
+            GraphPrep::prepareGraph(module, signatures,
                                     {
                                         .targetGateSetOption = targetGateSetOption,
                                         .fixedDecompsOption = fixedDecompsOption,
@@ -89,11 +88,22 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
             showSolution(solution);
         }
 
+        // Operations outside the decomposition graph are reported under their detailed names,
+        // e.g. `PPR-pi/4[X,Z]`, by their unmodified signature.
+        llvm::DenseMap<OpSignatureAttr, llvm::StringRef> detailedNames;
+        module.walk([&](ResourceQuantumOpInterface op) {
+            if (!isa<DecomposableOp>(op.getOperation())) {
+                detailedNames.try_emplace(op.getResourceSignature().getBase(),
+                                          op.getResourceDetailedName());
+            }
+        });
+
         const auto &results = analysis.getResults();
 
         llvm::StringMap<ResourceResult> estimates;
         for (const auto &funcEntry : results) {
-            estimates[funcEntry.getKey()] = estimateResources(funcEntry.getValue(), solution);
+            estimates[funcEntry.getKey()] =
+                estimateResources(funcEntry.getValue(), solution, detailedNames);
         }
 
         if (outputJson) {
@@ -109,8 +119,9 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
   private:
     /// Replace each op in a function's resources `result` with the basis gates of its chosen
     /// decomposition rule, scaled by the op's count.
-    static ResourceResult estimateResources(const ResourceResult &result,
-                                            const GraphResult &solution) {
+    static ResourceResult
+    estimateResources(const ResourceResult &result, const GraphResult &solution,
+                      const llvm::DenseMap<OpSignatureAttr, llvm::StringRef> &detailedNames) {
         ResourceResult estimate;
         estimate.measurements = result.measurements;
         estimate.classicalInstructions = result.classicalInstructions;
@@ -124,18 +135,15 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         estimate.hasDynLoop = result.hasDynLoop;
         estimate.autoQubitManagement = result.autoQubitManagement;
 
-        // Decomposable gates are keyed by their graph op id (GOID).
-        for (const auto &opEntry : result.detailedOperations) {
+        for (const auto &[signature, scale] : result.detailedOperations) {
             OperatorNode operatorNode;
-            std::string goid = opEntry.getKey().str();
-            double scale = opEntry.getValue();
-            operatorNode.id = goid;
+            operatorNode.id = signature.getGraphOpId();
 
             auto graphOp = solution.find(operatorNode);
             if (graphOp == solution.end()) {
-                // this case should not happen, because the graph should be complete
                 // Not a graph operator (e.g. a mid-circuit measurement): count the op itself.
-                estimate.operations[goid][{-1, -1}] += scale;
+                llvm::StringRef name = detailedNames.lookup(signature.getBase());
+                estimate.operations[name.empty() ? operatorNode.id : name.str()][{-1, -1}] += scale;
                 continue;
             }
             for (const auto &[basisOp, count] : graphOp->second.basisCounts) {

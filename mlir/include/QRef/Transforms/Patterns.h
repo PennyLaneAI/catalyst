@@ -14,11 +14,12 @@
 
 #pragma once
 
-#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/AllocatorBase.h"
 #include "mlir/Conversion/LLVMCommon/TypeConverter.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
@@ -28,8 +29,8 @@ namespace catalyst {
 namespace qref {
 
 void populateDecomposeLoweringPatterns(mlir::RewritePatternSet &,
-                                       const llvm::StringMap<mlir::func::FuncOp> &, bool,
-                                       const llvm::StringSet<llvm::MallocAllocator> &,
+                                       const llvm::DenseMap<mlir::Attribute, mlir::func::FuncOp> &,
+                                       bool, const llvm::StringSet<llvm::MallocAllocator> &,
                                        mlir::SymbolTable &);
 
 } // namespace qref

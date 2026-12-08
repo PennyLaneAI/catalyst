@@ -72,10 +72,10 @@ def test_one_rule():
         # CHECK-LABEL: func.func public @one_gate()
         # CHECK: qref.operator "NoParams"
         # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-        # CHECK-SAME:   resources = {operations = {
-        # CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:2}{}" = 1 : i64,
-        # CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 2 : i64
-        # CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+        # CHECK-SAME:   resources = {operations = [
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>, 1],
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 2]
+        # CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
         test_one_gate()
 
         def test_multiple_gates_same_id():
@@ -97,10 +97,10 @@ def test_one_rule():
         # CHECK: qref.operator "NoParams"
         # CHECK: qref.operator "NoParams"
         # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-        # CHECK-SAME:   resources = {operations = {
-        # CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:2}{}" = 1 : i64,
-        # CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 2 : i64
-        # CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+        # CHECK-SAME:   resources = {operations = [
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>, 1],
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 2]
+        # CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
         # CHECK-NOT: func.func private @__builtin_rule{{(_[0-9]+)?}}
         test_multiple_gates_same_id()
 
@@ -123,15 +123,15 @@ def test_one_rule():
         # CHECK: qref.operator "NoParams"
         # CHECK: qref.operator "NoParams"
         # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-        # CHECK-SAME:   resources = {operations = {
-        # CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:2}{}" = 1 : i64,
-        # CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 2 : i64
-        # CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+        # CHECK-SAME:   resources = {operations = [
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>, 1],
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 2]
+        # CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
         # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-        # CHECK-SAME:   resources = {operations = {
-        # CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:2}{}" = 1 : i64,
-        # CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 2 : i64
-        # CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+        # CHECK-SAME:   resources = {operations = [
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 2]>, 1],
+        # CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 2]
+        # CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
         test_multiple_gates_different_ids()
 
 
@@ -176,24 +176,24 @@ def test_multiple_rules_same_gate():
 # CHECK: qref.operator "NoParams"
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_rule1{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 # CHECK: func.func private @__builtin_rule2{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 #
-# CHECK-NOT: func.func private @__builtin_rule1{{(_[0-9]+)?}}{{.*}}target_gate = "NoParams{}{reg:2}{}"
+# CHECK-NOT: func.func private @__builtin_rule1{{(_[0-9]+)?}}{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 #
 # CHECK: func.func private @__builtin_rule1{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:2}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: func.func private @__builtin_rule2{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<2xf64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<2xf64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 test_multiple_rules_same_gate()
 
 
@@ -229,13 +229,13 @@ def test_multiple_rules_chained():
 # CHECK-LABEL: func.func public @chained_rule()
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_rule1{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 # CHECK: func.func private @__builtin_rule2{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64
-# CHECK-SAME:   target_gate = "SingleParam{x:[tensor<f64>]}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>
 test_multiple_rules_chained()
 
 
@@ -282,17 +282,17 @@ def test_multiple_rules_chained_and_branch():
 # CHECK-LABEL: func.func public @chained_branched()
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_ruleAB{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 # CHECK: func.func private @__builtin_ruleBC{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64
-# CHECK-SAME:   target_gate = "SingleParam{x:[tensor<f64>]}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>
 # CHECK: func.func private @__builtin_ruleBD{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "CompilableData{}{wires:1}{a = \22alpha\22, b = \22beta\22, thing = \22stuff\22}" = 1 : i64
-# CHECK-SAME:   target_gate = "SingleParam{x:[tensor<f64>]}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "alpha", b = "beta", thing = "stuff"}>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>
 test_multiple_rules_chained_and_branch()
 
 
@@ -339,21 +339,21 @@ def test_with_cycles():
 # CHECK-LABEL: func.func public @cycle()
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_ruleAB{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>
 # CHECK: func.func private @__builtin_ruleAB{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: func.func private @__builtin_ruleBC{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64
-# CHECK-SAME:   target_gate = "SingleParam{x:[tensor<f64>]}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>
 # CHECK: func.func private @__builtin_ruleCA{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParams{}{reg:2}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 2]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>
 test_with_cycles()
 
 
@@ -420,9 +420,9 @@ def test_to_multiple_full_args_op():
 # CHECK-LABEL: func.func public @to_full_args()
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[[[uid:[0-9]+]]]" = 2 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"MultipleFullArgs", params = [angles1: tensor<f64>, angles2: tensor<2xf64>], wires = [hwires1: 2, hwires2: 1, op1: 1, op2: 1, reg1: 1, reg2: 2], uid = [[uid:[0-9]+]]>, 2]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: qref.operator "MultipleFullArgs"
 # CHECK-NEXT:  UID([[uid]]
 # CHECK-NEXT:  param_map = {angles1 = [0], angles2 = [1]} qubit_map = {hwires1 = [5, 6], hwires2 = [7], op1 = [3], op2 = [4], reg1 = [0], reg2 = [1, 2]}
@@ -478,9 +478,9 @@ def test_from_multiple_full_args_op():
 # CHECK-SAME:  qubit_map = {hwires1 = [4, 5], hwires2 = [6], op1 = [2], op2 = [3], reg1 = [0], reg2 = [1]}
 #
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParams{}{reg:1}{}" = 2 : i64
-# CHECK-SAME:   target_gate = "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<f64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:1}{}[[[uid]]]"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 1]>, 2]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"MultipleFullArgs", params = [angles1: tensor<f64>, angles2: tensor<f64>], wires = [hwires1: 2, hwires2: 1, op1: 1, op2: 1, reg1: 1, reg2: 1], uid = [[uid]]>
 test_from_multiple_full_args_op()
 
 
@@ -511,9 +511,9 @@ def test_to_custom_op():
 # CHECK-LABEL: func.func public @to_custom()
 # CHECK: qref.operator "NoParams"
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParamCustomOp{0:[f64]}{wires:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "NoParams{}{reg:3}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParamCustomOp", params = [0: f64], wires = [wires: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 3]>
 # CHECK: qref.custom "SingleParamCustomOp"
 test_to_custom_op()
 
@@ -545,9 +545,9 @@ def test_from_custom_op():
 # CHECK-LABEL: func.func public @from_custom()
 # CHECK: qref.custom "SingleParamCustomOp"
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "NoParams{}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "SingleParamCustomOp{0:[f64]}{wires:2}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"NoParams", wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"SingleParamCustomOp", params = [0: f64], wires = [wires: 2]>
 # CHECK: qref.operator "NoParams"
 test_from_custom_op()
 
@@ -574,10 +574,10 @@ def test_basis_rotation_decomposition():
 
     # CHECK-LABEL: test_basis_rotation_complex_valued
     # CHECK: func.func private @__builtin_complex{{(_[0-9]+)?}}
-    # CHECK-SAME: resources = {operations = {
-    # CHECK-SAME: "PhaseShift{0:[f64]}{wires:1}{}" = 3 : i64
-    # CHECK-SAME: "SingleExcitation{0:[f64]}{wires:2}{}" = 1 : i64
-    # CHECK-SAME: target_gate = "BasisRotation{unitary_matrix:[tensor<2x2xcomplex<f64>>]}{wires:2}{check = false}"
+    # CHECK-SAME: resources = {operations = [
+    # CHECK-SAME: [#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 3]
+    # CHECK-SAME: [#quantum.op_signature<"SingleExcitation", params = [0: f64], wires = [wires: 2]>, 1]
+    # CHECK-SAME: target_gate = #quantum.op_signature<"BasisRotation", params = [unitary_matrix: tensor<2x2xcomplex<f64>>], wires = [wires: 2], static = {check = false}>
     test_basis_rotation_complex_valued()
 
     def test_basis_rotation_real_valued():
@@ -597,10 +597,10 @@ def test_basis_rotation_decomposition():
 
     # CHECK-LABEL: test_basis_rotation_real_valued
     # CHECK: func.func private @__builtin_real{{(_[0-9]+)?}}
-    # CHECK-SAME: resources = {operations = {
-    # CHECK-SAME: "PauliZ{}{wires:1}{}" = 1 : i64
-    # CHECK-SAME: "SingleExcitation{0:[f64]}{wires:2}{}" = 1 : i64
-    # CHECK-SAME: target_gate = "BasisRotation{unitary_matrix:[tensor<2x2xf64>]}{wires:2}{check = false}"
+    # CHECK-SAME: resources = {operations = [
+    # CHECK-SAME: [#quantum.op_signature<"PauliZ", wires = [wires: 1]>, 1]
+    # CHECK-SAME: [#quantum.op_signature<"SingleExcitation", params = [0: f64], wires = [wires: 2]>, 1]
+    # CHECK-SAME: target_gate = #quantum.op_signature<"BasisRotation", params = [unitary_matrix: tensor<2x2xf64>], wires = [wires: 2], static = {check = false}>
     test_basis_rotation_real_valued()
 
     def _compile_parent(U):
@@ -634,15 +634,15 @@ def test_basis_rotation_decomposition():
         print(_compile_parent(jnp.array([[0.76484219, 0.64421769], [0.64421769, -0.76484219]])))
 
     # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-    # CHECK-SAME: resources = {operations = {
-    # CHECK-SAME: "BasisRotation{unitary_matrix:[tensor<2x2xf64>]}{wires:2}{check = false}" = 1 : i64
-    # CHECK-SAME: target_gate = "TestQubitUnitary{matrix:[tensor<2x2xf64>]}{wires:2}{}"
+    # CHECK-SAME: resources = {operations = [
+    # CHECK-SAME: [#quantum.op_signature<"BasisRotation", params = [unitary_matrix: tensor<2x2xf64>], wires = [wires: 2], static = {check = false}>, 1]
+    # CHECK-SAME: target_gate = #quantum.op_signature<"TestQubitUnitary", params = [matrix: tensor<2x2xf64>], wires = [wires: 2]>
     # CHECK: qref.operator "BasisRotation"(
     # CHECK-SAME: tensor<2x2xf64>
     # CHECK: func.func private @__builtin_real{{(_[0-9]+)?}}
-    # CHECK-SAME: "PauliZ{}{wires:1}{}" = 1 : i64
-    # CHECK-SAME: "SingleExcitation{0:[f64]}{wires:2}{}" = 1 : i64
-    # CHECK-SAME: target_gate = "BasisRotation{unitary_matrix:[tensor<2x2xf64>]}{wires:2}{check = false}"
+    # CHECK-SAME: [#quantum.op_signature<"PauliZ", wires = [wires: 1]>, 1]
+    # CHECK-SAME: [#quantum.op_signature<"SingleExcitation", params = [0: f64], wires = [wires: 2]>, 1]
+    # CHECK-SAME: target_gate = #quantum.op_signature<"BasisRotation", params = [unitary_matrix: tensor<2x2xf64>], wires = [wires: 2], static = {check = false}>
     test_real_op_that_decomposes_to_basis_rotation()
 
     def test_complex_op_that_decomposes_to_basis_rotation():
@@ -660,12 +660,12 @@ def test_basis_rotation_decomposition():
         )
 
     # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-    # CHECK-SAME: resources = {operations = {
-    # CHECK-SAME: "BasisRotation{unitary_matrix:[tensor<2x2xcomplex<f64>>]}{wires:2}{check = false}" = 1 : i64
+    # CHECK-SAME: resources = {operations = [
+    # CHECK-SAME: [#quantum.op_signature<"BasisRotation", params = [unitary_matrix: tensor<2x2xcomplex<f64>>], wires = [wires: 2], static = {check = false}>, 1]
     #
     # CHECK: func.func private @__builtin_complex{{(_[0-9]+)?}}
-    # CHECK-SAME: "PhaseShift{0:[f64]}{wires:1}{}" = 3 : i64
-    # CHECK-SAME: "SingleExcitation{0:[f64]}{wires:2}{}" = 1 : i64
+    # CHECK-SAME: [#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 3]
+    # CHECK-SAME: [#quantum.op_signature<"SingleExcitation", params = [0: f64], wires = [wires: 2]>, 1]
     test_complex_op_that_decomposes_to_basis_rotation()
 
 
@@ -705,15 +705,15 @@ def test_ctrl_rule_is_traversed():
 # CHECK: qref.operator "NoParams"
 #
 # CHECK: func.func private @__builtin_ctrl_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}" = 1 : i64
-# CHECK-SAME:   target_gate = "1C(NoParams){}{reg:1}{}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], ctrls = 1>
 # CHECK: qref.operator "CompilableData"
 #
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
-# CHECK-SAME:   resources = {operations = {
-# CHECK-SAME:   "SingleParam{x:[tensor<f64>]}{reg:1}{}" = 1 : i64
-# CHECK-SAME:   target_gate = "CompilableData{}{wires:1}{a = \22a\22, b = \22b\22, thing = \22thing\22}"
+# CHECK-SAME:   resources = {operations = [
+# CHECK-SAME:   [#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]
+# CHECK-SAME:   target_gate = #quantum.op_signature<"CompilableData", wires = [wires: 1], static = {a = "a", b = "b", thing = "thing"}>
 # CHECK: qref.operator "SingleParam"
 test_ctrl_rule_is_traversed()
 

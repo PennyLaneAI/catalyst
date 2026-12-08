@@ -778,9 +778,22 @@ def _decomposition_definition_lowering(
     else:
         func_op = lower_callable(ctx, pyfun, func_jaxpr, metadata=metadata)
 
-    func_op.attributes["target_gate"] = get_mlir_attribute_from_pyval(target_gate)
+    # Graph decomposition rules target an operator signature, and list the signatures of the
+    # operators they produce with their counts. These are Quantum dialect attributes, parsed by
+    # the compiler from their text.
+    ctx.module_context.context.allow_unregistered_dialects = True
+    i64 = ir.IntegerType.get_signless(64)
+    func_op.attributes["target_gate"] = (
+        get_mlir_attribute_from_pyval(target_gate)
+        if isinstance(target_gate, str)
+        else ir.Attribute.parse(str(target_gate))
+    )
     func_op.attributes["sym_visibility"] = ir.StringAttr.get("private")
-    func_op.attributes["resources"] = get_mlir_attribute_from_pyval({"operations": dict(resources)})
+    operations = [
+        ir.ArrayAttr.get([ir.Attribute.parse(str(signature)), ir.IntegerAttr.get(i64, count)])
+        for signature, count in resources
+    ]
+    func_op.attributes["resources"] = ir.DictAttr.get({"operations": ir.ArrayAttr.get(operations)})
 
     assert frontend_name is not None
     func_op.attributes["frontend_name"] = get_mlir_attribute_from_pyval(frontend_name)

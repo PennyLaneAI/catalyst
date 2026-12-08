@@ -1293,6 +1293,15 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* The compiler identifies an operator by a `#quantum.op_signature` attribute, which holds its name,
+  the types of its parameters, the number of wires in each wire argument, its static data and its
+  modifiers. Decomposition rules give their target gate and resources as signatures, and
+  `decompose-lowering` matches rules to operations by signature. Resource analysis counts
+  operations by signature, including PBC, MBQC and mid-circuit measurement operations. Graph op
+  ids are printed from signatures. Rules that give their target gate and resources as graph op
+  ids or gate names, as before, are still accepted.
+  [(#3566)](https://github.com/PennyLaneAI/catalyst/pull/3566)
+
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
   now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
   [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)

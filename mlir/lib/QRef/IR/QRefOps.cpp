@@ -1205,6 +1205,10 @@ static WireLens getWireLensFromQubitMap(mlir::DictionaryAttr qubitMap,
             for (int64_t index : indices) {
                 auto indexTensorType =
                     cast<mlir::RankedTensorType>(arrQubitIndices[index].getType());
+                if (indexTensorType.isDynamicDim(0)) {
+                    numQubits = quantum::kDynamicNumWires;
+                    break;
+                }
                 numQubits += indexTensorType.getDimSize(0);
             }
         } else {
@@ -1229,9 +1233,7 @@ WireLens OperatorOp::getWireLens() {
                                    static_cast<bool>(getQreg()));
 }
 
-std::string OperatorOp::getExtraData() {
-    return getUID().has_value() ? std::to_string(getUID().value()) : "";
-}
+std::optional<uint64_t> OperatorOp::getSignatureUID() { return getUID(); }
 
 // MeasurementOp
 
@@ -1261,6 +1263,7 @@ llvm::StringRef PCPhaseOp::getResourceName() { return "PCPhase"; }
 llvm::StringRef QubitUnitaryOp::getResourceName() { return "QubitUnitary"; }
 
 llvm::StringRef MeasurementOp::getResourceName() { return getOpName(); }
+quantum::OpSignatureAttr MeasurementOp::getResourceSignature() { return getSignature(); }
 // Note: getResourceNumQubits for MeasurementOp does not consider QReg mode.
 // This is currently consistent with behavior of OperatorOp, and must be updated together if the
 // behavior is to be modifed.

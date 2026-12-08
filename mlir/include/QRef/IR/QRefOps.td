@@ -314,6 +314,11 @@ class UnitaryGate_Op<string mnemonic, list<Trait> traits = []> :
         bool getResourceAdjointFlag() {
             return getAdjointFlag();
         }
+
+        // Every unitary gate is a frontend operator.
+        ::catalyst::quantum::OpSignatureAttr getResourceSignature() {
+            return getSignature();
+        }
     }];
 
     let extraClassDeclaration = extraBaseClassDeclaration;
@@ -406,7 +411,7 @@ def CustomOp : UnitaryGate_Op<"custom", [ParametrizedGate, AttrSizedOperandSegme
 
 def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, AttrSizedOperandSegments,
                                              DeclareOpInterfaceMethods<DecomposableOp,
-                                                ["getExtraData"]>]> {
+                                                ["getSignatureUID"]>]> {
     let summary = "A generalized quantum operation with arbitrary input signature.";
     let description = [{
         The `qref.operator` is a generic representation for arbitrary quantum operations
@@ -909,7 +914,7 @@ def HermitianOp : Observable_Op<"hermitian"> {
 def MeasurementOp : QRef_Op<"measurement", [
         MeasurementProcess, AttrSizedOperandSegments,
         DeclareOpInterfaceMethods<DecomposableOp>,
-        DeclareOpInterfaceMethods<ResourceQuantumOpInterface>]> {
+        DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceSignature"]>]> {
     let summary = "A generic mid-circuit measurement with classical results.";
     let description = [{
         Represents a named measurement with arbitrary classical parameters and

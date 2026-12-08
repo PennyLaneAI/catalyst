@@ -34,6 +34,7 @@ from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.graph_op_id import (
     CTRL_WORK_WIRES,
     GraphOpID,
+    OpSignature,
 )
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.rule_arguments import (
@@ -48,7 +49,7 @@ from catalyst.decomposition.rule_arguments import (
     unpack_rule_operands,
 )
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
-from catalyst.decomposition.type_utils import SerializedGraphOpID, _RuleBuilderArgs
+from catalyst.decomposition.type_utils import _RuleBuilderArgs
 from catalyst.utils.exceptions import CompileError
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -63,13 +64,13 @@ class CollectedRule:
     Attributes:
         source_rule: PennyLane rule, including its implementation and frontend name.
         resource_counts_by_op: Raw resource operations and their counts, used for graph traversal.
-        resource_counts_by_id: Serialized resource IDs and their counts, adjusted for the
+        resource_counts_by_signature: Resource signatures and their counts, adjusted for the
             target's modifiers during collection or preparation.
     """
 
     source_rule: DecompositionRule
     resource_counts_by_op: dict[Operator, int]
-    resource_counts_by_id: dict[SerializedGraphOpID, int]
+    resource_counts_by_signature: dict[OpSignature, int]
 
 
 @dataclass
@@ -84,19 +85,20 @@ class DecompRuleSpec:
             :class:`RuleTraceInputs`.
         frontend_name: Name of the PennyLane decomposition rule, retained for fixed and excluded
             rule selection.
-        resource_counts_by_id: GraphOpID-to-count mapping attached to the lowered function.
+        resource_counts_by_signature: Signature-to-count mapping attached to the lowered
+            function.
         resource_counts_by_op: Operator-to-count mapping used to traverse outgoing resource edges.
     """
 
     prepared_rule_fn: Callable[..., None]
     frontend_name: str
-    resource_counts_by_id: dict[SerializedGraphOpID, int]
+    resource_counts_by_signature: dict[OpSignature, int]
     resource_counts_by_op: dict[Operator, int]
 
 
 @dataclass
 class DecompTargetSpec:
-    """A batch of prepared rules sharing a target graph op ID and tracing inputs.
+    """A batch of prepared rules sharing a target operator and tracing inputs.
 
     Registered symbolic rules and rules synthesized by distributing modifiers can form
     separate batches for the same target.
@@ -104,7 +106,7 @@ class DecompTargetSpec:
     Attributes:
         rules: Applicable rule alternatives for this target.
         trace_inputs: Shared dummy arguments and operand layout used to trace the rules.
-        target_id: Full GraphOpID that every rule in the set decomposes.
+        target: Signature, with modifiers, of the operator every rule in the set decomposes.
         modifier_context: Additional modifiers propagated to resource operations when
             discovering child rules. May differ from the target's modifiers because
             registered rules can already account for them in their resource operations.
@@ -113,7 +115,7 @@ class DecompTargetSpec:
 
     rules: list[DecompRuleSpec]
     trace_inputs: RuleTraceInputs
-    target_id: SerializedGraphOpID
+    target: OpSignature
     modifier_context: ModifierState
     reject_noninvertible: bool = False
 
@@ -123,9 +125,7 @@ def _resources_have_measurement(gate_counts) -> bool:
     return any(isinstance(op, _NON_INVERTIBLE_RESOURCE_TYPES) for op in gate_counts)
 
 
-def _adjoint_folds_to_base(
-    resource_ids: dict[SerializedGraphOpID, int], base_id: SerializedGraphOpID
-) -> bool:
+def _adjoint_folds_to_base(resources: dict[OpSignature, int], base: OpSignature) -> bool:
     """Whether an ``Adjoint(op)`` rule's resources are a single unmodified copy of the base op.
 
     This holds for ``adjoint_rotation`` and ``self_adjoint`` to simplify the rule registry
@@ -134,16 +134,16 @@ def _adjoint_folds_to_base(
     modified static data; such rules are not considered a fold.
 
     Args:
-        resource_ids (dict): the rule's resources as ``{resource graphOpId: count}``
-        base_id (SerializedGraphOpID): the graphOpId of the base operator the rule was probed with
+        resources (dict): the rule's resources as ``{resource signature: count}``
+        base (OpSignature): the signature of the base operator the rule was probed with
 
     Returns:
         bool: whether the rule folds ``Adjoint(op)`` to a single unmodified ``op``
     """
-    if len(resource_ids) != 1:
+    if len(resources) != 1:
         return False
-    ((rid, count),) = resource_ids.items()
-    return count == 1 and rid == base_id
+    ((resource, count),) = resources.items()
+    return count == 1 and resource == base
 
 
 def symbolic_op_name(op_name, kind) -> str:
@@ -229,7 +229,7 @@ def collect_resources_for_op(
         kwargs (dict): the arguments to compute the resources with
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         op_cls (type): operator class used for registry lookup, when available
-        modifiers (ModifierState): the modifiers to spell on each produced id
+        modifiers (ModifierState): the modifiers to apply to each produced operator
 
     Returns:
         list[CollectedRule]: source rules and their resource counts, in registry order
@@ -247,18 +247,17 @@ def collect_resources_for_op(
             # for the original op of the rule
             with qp.capture.toggle_ctx(True):
                 resources = rule.compute_resources(*args, **kwargs)
-            # A distributed rule produces modified gates, so each id is *generated* in its
-            # modified form straight from the resource op instance -- the modifiers are placed
-            # canonically by `build_graph_op_id`, never spliced into a finished id string.
-            resource_counts_by_id = {
-                GraphOpID(op).getGraphOpId(modifiers): count
+            # A distributed rule produces modified gates, so each signature is generated in its
+            # modified form straight from the resource op instance.
+            resource_counts_by_signature = {
+                GraphOpID(op).signature(modifiers): count
                 for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
                 CollectedRule(
                     source_rule=rule,
                     resource_counts_by_op=resources.gate_counts,
-                    resource_counts_by_id=resource_counts_by_id,
+                    resource_counts_by_signature=resource_counts_by_signature,
                 )
             )
         except Exception as e:
@@ -272,7 +271,7 @@ def collect_resources_for_op(
 
 def build_decomp_target_spec(
     op_name: str,
-    op_id: SerializedGraphOpID,
+    base: OpSignature,
     dynamic_shape,
     wire_lens,
     static_data,
@@ -287,22 +286,22 @@ def build_decomp_target_spec(
     synthesized into rules for ``Adjoint(op_name)`` (aka the "distribution" pathway). Each base
     rule body is wrapped in a ``qp.adjoint`` region (reduced to op-level modified gates by
     ``adjoint-lowering`` within the decomposition pass), the ``target_gate`` updates to the adjoint
-    id, and each produced op in the resources is wrapped in ``Adjoint(...)``.
+    signature, and each produced op in the resources is wrapped in ``Adjoint(...)``.
 
     When ``modifiers`` carries controls, the analogous "distribution" pathway is applied for
     control: each base rule body is wrapped in ``qp.ctrl(..., control=<n wires>)`` (reduced to
     op-level controlled gates by ``ctrl-lowering`` within the decomposition pass), the
     ``target_gate`` becomes ``<n>C(op_name)`` and each produced resource op is wrapped in the same
-    ``<n>C(...)`` modifier. The control work wires are handed to the region and spelled on the
-    target and resource ids alike.
+    ``<n>C(...)`` modifier. The control work wires are handed to the region and carried by the
+    target and resource signatures alike.
 
     The two may be combined to synthesize the nested modifier ``<n>C(Adjoint(op_name))``: adjoint is
     applied innermost and control outermost (the canonical order matching the compiler's
     ``wrapModifiers``).
 
     Args:
-        op_name (str): the operator's GraphOpID name and fallback registry name
-        op_id (SerializedGraphOpID): the operator's graphOpId
+        op_name (str): the operator's name and fallback registry name
+        base (OpSignature): the signature of the unmodified operator
         dynamic_shape (dict): dynamic argument names to their MLIR types
         wire_lens (dict): wire argument names to their lengths
         static_data (dict): compiler-static argument names to their values
@@ -337,13 +336,7 @@ def build_decomp_target_spec(
         modifiers=modifiers,
     )
 
-    # The *target* id is still derived by string-wrapping, because this is the one identity we are
-    # given rather than holding the operator for: the compiler's on-demand loader hands us a
-    # finished graphOpId string (`getGraphOpId()`), and re-generating it from the components would
-    # only agree as long as both spellings stay in step. Splicing keeps whatever came in verbatim.
-    # TODO: generate it as well, once the loader passes the identity components (or the modifiers)
-    # instead of a pre-wrapped id.
-    target_id = modifiers.wrap_id(op_id)
+    target = base.with_modifiers(modifiers)
 
     call_args, call_kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
     kwarg_names = ordered_kwarg_names(call_kwargs, dynamic_shape)
@@ -379,8 +372,9 @@ def build_decomp_target_spec(
         rule = collected.source_rule
         if modifiers.is_modified and _resources_have_measurement(collected.resource_counts_by_op):
             warnings.warn(
-                f"Skipped the {rule.name} decomposition rule for {target_id}: it contains a "
-                "mid-circuit measurement, which is not supported with adjoint or control regions.",
+                f"Skipped the {rule.name} decomposition rule for {target.graph_op_id}: it "
+                "contains a mid-circuit measurement, which is not supported with adjoint or "
+                "control regions.",
                 category=RuleLoweringWarning,
             )
             continue
@@ -388,7 +382,7 @@ def build_decomp_target_spec(
             DecompRuleSpec(
                 prepared_rule_fn=rule_to_callable(rule),
                 frontend_name=rule.name,
-                resource_counts_by_id=collected.resource_counts_by_id,
+                resource_counts_by_signature=collected.resource_counts_by_signature,
                 resource_counts_by_op=collected.resource_counts_by_op,
             )
         )
@@ -417,7 +411,7 @@ def build_decomp_target_spec(
             ctrl_values=ctrl_values,
             hybrid_leaves=tuple(hybrid_leaves),
         ),
-        target_id=target_id,
+        target=target,
         modifier_context=modifiers,
         reject_noninvertible=modifiers.is_modified,
     )
@@ -478,16 +472,16 @@ def collect_symbolic_resources(
             with qp.capture.toggle_ctx(True):
                 resources = rule.compute_resources(**probe_args)
             # The rule body names the ops it produces itself, so unlike the distribution pathway
-            # these ids carry no added modifier; a resource that is itself symbolic is spelled the
-            # way the compiler spells it (see :meth:`ModifierState.peel_modifiers`).
-            resource_counts_by_id = {
-                GraphOpID(op).getGraphOpId(): count for op, count in resources.gate_counts.items()
+            # these signatures carry no added modifier; a resource that is itself symbolic is
+            # spelled the way the compiler spells it (see :meth:`ModifierState.peel_modifiers`).
+            resource_counts_by_signature = {
+                GraphOpID(op).signature(): count for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
                 CollectedRule(
                     source_rule=rule,
                     resource_counts_by_op=resources.gate_counts,
-                    resource_counts_by_id=resource_counts_by_id,
+                    resource_counts_by_signature=resource_counts_by_signature,
                 )
             )
         except Exception as e:  # pylint: disable=broad-except
@@ -500,7 +494,7 @@ def collect_symbolic_resources(
 
 def build_registered_decomp_target_spec(
     op_name: str,
-    op_id: SerializedGraphOpID,
+    base: OpSignature,
     dynamic_shape,
     wire_lens,
     static_data,
@@ -525,7 +519,7 @@ def build_registered_decomp_target_spec(
 
     Args:
         op_name (str): the base operator's name
-        op_id (SerializedGraphOpID): the base operator's graphOpId
+        base (OpSignature): the signature of the base operator
         dynamic_shape (dict): dynamic argument names to their MLIR types
         wire_lens (dict): wire argument names to their lengths
         static_data (dict): compiler-static argument names to their values
@@ -540,13 +534,15 @@ def build_registered_decomp_target_spec(
     Raises:
         ValueError: if ``op_cls`` is not given, or ``modifiers`` denotes the unmodified operator
     """
-    target_id = modifiers.wrap_id(op_id)
+    target = base.with_modifiers(modifiers)
     if not modifiers.is_modified:
-        raise ValueError(f"No symbolic rules are registered against the unmodified {target_id}")
+        raise ValueError(
+            f"No symbolic rules are registered against the unmodified {target.graph_op_id}"
+        )
     if op_cls is None:
         raise ValueError(
             f"The operator class of {op_name!r} is needed to lower the decomposition rules "
-            f"registered against {target_id}"
+            f"registered against {target.graph_op_id}"
         )
     assert issubclass(op_cls, Operator), f"Expected an Operator subclass, got {op_cls}"
 
@@ -584,21 +580,20 @@ def build_registered_decomp_target_spec(
     if not collected_rules:
         return None
 
-    # Rewrite the ids for an adjoint target:
+    # Rewrite the resources for an adjoint target:
     #  - adjoint_rotation/self_adjoint folds Adjoint(X) to X, so declare X in its source spelling.
     #       This matches the op the rule body emits at apply time (f64), not the tensor<1xf64> the
     #       abstract-probe resource carries, so the solver does not key a rule on an unproduced
     #       spelling.
     #  - Under ctrl, every other produced op additionally gains the control modifier.
     if kind == "adjoint":
-        base_id = GraphOpID(probe_args["base"]).getGraphOpId()
+        probe_base = GraphOpID(probe_args["base"]).signature()
         for collected in collected_rules:
-            ids = collected.resource_counts_by_id
-            if _adjoint_folds_to_base(ids, base_id):
-                collected.resource_counts_by_id = {controls.wrap_id(op_id): 1}
+            if _adjoint_folds_to_base(collected.resource_counts_by_signature, probe_base):
+                collected.resource_counts_by_signature = {base.with_modifiers(controls): 1}
             elif wrap_control:
-                collected.resource_counts_by_id = {
-                    GraphOpID(op).getGraphOpId(controls): count
+                collected.resource_counts_by_signature = {
+                    GraphOpID(op).signature(controls): count
                     for op, count in collected.resource_counts_by_op.items()
                 }
 
@@ -655,8 +650,8 @@ def build_registered_decomp_target_spec(
         # the compiler cannot place a mid-circuit measurement in a control or adjoint region.
         if wrap_control and _resources_have_measurement(collected.resource_counts_by_op):
             warnings.warn(
-                f"Skipped the {rule.name} decomposition rule for {target_id}: it contains a "
-                "mid-circuit measurement, which cannot be placed in a control region.",
+                f"Skipped the {rule.name} decomposition rule for {target.graph_op_id}: it "
+                "contains a mid-circuit measurement, which cannot be placed in a control region.",
                 category=RuleLoweringWarning,
             )
             continue
@@ -664,7 +659,7 @@ def build_registered_decomp_target_spec(
             DecompRuleSpec(
                 prepared_rule_fn=rule_to_callable(rule),
                 frontend_name=rule.name,
-                resource_counts_by_id=collected.resource_counts_by_id,
+                resource_counts_by_signature=collected.resource_counts_by_signature,
                 resource_counts_by_op=collected.resource_counts_by_op,
             )
         )
@@ -693,7 +688,7 @@ def build_registered_decomp_target_spec(
             ctrl_values=ctrl_values,
             hybrid_leaves=tuple(hybrid_leaves),
         ),
-        target_id=target_id,
+        target=target,
         modifier_context=controls if wrap_control else ModifierState(),
         reject_noninvertible=wrap_control,
     )
@@ -725,7 +720,7 @@ def build_decomp_rule_variants(
 
     common: _RuleBuilderArgs = {
         "op_name": request.op_name,
-        "op_id": request.base_id,
+        "base": request.base,
         "dynamic_shape": request.dynamic_shape,
         "wire_lens": request.wire_lens,
         "static_data": request.static_data,
@@ -739,7 +734,7 @@ def build_decomp_rule_variants(
         key=lambda s: (s.control_count, s.num_work_wires, s.work_wire_type, s.adjoint),
     )
     for state in ordered_states:
-        target_id = state.wrap_id(request.base_id)
+        target_id = request.base.with_modifiers(state).graph_op_id
         if state.is_modified and request.op_cls is not None:
             _append_decomp_target_spec(
                 target_specs,
