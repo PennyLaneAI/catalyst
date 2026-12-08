@@ -16,6 +16,8 @@
 
 #include "llvm/ADT/TypeSwitch.h" // needed for enums
 #include "llvm/Support/LogicalResult.h"
+#include "llvm/Support/MathExtras.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
 #include "mlir/IR/OpImplementation.h"
@@ -23,7 +25,9 @@
 #include "mlir/IR/Region.h"
 
 #include "QRef/IR/QRefDialect.h"
+#include "QRef/IR/QRefOps.h"
 #include "Quantum/IR/QuantumDialect.h"
+#include "Quantum/IR/QuantumOps.h"
 
 #include <llvm/ADT/StringRef.h>
 #include <mlir/IR/Attributes.h>
@@ -42,17 +46,30 @@ using namespace catalyst::pbc;
 // PBC op canonicalizers/verifiers helper methods.
 //===----------------------------------------------------------------------===//
 
-template <typename OpType> LogicalResult canonicalizePPROp(OpType op, PatternRewriter &rewriter) {
-    bool allIdentity = llvm::all_of(op.getPauliProduct(), [](mlir::Attribute attr) {
-        auto pauliStr = llvm::cast<mlir::StringAttr>(attr);
-        return pauliStr.getValue() == "I";
+// An unconditional identity PPR exp(-iθI) is the global phase exp(-iθ), i.e. gphase(θ).
+// Conditional ones are kept, as their phase only applies on one branch.
+template <typename OpType> bool isUnconditionalIdentityPPR(OpType op) {
+    return !op.getCondition() && llvm::all_of(op.getPauliProduct(), [](mlir::Attribute attr) {
+        return llvm::cast<mlir::StringAttr>(attr).getValue() == "I";
     });
+}
 
-    if (allIdentity) {
-        rewriter.replaceOp(op, op.getInQubits());
-        return mlir::success();
+template <typename OpType> Value getPPRAngle(OpType op, PatternRewriter &rewriter) {
+    if constexpr (std::is_same_v<OpType, PPRotationArbitraryOp>) {
+        return op.getArbitraryAngle();
+    } else {
+        double angle = llvm::numbers::pi / op.getRotationKind();
+        return arith::ConstantOp::create(rewriter, op.getLoc(), rewriter.getF64FloatAttr(angle));
     }
-    return mlir::failure();
+}
+
+template <typename OpType> LogicalResult canonicalizePPROp(OpType op, PatternRewriter &rewriter) {
+    if (!isUnconditionalIdentityPPR(op)) {
+        return mlir::failure();
+    }
+    catalyst::quantum::GlobalPhaseOp::create(rewriter, op.getLoc(), getPPRAngle(op, rewriter));
+    rewriter.replaceOp(op, op.getInQubits());
+    return mlir::success();
 }
 
 template <typename OpType> LogicalResult verifyPPROp(OpType op) {
@@ -155,16 +172,14 @@ LogicalResult PPRotationArbitraryOp::canonicalize(PPRotationArbitraryOp op,
 }
 
 LogicalResult RefPPRotationOp::canonicalize(RefPPRotationOp op, PatternRewriter &rewriter) {
-    bool allIdentity = llvm::all_of(op.getPauliProduct(), [](mlir::Attribute attr) {
-        auto pauliStr = llvm::cast<mlir::StringAttr>(attr);
-        return pauliStr.getValue() == "I";
-    });
-
-    if (allIdentity) {
-        rewriter.eraseOp(op);
-        return mlir::success();
+    if (!isUnconditionalIdentityPPR(op)) {
+        return mlir::failure();
     }
-    return mlir::failure();
+    catalyst::qref::GlobalPhaseOp::create(rewriter, op.getLoc(), getPPRAngle(op, rewriter),
+                                          /*adjoint=*/false, /*ctrl_qubits=*/ValueRange{},
+                                          /*ctrl_values=*/ValueRange{});
+    rewriter.eraseOp(op);
+    return mlir::success();
 }
 
 void LayerOp::build(OpBuilder &builder, OperationState &result, ValueRange inValues,

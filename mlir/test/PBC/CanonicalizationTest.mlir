@@ -15,33 +15,65 @@
 // RUN: quantum-opt --split-input-file -verify-diagnostics --canonicalize %s | FileCheck %s
 
 func.func @test_ppr_canonicalize_single_identity(%q1 : !quantum.bit, %q2 : !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    // CHECK-DAG: [[PI4:%.+]] = arith.constant 0.78539816339744828 : f64
+    // CHECK-DAG: [[MPI2:%.+]] = arith.constant -1.5707963267948966 : f64
+    // CHECK: quantum.gphase([[PI4]])
+    // CHECK: quantum.gphase([[MPI2]])
+    // CHECK-NOT: pbc.ppr
     %0 = pbc.ppr ["I"](4) %q1 : !quantum.bit
-    %1 = pbc.ppr ["I"](4) %q2 : !quantum.bit
+    %1 = pbc.ppr ["I"](-2) %q2 : !quantum.bit
     return %0, %1 : !quantum.bit, !quantum.bit
-    // CHECK-NOT: pbc.ppr ["I"](4)
 }
 
 // -----
 
 func.func @test_ppr_canonicalize_multiple_identity(%q1 : !quantum.bit, %q2 : !quantum.bit, %q3 : !quantum.bit) -> (!quantum.bit, !quantum.bit, !quantum.bit) {
-    %out_qubits:3 = pbc.ppr ["I", "I", "I"](4) %q1, %q2, %q3: !quantum.bit, !quantum.bit, !quantum.bit
+    // CHECK: [[PI8:%.+]] = arith.constant 0.39269908169872414 : f64
+    // CHECK: quantum.gphase([[PI8]])
+    // CHECK-NOT: pbc.ppr
+    %out_qubits:3 = pbc.ppr ["I", "I", "I"](8) %q1, %q2, %q3: !quantum.bit, !quantum.bit, !quantum.bit
     return %out_qubits#0, %out_qubits#1, %out_qubits#2 : !quantum.bit, !quantum.bit, !quantum.bit
-    // CHECK-NOT: pbc.ppr ["I", "I", "I"](4)
+}
+
+// -----
+
+// CHECK-LABEL: @test_ppr_arbitrary_canonicalize_identity
+// CHECK-SAME: [[ANGLE:%[a-z0-9]+]]: f64
+func.func @test_ppr_arbitrary_canonicalize_identity(%q1 : !quantum.bit, %q2 : !quantum.bit, %angle : f64) -> (!quantum.bit, !quantum.bit) {
+    // CHECK: quantum.gphase([[ANGLE]])
+    // CHECK-NOT: pbc.ppr.arbitrary
+    %out_qubits:2 = pbc.ppr.arbitrary ["I", "I"](%angle) %q1, %q2 : !quantum.bit, !quantum.bit
+    return %out_qubits#0, %out_qubits#1 : !quantum.bit, !quantum.bit
+}
+
+// -----
+
+// CHECK-LABEL: @test_ppr_canonicalize_conditional_identity
+func.func @test_ppr_canonicalize_conditional_identity(%q1 : !quantum.bit, %c : i1) -> !quantum.bit {
+    // CHECK-NOT: quantum.gphase
+    // CHECK: pbc.ppr ["I"](4) {{.*}} cond(
+    %0 = pbc.ppr ["I"](4) %q1 cond(%c) : !quantum.bit
+    return %0 : !quantum.bit
 }
 
 // -----
 
 func.func @test_ref_ppr_canonicalize_single_identity(%q1 : !qref.bit, %q2 : !qref.bit) {
+    // CHECK: [[PI4:%.+]] = arith.constant 0.78539816339744828 : f64
+    // CHECK: qref.gphase([[PI4]])
+    // CHECK: qref.gphase([[PI4]])
+    // CHECK-NOT: pbc.ref.ppr
     pbc.ref.ppr ["I"](4) %q1
     pbc.ref.ppr ["I"](4) %q2
     return
-    // CHECK-NOT: pbc.ref.ppr ["I"](4)
 }
 
 // -----
 
 func.func @test_ref_ppr_canonicalize_multiple_identity(%q1 : !qref.bit, %q2 : !qref.bit, %q3 : !qref.bit) {
-    pbc.ref.ppr ["I", "I", "I"](4) %q1, %q2, %q3
+    // CHECK: [[MPI8:%.+]] = arith.constant -0.39269908169872414 : f64
+    // CHECK: qref.gphase([[MPI8]])
+    // CHECK-NOT: pbc.ref.ppr
+    pbc.ref.ppr ["I", "I", "I"](-8) %q1, %q2, %q3
     return
-    // CHECK-NOT: pbc.ref.ppr ["I", "I", "I"](4)
 }

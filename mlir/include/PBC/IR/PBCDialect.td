@@ -36,7 +36,8 @@ def PBCDialect : Dialect {
     }];
 
     let dependentDialects = [
-        "catalyst::quantum::QuantumDialect"
+        "catalyst::quantum::QuantumDialect",
+        "mlir::arith::ArithDialect"
     ];
 
     /// This is the namespace of the dialect in MLIR, which is used as a prefix for types and ops.
