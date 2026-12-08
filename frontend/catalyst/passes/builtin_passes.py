@@ -1200,8 +1200,9 @@ def push_single_qubit_cliffords_setup_inputs():
     - Clifford, non-Clifford and arbitrary-angle PPRs (of any weight),
     - Pauli product measurements (PPMs), including multiplexed ones, whose outcome sign is flipped
       when needed,
-    - ``for`` loops, ``while`` loops and ``if`` statements, whose bodies are conjugated, provided
-      the qubit is carried through the region as the same loop argument or result.
+    - ``for`` loops, ``while`` loops, ``if`` statements and ``switch`` statements, whose bodies
+      are conjugated, provided the qubit is carried through the region as the same loop argument
+      or result.
 
     Cliffords :math:`D` left at the end of the body :math:`V` of a ``for`` loop with a fixed number
     of iterations :math:`n` are moved out of the loop as :math:`D^n` if they commute with the body,

@@ -264,6 +264,22 @@ Operation *getUniqueUserIn(Value value, Block *block) {
 LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<ConjugationSite> &sites,
                              Value &exit);
 
+/// The operand of `op` that is `qubit`, if `qubit` is used exactly once within `op`, including its
+/// regions. Uses outside `op`, e.g. in another branch of an enclosing `scf.if`, are ignored.
+OpOperand *getSingleOperandUse(Value qubit, Operation *op) {
+    OpOperand *operand = nullptr;
+    for (OpOperand &use : qubit.getUses()) {
+        if (!op->isAncestor(use.getOwner())) {
+            continue;
+        }
+        if (operand || use.getOwner() != op) {
+            return nullptr;
+        }
+        operand = &use;
+    }
+    return operand;
+}
+
 /// Follow `qubit` through `block` up to its terminator, and return its position among the values
 /// forwarded by the terminator (`scf.yield` or `scf.condition`).
 FailureOr<unsigned> traceToYield(Value qubit, Block *block,
@@ -315,10 +331,11 @@ LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<Conjuga
     }
 
     if (auto forOp = dyn_cast<scf::ForOp>(op)) {
-        if (!qubit.hasOneUse()) {
+        OpOperand *use = getSingleOperandUse(qubit, op);
+        if (!use) {
             return failure();
         }
-        unsigned operandNumber = qubit.getUses().begin()->getOperandNumber();
+        unsigned operandNumber = use->getOperandNumber();
         if (operandNumber < forOp.getNumControlOperands()) {
             return failure();
         }
@@ -346,13 +363,27 @@ LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<Conjuga
         return success();
     }
 
+    if (auto switchOp = dyn_cast<scf::IndexSwitchOp>(op)) {
+        std::optional<unsigned> resultIdx;
+        for (Region &region : switchOp->getRegions()) {
+            FailureOr<unsigned> idx = traceToYield(qubit, &region.front(), sites);
+            if (failed(idx) || (resultIdx && *idx != *resultIdx)) {
+                return failure();
+            }
+            resultIdx = *idx;
+        }
+        exit = switchOp.getResult(*resultIdx);
+        return success();
+    }
+
     // The wire runs  init[i] -> before -> condition[j] -> after -> yield[i]  and exits as
     // result[j], so the loop implements B (A B)^n and both regions are conjugated.
     if (auto whileOp = dyn_cast<scf::WhileOp>(op)) {
-        if (!qubit.hasOneUse()) {
+        OpOperand *use = getSingleOperandUse(qubit, op);
+        if (!use) {
             return failure();
         }
-        unsigned idx = qubit.getUses().begin()->getOperandNumber();
+        unsigned idx = use->getOperandNumber();
         FailureOr<unsigned> conditionIdx =
             traceToYield(whileOp.getBeforeArguments()[idx], whileOp.getBeforeBody(), sites);
         if (failed(conditionIdx)) {

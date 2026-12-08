@@ -223,6 +223,72 @@ func.func @through_if(%q0: !quantum.bit, %theta: f64, %cond: i1) -> !quantum.bit
 
 // -----
 
+// All cases of an scf.index_switch are conjugated, here inside a loop with a dynamic trip count.
+
+// CHECK-LABEL: @through_index_switch
+func.func @through_index_switch(%q0: !quantum.bit, %n: index, %gates: memref<?xindex>) -> !quantum.bit {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    // CHECK: [[r:%.+]] = scf.for {{.*}} iter_args([[a:%.+]] = %arg0)
+    // CHECK:   scf.index_switch
+    // CHECK:   case 0 {
+    // CHECK:     pbc.ppr ["Z"](-8) [[a]]
+    // CHECK:   case 1 {
+    // CHECK:     pbc.ppr ["Y"](8) [[a]]
+    // CHECK:   default {
+    // CHECK:     scf.yield [[a]]
+    // CHECK: [[y:%.+]] = pbc.ppr ["Y"](-4) [[r]]
+    // CHECK: return [[y]]
+    %0 = pbc.ppr ["Y"](-4) %q0 : !quantum.bit
+    %r = scf.for %i = %c0 to %n step %c1 iter_args(%a = %0) -> (!quantum.bit) {
+        %g = memref.load %gates[%i] : memref<?xindex>
+        %b = scf.index_switch %g -> !quantum.bit
+        case 0 {
+            %x = pbc.ppr ["X"](8) %a : !quantum.bit
+            scf.yield %x : !quantum.bit
+        }
+        case 1 {
+            %y = pbc.ppr ["Y"](8) %a : !quantum.bit
+            scf.yield %y : !quantum.bit
+        }
+        default {
+            scf.yield %a : !quantum.bit
+        }
+        scf.yield %b : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
+// A loop in one branch of an scf.if, while the other branch yields the qubit directly.
+
+// CHECK-LABEL: @through_loop_in_branch
+func.func @through_loop_in_branch(%q0: !quantum.bit, %n: index, %cond: i1) -> !quantum.bit {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    // CHECK: [[r:%.+]] = scf.if %arg2
+    // CHECK:   scf.for {{.*}} iter_args([[a:%.+]] = %arg0)
+    // CHECK:     pbc.ppr ["X"](-8) [[a]]
+    // CHECK: } else {
+    // CHECK:   scf.yield %arg0
+    // CHECK: [[z:%.+]] = pbc.ppr ["Z"](2) [[r]]
+    // CHECK: return [[z]]
+    %0 = pbc.ppr ["Z"](2) %q0 : !quantum.bit
+    %r = scf.if %cond -> (!quantum.bit) {
+        %l = scf.for %i = %c0 to %n step %c1 iter_args(%a = %0) -> (!quantum.bit) {
+            %x = pbc.ppr ["X"](8) %a : !quantum.bit
+            scf.yield %x : !quantum.bit
+        }
+        scf.yield %l : !quantum.bit
+    } else {
+        scf.yield %0 : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
 // Nested regions: an scf.if inside an scf.for; the empty branch needs no change.
 
 // CHECK-LABEL: @nested_regions

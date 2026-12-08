@@ -5,8 +5,8 @@
 * The new `push-single-qubit-cliffords` PBC pass, available in Python as
   `catalyst.passes.push_single_qubit_cliffords`, moves single-qubit Clifford and Pauli PPRs
   towards the end of the circuit. It moves them past PPRs of any weight and angle, PPMs,
-  multiplexed PPMs, `for` and `while` loops and `if` statements by conjugating what they pass,
-  which never changes that operation's support. Adjacent single-qubit Cliffords on a qubit are
+  multiplexed PPMs, `for` and `while` loops and `if` and `switch` statements by conjugating what
+  they pass, which never changes that operation's support. Adjacent single-qubit Cliffords on a qubit are
   fused into at most two PPRs, and Cliffords before terminal measurements are absorbed into the
   measured observables or removed if the qubit is discarded.
   [(#3559)](https://github.com/PennyLaneAI/catalyst/pull/3559)

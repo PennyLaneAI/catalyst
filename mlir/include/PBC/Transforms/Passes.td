@@ -119,9 +119,9 @@ def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
         angle of a PPR or the sign of a PPM. In particular, the supports of all operations are
         preserved and `C` remains a single-qubit Clifford.
 
-        `C` also passes `scf.for`, `scf.while` and `scf.if` operations that thread its qubit as a
-        value. The operations on the qubit inside the regions are conjugated, which is valid for
-        any number of loop iterations.
+        `C` also passes `scf.for`, `scf.while`, `scf.if` and `scf.index_switch` operations that
+        thread its qubit as a value. The operations on the qubit inside the regions are
+        conjugated, which is valid for any number of loop iterations.
 
         Single-qubit Cliffords `D` left at the end of the body `V` of an `scf.for` loop with a
         static trip count `n` are moved out of the loop as `D^n` if `D` commutes with the
