@@ -20,7 +20,7 @@ module @delegate {
     func.func @delegate() {
         // CHECK: [[name:%.+]] = llvm.getelementptr inbounds
         // CHECK: [[version:%.+]] = llvm.mlir.constant(1 : i32) : i32
-        // CHECK: llvm.call @__catalyst__rt__device_require([[name]], [[version]])
+        // CHECK: llvm.call @__catalyst__rt__device_require([[name]], [[version]]) : (!llvm.ptr, i32) -> !llvm.ptr
         // CHECK: [[mode:%.+]] = llvm.mlir.constant(1 : i32) : i32
         // CHECK: llvm.call @__catalyst__qis__BeginDelegatedProgram([[mode]])
         quantum.delegate hw_like

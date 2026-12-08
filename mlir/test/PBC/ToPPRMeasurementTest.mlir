@@ -26,6 +26,16 @@ func.func @pauli_measurement(%q0: !quantum.bit, %q1: !quantum.bit)
   return %m, %out0, %out1 : i1, !quantum.bit, !quantum.bit
 }
 
+// CHECK-LABEL: @postselected_measurement
+// CHECK-SAME: ([[Q0:%.+]]: !quantum.bit)
+func.func @postselected_measurement(%q0: !quantum.bit) -> (i1, !quantum.bit) {
+  // CHECK: pbc.ppm ["Z"] [[Q0]] postselect 1
+  %m, %out = quantum.measurement "PauliMeasure"() qubits(%q0)
+      static_data = {pauli_word = "Z", postselect = 1 : i64}
+      : (i1, !quantum.bit)
+  return %m, %out : i1, !quantum.bit
+}
+
 // CHECK-LABEL: @discarded_measurement_result
 // CHECK-SAME: ([[Q0:%.+]]: !quantum.bit)
 func.func @discarded_measurement_result(%q0: !quantum.bit) -> !quantum.bit {

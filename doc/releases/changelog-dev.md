@@ -245,6 +245,12 @@
 
 <h3>Improvements 🛠</h3>
 
+* Postselection on a Pauli product measurement, such as `qp.pauli_measure(postselect=1)`, now
+  reaches the device instead of failing to compile. `to-ppr` and `merge-ppr-ppm` keep it on
+  `pbc.ppm`, and `__catalyst__qis__PauliMeasure` takes it as a new argument. A device with the
+  "Delegated" extension table applies it; on any other device, the measurement fails at run time.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
+
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
@@ -1139,11 +1145,6 @@
   `Operator2`. The unused decomposition rules captured with the circuit are now removed before
   `convert-quantum-to-qecl`, which could not convert them.
   [(#3472)](https://github.com/PennyLaneAI/catalyst/pull/3472)
-
-* The postselection of a Pauli product measurement is no longer dropped. Under capture,
-  `qp.pauli_measure(postselect=...)` keeps it, as do `to-ppr` (from `quantum.measure`) and
-  `merge-ppr-ppm`, and `pbc.ppm` carries it to the device.
-  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
 
 * Runtime functions that take a boolean argument are now declared with `zeroext` on it. Before, a
   computed `i1`, such as a negated measurement result in the condition of a conditional Pauli

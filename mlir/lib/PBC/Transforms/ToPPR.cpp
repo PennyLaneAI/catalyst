@@ -589,9 +589,16 @@ struct PBCPauliMeasureLowering : public OpConversionPattern<MeasurementOp> {
             return rewriter.notifyMatchFailure(op,
                                                "expected a Pauli word matching the qubit count");
         }
-        if (auto postselect = staticData.get("postselect");
-            postselect && !isa<TypeAttr>(postselect)) {
-            return op.emitOpError("postselection is not supported by PBC conversion");
+        // The outcome to keep, after the sign. The frontend represents an unset value as None.
+        IntegerAttr postselect;
+        if (auto value = staticData.get("postselect")) {
+            auto none = dyn_cast<TypeAttr>(value);
+            auto outcome = dyn_cast<IntegerAttr>(value);
+            if (outcome && (outcome.getInt() == 0 || outcome.getInt() == 1)) {
+                postselect = rewriter.getI32IntegerAttr(static_cast<int32_t>(outcome.getInt()));
+            } else if (!(none && isa<NoneType>(none.getValue()))) {
+                return op.emitOpError("postselect must be 0, 1 or None");
+            }
         }
         for (NamedAttribute entry : staticData) {
             StringRef key = entry.getName();
@@ -607,6 +614,9 @@ struct PBCPauliMeasureLowering : public OpConversionPattern<MeasurementOp> {
         }
         auto ppm = PPMeasurementOp::create(rewriter, op.getLoc(), rewriter.getArrayAttr(paulis),
                                            op.getInQubits());
+        if (postselect) {
+            ppm.setPostselectAttr(postselect);
+        }
         SmallVector<Value> replacements;
         if (!results.empty()) {
             replacements.push_back(ppm.getMres());

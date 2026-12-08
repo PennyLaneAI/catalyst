@@ -971,11 +971,16 @@ struct MeasurementOpPattern : public OpConversionPattern<MeasurementOp> {
                 return rewriter.notifyMatchFailure(op, "invalid Pauli word");
             }
         }
-        // PPM has no postselection. The frontend represents an unset value as None.
-        if (auto postselect = staticData.get("postselect")) {
-            auto none = dyn_cast<TypeAttr>(postselect);
-            if (!(none && isa<NoneType>(none.getValue()))) {
-                return rewriter.notifyMatchFailure(op, "postselection is not supported by PPM");
+        // The outcome to keep, after the sign; -1 means none. The frontend represents an unset
+        // value as None. A device that cannot postselect fails at run time.
+        int32_t postselect = -1;
+        if (auto value = staticData.get("postselect")) {
+            auto none = dyn_cast<TypeAttr>(value);
+            auto outcome = dyn_cast<IntegerAttr>(value);
+            if (outcome && (outcome.getInt() == 0 || outcome.getInt() == 1)) {
+                postselect = static_cast<int32_t>(outcome.getInt());
+            } else if (!(none && isa<NoneType>(none.getValue()))) {
+                return rewriter.notifyMatchFailure(op, "postselect must be 0, 1 or None");
             }
         }
 
@@ -992,14 +997,16 @@ struct MeasurementOpPattern : public OpConversionPattern<MeasurementOp> {
         Type qirSignature = LLVM::LLVMFunctionType::get(
             getTypeConverter()->convertType(ResultType::get(ctx)),
             {ptrType, rewriter.getI1Type(), ptrType, rewriter.getI1Type(), rewriter.getI1Type(),
-             rewriter.getI64Type()},
+             rewriter.getI32Type(), rewriter.getI64Type()},
             /*isVarArg=*/true);
         auto fnDecl = catalyst::ensureFunctionDeclaration<LLVM::LLVMFuncOp>(
             rewriter, op, "__catalyst__qis__PauliMeasure", qirSignature);
+        Value postselectValue =
+            LLVM::ConstantOp::create(rewriter, loc, rewriter.getI32IntegerAttr(postselect));
         Value numQubits = LLVM::ConstantOp::create(
             rewriter, loc, rewriter.getI64IntegerAttr(adaptor.getInQubits().size()));
-        SmallVector<Value> args = {pauliWordPtr, negated,      pauliWordPtr,
-                                   negated,      selectSwitch, numQubits};
+        SmallVector<Value> args = {pauliWordPtr, negated,         pauliWordPtr, negated,
+                                   selectSwitch, postselectValue, numQubits};
         llvm::append_range(args, adaptor.getInQubits());
         Value resultPtr = LLVM::CallOp::create(rewriter, loc, fnDecl, args).getResult();
 
@@ -1081,12 +1088,14 @@ struct DelegateOpPattern : public OpConversionPattern<DelegateOp> {
         Location loc = op.getLoc();
         ModuleOp mod = op->getParentOfType<ModuleOp>();
 
-        // The program fails at load on a device without the Delegated extension.
+        // The program fails at load on a device without the Delegated extension. The runtime
+        // returns the table, which the per-op entry points look up again, so it is unused here.
         StringRef table = "Delegated";
         Value name = getGlobalString(loc, rewriter, "device_extension_Delegated",
                                      StringRef(table.data(), table.size() + 1), mod);
         Value version = LLVM::ConstantOp::create(rewriter, loc, rewriter.getI32IntegerAttr(1));
-        callRuntime(rewriter, op, "__catalyst__rt__device_require", {}, {name, version});
+        callRuntime(rewriter, op, "__catalyst__rt__device_require",
+                    LLVM::LLVMPointerType::get(rewriter.getContext()), {name, version});
 
         Value mode = LLVM::ConstantOp::create(
             rewriter, loc,

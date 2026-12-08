@@ -14,7 +14,7 @@
 
 """Tests for delegated feed-forward: ``mcm_method="device"`` under ``qjit(capture=True)``."""
 
-import pennylane as qp
+import pennylane2 as qp
 import pytest
 
 from catalyst.debug import get_compilation_stage
@@ -107,13 +107,18 @@ def test_strict_verification_refuses_wrong_gadgets(method, avoid_y_measure):
         _ = circuit.mlir_opt
 
 
-def test_pauli_measure_postselect_reaches_the_compiler():
-    """The postselect of qp.pauli_measure is kept under capture."""
+def test_pauli_measure_postselect_reaches_the_device():
+    """The postselect of qp.pauli_measure reaches pbc.ppm under capture, and from there the
+    device."""
 
-    @qp.qjit(capture=True, target="mlir")
+    @qp.qjit(capture=True, keep_intermediate=True)
+    @to_ppr
     @qp.qnode(qp.device("null.qubit", wires=2))
     def circuit():
         qp.pauli_measure("XZ", wires=[0, 1], postselect=1)
         return qp.expval(qp.Z(0))
 
-    assert "postselect 1" in circuit.mlir
+    circuit()
+    ir = get_compilation_stage(circuit, "QuantumCompilationStage")
+    assert 'pbc.ppm ["X", "Z"]' in ir and "postselect 1" in ir
+    circuit.workspace.cleanup()
