@@ -718,11 +718,9 @@ def _captured_measurement_wires(qfunc_jaxpr):
     the wires, in the order of the result; a measurement without wires, e.g. ``qp.probs()``, has
     none.
     """
-    if any(isinstance(var, Literal) for var in qfunc_jaxpr.outvars):
-        raise NotImplementedError("REM requires the QNode to return a single measurement process.")
-    returned = set(qfunc_jaxpr.outvars)
-    producers = [eqn for eqn in qfunc_jaxpr.eqns if returned.intersection(eqn.outvars)]
-    if len(producers) != 1 or set(producers[0].outvars) != returned:
+    outvars = qfunc_jaxpr.outvars
+    producers = [eqn for eqn in qfunc_jaxpr.eqns if any(var in eqn.outvars for var in outvars)]
+    if len(producers) != 1 or producers[0].outvars != outvars:
         raise NotImplementedError("REM requires the QNode to return a single measurement process.")
     wires = []
     for var in producers[0].invars:
