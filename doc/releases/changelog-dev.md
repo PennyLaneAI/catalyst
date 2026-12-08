@@ -1069,6 +1069,8 @@
 
 * Canonicalizing an identity-only Pauli product rotation (`pbc.ppr`, `pbc.ppr.arbitrary`, or
   `pbc.ref.ppr`) now replaces it with the corresponding global phase instead of erasing it.
+  Correspondingly, the `to-ppr` pass now removes `Identity` gates instead of converting them
+  into identity-only Pauli product rotations, which had an incorrect global phase of -1.
   [(#3571)](https://github.com/PennyLaneAI/catalyst/pull/3571)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`

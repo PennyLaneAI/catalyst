@@ -14,6 +14,7 @@
 
 // RUN: quantum-opt --split-input-file -verify-diagnostics --canonicalize %s | FileCheck %s
 
+// CHECK-LABEL: @test_ppr_canonicalize_single_identity
 func.func @test_ppr_canonicalize_single_identity(%q1 : !quantum.bit, %q2 : !quantum.bit) -> (!quantum.bit, !quantum.bit) {
     // CHECK-DAG: [[PI4:%.+]] = arith.constant 0.78539816339744828 : f64
     // CHECK-DAG: [[MPI2:%.+]] = arith.constant -1.5707963267948966 : f64
@@ -27,6 +28,7 @@ func.func @test_ppr_canonicalize_single_identity(%q1 : !quantum.bit, %q2 : !quan
 
 // -----
 
+// CHECK-LABEL: @test_ppr_canonicalize_multiple_identity
 func.func @test_ppr_canonicalize_multiple_identity(%q1 : !quantum.bit, %q2 : !quantum.bit, %q3 : !quantum.bit) -> (!quantum.bit, !quantum.bit, !quantum.bit) {
     // CHECK: [[PI8:%.+]] = arith.constant 0.39269908169872414 : f64
     // CHECK: quantum.gphase([[PI8]])
@@ -89,6 +91,7 @@ func.func @test_ref_ppr_canonicalize_conditional_identity(%q1 : !qref.bit, %c : 
 
 // -----
 
+// CHECK-LABEL: @test_ref_ppr_canonicalize_single_identity
 func.func @test_ref_ppr_canonicalize_single_identity(%q1 : !qref.bit, %q2 : !qref.bit) {
     // CHECK: [[PI4:%.+]] = arith.constant 0.78539816339744828 : f64
     // CHECK: qref.gphase([[PI4]])
@@ -101,6 +104,7 @@ func.func @test_ref_ppr_canonicalize_single_identity(%q1 : !qref.bit, %q2 : !qre
 
 // -----
 
+// CHECK-LABEL: @test_ref_ppr_canonicalize_multiple_identity
 func.func @test_ref_ppr_canonicalize_multiple_identity(%q1 : !qref.bit, %q2 : !qref.bit, %q3 : !qref.bit) {
     // CHECK: [[MPI8:%.+]] = arith.constant -0.39269908169872414 : f64
     // CHECK: qref.gphase([[MPI8]])
