@@ -303,7 +303,7 @@ def disentangle_cnot_setup_inputs():
 
         dev = qp.device("lightning.qubit", wires=2)
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.disentangle_cnot
         @qp.qnode(dev)
         def circuit():
@@ -316,19 +316,19 @@ def disentangle_cnot_setup_inputs():
 
     When inspecting the circuit resources, only ``PauliX`` gates are present.
 
-    >>> print(qp.specs(circuit, level=1)())
+    >>> print(qp.analyze(circuit, level=1)())
     Device: lightning.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: disentangle-cnot
+    Level: After disentangle-cnot
     <BLANKLINE>
-    Wire allocations: 2
-    Total gates: 2
-    Gate counts:
-    - PauliX: 2
-    Measurements:
+    Quantum operations:
+    - Total: 2
+      - PauliX: 2
+    Measurement processes:
     - state(all wires): 1
-    Depth: Not computed
+    Total wires: 2
+    Circuit Depth: Not computed
     """
     return (), {}
 
@@ -380,21 +380,21 @@ def disentangle_swap_setup_inputs():
 
     When inspecting the circuit resources, the ``SWAP`` gate is no longer present.
 
-    >>> print(qp.specs(circuit, level=1)())
+    >>> print(qp.analyze(circuit, level=1)())
     Device: lightning.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: disentangle-swap
+    Level: After disentangle-swap
     <BLANKLINE>
-    Wire allocations: 2
-    Total gates: 5
-    Gate counts:
-    - PauliX: 2
-    - RX: 1
-    - CNOT: 2
-    Measurements:
+    Quantum operations:
+    - Total: 5
+      - CNOT: 2
+      - PauliX: 2
+      - RX: 1
+    Measurement processes:
     - state(all wires): 1
-    Depth: Not computed
+    Total wires: 2
+    Circuit Depth: Not computed
     """
     return (), {}
 
@@ -1025,7 +1025,7 @@ def to_ppr_setup_inputs():
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
         Note that the angle convention of ``qp.PauliRot`` differs from Catalyst's angle convention
         for PPRs by a factor of two, whereas ``qp.PPR_2``, ``qp.PPR_4`` and ``qp.PPR_8`` follow
@@ -1039,7 +1039,7 @@ def to_ppr_setup_inputs():
 
         import pennylane2 as qp
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("lightning.qubit", wires=2))
         def circuit():
@@ -1049,25 +1049,25 @@ def to_ppr_setup_inputs():
             qp.T(0)
             return qp.expval(qp.Z(0))
 
-    >>> circuit()
-    Array(-1., dtype=float64)
-    >>> print(qp.specs(circuit, level=1)())
+    >>> print(qp.analyze(circuit, level=1)())
     Device: lightning.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: to-ppr
+    Level: After to-ppr
     <BLANKLINE>
-    Wire allocations: 2
-    Total gates: 11
-    Gate counts:
-    - GlobalPhase: 3
-    - PPR-pi/4-w1: 5
-    - PPR-pi/4-w2: 1
-    - PPM-w1: 1
-    - PPR-pi/8-w1: 1
-    Measurements:
+    Quantum operations:
+    - Total: 11
+      - GlobalPhase: 3
+      - PPM-w1: 1
+      - PPR-pi/4-w1: 5
+      - PPR-pi/4-w2: 1
+      - PPR-pi/8-w1: 1
+    Measurement processes:
     - expval(PauliZ): 1
-    Depth: Not computed
+    Total wires: 2
+    PBC Depths:
+    - Any commuting depth: 3
+    - Qubit disjoint depth: 7
 
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
@@ -1116,7 +1116,7 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
     **Example**
 
@@ -1126,7 +1126,7 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
 
         import pennylane2 as qp
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.commute_ppr(max_pauli_size=2)
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("lightning.qubit", wires=2))
@@ -1149,21 +1149,23 @@ def commute_ppr_setup_inputs(max_pauli_size=0):
 
     >>> circuit()
     Array(-1.11022302e-16, dtype=float64)
-    >>> print(qp.specs(circuit, level=2)())
+    >>> print(qp.analyze(circuit, level=2)())
     Device: lightning.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: commute-ppr
+    Level: After commute-ppr
     <BLANKLINE>
-    Wire allocations: 2
-    Total gates: 7
-    Gate counts:
-    - PPR-pi/8-w1: 1
-    - PPR-pi/4-w1: 5
-    - PPR-pi/4-w2: 1
-    Measurements:
+    Quantum operations:
+    - Total: 7
+      - PPR-pi/4-w1: 5
+      - PPR-pi/4-w2: 1
+      - PPR-pi/8-w1: 1
+    Measurement processes:
     - expval(PauliZ): 1
-    Depth: Not computed
+    Total wires: 2
+    PBC Depths:
+    - Any commuting depth: 4
+    - Qubit disjoint depth: 6
 
     In the example above, the Clifford PPRs (:class:`~.PPR_4` instances) will be commuted past the
     non-Clifford PPR (:class:`~.PPR_8` instance). In the above output,
@@ -1219,7 +1221,7 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
     **Example**
 
@@ -1229,7 +1231,7 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
 
         import pennylane2 as qp
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.merge_ppr_ppm(max_pauli_size=2)
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("lightning.qubit", wires=2))
@@ -1243,20 +1245,22 @@ def merge_ppr_ppm_setup_inputs(max_pauli_size=0):
 
     >>> circuit()
     Array([0.5, 0.5, 0. , 0. ], dtype=float64)
-    >>> print(qp.specs(circuit, level=2)())
+    >>> print(qp.analyze(circuit, level=2)())
     Device: lightning.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: merge-ppr-ppm
+    Level: After merge-ppr-ppm
     <BLANKLINE>
-    Wire allocations: 2
-    Total gates: 3
-    Gate counts:
-    - PPM-w2: 1
-    - PPR-pi/4-w1: 2
-    Measurements:
+    Quantum operations:
+    - Total: 3
+      - PPM-w2: 1
+      - PPR-pi/4-w1: 2
+    Measurement processes:
     - probs(all wires): 1
-    Depth: Not computed
+    Total wires: 2
+    PBC Depths:
+    - Any commuting depth: 1
+    - Qubit disjoint depth: 2
 
     If a merging resulted in a PPM acting on more than ``max_pauli_size`` qubits, that merging
     operation would be skipped. In the above output, ``PPM-w<int>`` denotes the PPM weight (the
@@ -1317,7 +1321,7 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
     **Example**
 
@@ -1328,7 +1332,7 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
         import pennylane2 as qp
         from functools import partial
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.ppr_to_ppm
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("null.qubit", wires=2))
@@ -1348,24 +1352,26 @@ def ppr_to_ppm_setup_inputs(decompose_method="pauli-corrected", avoid_y_measure=
 
             return qp.expval(qp.Z(0))
 
-    >>> print(qp.specs(circuit, level=2)())
+    >>> print(qp.analyze(circuit, level=2)())
     Device: null.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: ppr-to-ppm
+    Level: After ppr-to-ppm
     <BLANKLINE>
-    Wire allocations: 8
-    Total gates: 22
-    Gate counts:
-    - PPM-w2: 6
-    - PPM-w1: 7
-    - PPM-w3: 1
-    - PPR-pi/2-w1: 6
-    - PPR-pi/2-w2: 1
-    - pbc.fabricate: 1
-    Measurements:
+    Quantum operations:
+    - Total: 22
+      - PPM-w1: 7
+      - PPM-w2: 6
+      - PPM-w3: 1
+      - PPR-pi/2-w1: 6
+      - PPR-pi/2-w2: 1
+      - pbc.fabricate: 1
+    Measurement processes:
     - expval(PauliZ): 1
-    Depth: Not computed
+    Total wires: 9
+    PBC Depths:
+    - Any commuting depth: 11
+    - Qubit disjoint depth: 13
 
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
@@ -1437,7 +1443,7 @@ def ppm_compilation_setup_inputs(
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
     **Example**
 
@@ -1447,7 +1453,7 @@ def ppm_compilation_setup_inputs(
 
         import pennylane2 as qp
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.ppm_compilation(decompose_method="clifford-corrected", max_pauli_size=2)
         @qp.qnode(qp.device("null.qubit", wires=2))
         def circuit():
@@ -1456,25 +1462,27 @@ def ppm_compilation_setup_inputs(
             qp.T(0)
             return qp.expval(qp.Z(0))
 
-    >>> print(qp.specs(circuit, level=1)())
+    >>> print(qp.analyze(circuit, level=1)())
     Device: null.qubit
     Device wires: 2
     Shots: Shots(total=None)
-    Level: ppm-compilation
+    Level: After ppm-compilation
     <BLANKLINE>
-    Wire allocations: 8
-    Total gates: 25
-    Gate counts:
-    - GlobalPhase: 3
-    - pbc.fabricate: 1
-    - PPM-w2: 6
-    - PPM-w1: 7
-    - PPM-w3: 1
-    - PPR-pi/2-w1: 6
-    - PPR-pi/2-w2: 1
-    Measurements:
+    Quantum operations:
+    - Total: 25
+      - GlobalPhase: 3
+      - PPM-w1: 7
+      - PPM-w2: 6
+      - PPM-w3: 1
+      - PPR-pi/2-w1: 6
+      - PPR-pi/2-w2: 1
+      - pbc.fabricate: 1
+    Measurement processes:
     - expval(PauliZ): 1
-    Depth: Not computed
+    Total wires: 9
+    PBC Depths:
+    - Any commuting depth: 12
+    - Qubit disjoint depth: 14
 
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
@@ -1716,7 +1724,7 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
     .. note::
 
         For better compatibility with other PennyLane functionality, ensure that PennyLane program
-        capture is enabled with ``@qjit(capture=True)``.
+        capture is enabled with ``@qjit``.
 
     **Example**
 
@@ -1729,7 +1737,7 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
 
         import pennylane2 as qp
 
-        @qp.qjit(capture=True)
+        @qp.qjit
         @qp.transforms.decompose_arbitrary_ppr
         @qp.transforms.to_ppr
         @qp.qnode(qp.device("null.qubit", wires=3))
@@ -1737,24 +1745,26 @@ def decompose_arbitrary_ppr_setup_inputs():  # pragma: nocover
             qp.PauliRot(0.1, pauli_word="XY", wires=[0, 1])
             return qp.expval(qp.Z(0))
 
-    >>> print(qp.specs(circuit, level=2)())
+    >>> print(qp.analyze(circuit, level=2)())
     Device: null.qubit
     Device wires: 3
     Shots: Shots(total=None)
-    Level: decompose-arbitrary-ppr
+    Level: After decompose-arbitrary-ppr
     <BLANKLINE>
-    Wire allocations: 3
-    Total gates: 6
-    Gate counts:
-    - pbc.prepare: 1
-    - PPM-w3: 1
-    - PPM-w1: 1
-    - PPR-pi/2-w1: 1
-    - PPR-pi/2-w2: 1
-    - PPR-Phi-w1: 1
-    Measurements:
+    Quantum operations:
+    - Total: 6
+      - PPM-w1: 1
+      - PPM-w3: 1
+      - PPR-Phi-w1: 1
+      - PPR-pi/2-w1: 1
+      - PPR-pi/2-w2: 1
+      - pbc.prepare: 1
+    Measurement processes:
     - expval(PauliZ): 1
-    Depth: Not computed
+    Total wires: 4
+    PBC Depths:
+    - Any commuting depth: 4
+    - Qubit disjoint depth: 4
 
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
@@ -1828,30 +1838,34 @@ def graph_decomposition_setup_inputs(
     .. code-block:: python
 
         import pennylane2 as qp
-        import pennylane2.numpy as np
+        from numpy import pi
+        from pennylane2.decomposition import add_decomps
 
         from catalyst import qjit
-        from catalyst.jax_primitives import decomposition_rule
         from catalyst.passes import cancel_inverses, graph_decomposition, merge_rotations
 
 
-        @decomposition_rule(op_type=qp.PauliX)
-        def x_to_rx(wire: int):
-            qp.RX(np.pi, wire)
+        @qp.register_resources({qp.RX: 1})
+        def x_to_rx(wires):
+            qp.RX(pi, wires)
 
 
-        @decomposition_rule(op_type=qp.PauliY)
-        def y_to_ry(wire: int):
-            qp.RY(np.pi, wire)
+        @qp.register_resources({qp.RY: 1})
+        def y_to_ry(wires):
+            qp.RY(pi, wires)
 
 
-        @decomposition_rule(op_type=qp.Hadamard)
-        def h_to_rx_ry(wire: int):
-            qp.RX(np.pi / 2, wire)
-            qp.RY(np.pi / 2, wire)
+        @qp.register_resources({qp.RX: 1, qp.RY: 1})
+        def h_to_rx_ry(wires):
+            qp.RX(pi / 2, wires)
+            qp.RY(pi / 2, wires)
 
 
-        @qjit(capture=True)
+        add_decomps(qp.PauliX, x_to_rx)
+        add_decomps(qp.PauliY, y_to_ry)
+        add_decomps(qp.Hadamard, h_to_rx_ry)
+
+        @qjit
         @graph_decomposition(gate_set={qp.Rot})
         @merge_rotations
         @graph_decomposition(
@@ -1869,17 +1883,13 @@ def graph_decomposition_setup_inputs(
             qp.PauliY(0)
             qp.RY(x + y, wires=0)
 
-            # register custom decomposition rules
-            x_to_rx(int)
-            y_to_ry(int)
-            h_to_rx_ry(int)
-
             return qp.state()
 
-    >>> qp.specs(circuit, level="device")(1.23, 4.56).resources.gate_types
-    {'Rot': 2}
+    >>> _, specs = qp.track(circuit)(1.23, 4.56)
+    >>> specs.resources.counts
+    {'Rot': 5}
     """
-    if not isinstance(gate_set, dict):
+    if not isinstance(gate_set, (dict, qp.decomposition.GateSet)):
         gate_set = {to_name(op): 1.0 for op in gate_set}
     else:
         gate_set = {to_name(op): float(cost) for op, cost in gate_set.items()}
