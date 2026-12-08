@@ -256,7 +256,19 @@ def GraphDecompositionPass : Pass<"graph-decomposition", "mlir::ModuleOp"> {
             /*CLI name*/"inline-rule-body",
             /*Type*/"bool",
             /*Default*/[{ false }],
-            /*Description*/"Whether to inline the rule body. Defaults to false.">
+            /*Description*/"Whether to inline the rule body. Defaults to false.">,
+        Option<
+            /*C++ name*/"outputJson",
+            /*CLI name*/"output-json",
+            /*Type*/"bool",
+            /*Default*/[{ false }],
+            /*Description*/"Write the decomposition graph and solution as JSON (requires output-fname).">,
+        Option<
+            /*C++ name*/"outputFname",
+            /*CLI name*/"output-fname",
+            /*Type*/"std::string",
+            /*Default*/[{ "" }],
+            /*Description*/"Filename for the decomposition graph JSON (only when output-json is true).">
     ];
 
     let dependentDialects = [
