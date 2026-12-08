@@ -179,7 +179,8 @@ def DelegateFeedforwardPass : Pass<"delegate-feedforward", "mlir::ModuleOp"> {
 
         The rewrite applies to the whole function or not at all. It fails, naming the op, on any
         other use of an outcome: classical control flow, arithmetic outside the supported set,
-        or an outcome returned or sampled as a value.
+        or an outcome returned or sampled as a value. It also fails on a call to a function that
+        measures, since only the function that initializes the device is rewritten.
     }];
 
     let dependentDialects = [ "catalyst::quantum::QuantumDialect", "catalyst::pbc::PBCDialect" ];

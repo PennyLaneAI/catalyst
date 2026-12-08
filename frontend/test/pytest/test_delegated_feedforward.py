@@ -62,9 +62,10 @@ def test_device_method_needs_the_capability():
         qp.H(0)
         return qp.sample(wires=[0])
 
-    # lightning.qubit lists "device" for its Python path; under qjit its library has no
-    # Delegated extension, so either the compiler or the load check refuses it.
-    with pytest.raises((CompileError, RuntimeError)):
+    # lightning.qubit lists only "one-shot" among its qjit supported_mcm_methods.
+    with pytest.raises(
+        CompileError, match="does not list 'device' among its supported_mcm_methods"
+    ):
         circuit()
 
 

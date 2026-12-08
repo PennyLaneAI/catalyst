@@ -21,6 +21,8 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/SymbolTable.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 
@@ -165,6 +167,26 @@ bool isPredicable(Operation *op) {
     return isPure(op) && op->getNumRegions() == 0;
 }
 
+/// Whether `callable`, or a function it calls, measures.
+bool measures(Operation *callable, SymbolTableCollection &symbols, DenseSet<Operation *> &visited) {
+    if (!visited.insert(callable).second) {
+        return false;
+    }
+    WalkResult walk = callable->walk([&](Operation *op) {
+        if (isa<quantum::MeasureOp, pbc::PPMeasurementOp, pbc::SelectPPMeasurementOp>(op)) {
+            return WalkResult::interrupt();
+        }
+        if (auto call = dyn_cast<CallOpInterface>(op)) {
+            Operation *callee = call.resolveCallableInTable(&symbols);
+            if (callee && measures(callee, symbols, visited)) {
+                return WalkResult::interrupt();
+            }
+        }
+        return WalkResult::advance();
+    });
+    return walk.wasInterrupted();
+}
+
 class Delegator {
   public:
     Delegator(func::FuncOp func, quantum::PostselectMode mode)
@@ -175,6 +197,24 @@ class Delegator {
         func.walk([&](quantum::DeviceInitOp op) { device = op; });
         if (!device) {
             return success();
+        }
+
+        // Only this function is rewritten. A function it calls would still read each outcome as
+        // a bit, and on a delegated program the device returns a handle instead.
+        SymbolTableCollection symbols;
+        WalkResult calls = func.walk([&](CallOpInterface call) {
+            DenseSet<Operation *> visited;
+            Operation *callee = call.resolveCallableInTable(&symbols);
+            if (callee && measures(callee, symbols, visited)) {
+                call.emitError(errorPrefix) << "the called function measures; on a delegated "
+                                               "program, measurements must be in the function "
+                                               "that initializes the device";
+                return WalkResult::interrupt();
+            }
+            return WalkResult::advance();
+        });
+        if (calls.wasInterrupted()) {
+            return failure();
         }
 
         // Measurement outcomes become handles. Their users are rewritten below; until then the

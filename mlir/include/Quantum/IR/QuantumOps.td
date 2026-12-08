@@ -1398,8 +1398,10 @@ def DelegateOp : Quantum_Op<"delegate"> {
     }];
 }
 
+// Each op allocates a new handle on the device, which `quantum.result.release` frees. They are not
+// `Pure`: CSE would merge two handles that are each released.
 class Result_Op<string mnemonic, list<Trait> traits = []> :
-        Quantum_Op<"result." # mnemonic, traits # [Pure]>;
+        Quantum_Op<"result." # mnemonic, traits # [MemoryEffects<[MemAlloc]>]>;
 
 def ResultConstantOp : Result_Op<"constant"> {
     let summary = "A result handle that holds the same value in every shot.";

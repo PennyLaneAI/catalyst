@@ -13,6 +13,7 @@
 // limitations under the License.
 
 // RUN: quantum-opt %s --delegate-feedforward --split-input-file --verify-diagnostics | FileCheck %s
+// RUN: quantum-opt %s --delegate-feedforward --cse --split-input-file --verify-diagnostics | FileCheck %s --check-prefix=CSE
 
 // The pauli-corrected pi/8 gadget: a measurement-dependent basis, then a conditional Pauli.
 
@@ -155,6 +156,71 @@ func.func @released_in_one_branch(%q: !quantum.bit, %aux: !quantum.bit) -> !quan
     } else {
         scf.yield %a : !quantum.bit
     }
+    return %r : !quantum.bit
+}
+
+// -----
+
+// Each result op allocates its own handle, which is released once. CSE must not merge two of them.
+
+// CSE-LABEL: @handles_survive_cse
+func.func @handles_survive_cse(%q: !quantum.bit, %p: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    quantum.device ["librtd_null_qubit.so", "NullQubit", "{}"]
+    %m0, %q1 = pbc.ppm ["Z"] %q : i1, !quantum.bit
+    %m1, %p1 = pbc.ppm ["Z"] %p : i1, !quantum.bit
+    // CSE: [[first:%.+]] = quantum.result.constant false
+    // CSE: quantum.result.release [[first]]
+    // CSE: [[second:%.+]] = quantum.result.constant false
+    // CSE: quantum.result.select {{.*}}, [[second]]
+    // CSE: quantum.result.release [[second]]
+    %a = arith.andi %m0, %m1 : i1
+    %q2 = pbc.ppr ["X"](2) %q1 cond(%a) : !quantum.bit
+    %b = arith.andi %m1, %m0 : i1
+    %p2 = pbc.ppr ["X"](2) %p1 cond(%b) : !quantum.bit
+    quantum.device_release
+    return %q2, %p2 : !quantum.bit, !quantum.bit
+}
+
+// -----
+
+// Only the function that initializes the device is rewritten, so a callee that measures would
+// read a handle as a bit.
+
+func.func private @measures(%q: !quantum.bit, %p: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    %m, %q1 = pbc.ppm ["Z"] %q : i1, !quantum.bit
+    %p1 = pbc.ppr ["X"](2) %p cond(%m) : !quantum.bit
+    return %q1, %p1 : !quantum.bit, !quantum.bit
+}
+
+func.func private @calls_measures(%q: !quantum.bit, %p: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    %r:2 = func.call @measures(%q, %p) : (!quantum.bit, !quantum.bit) -> (!quantum.bit, !quantum.bit)
+    return %r#0, %r#1 : !quantum.bit, !quantum.bit
+}
+
+func.func @measuring_callee(%q: !quantum.bit, %p: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    quantum.device ["librtd_null_qubit.so", "NullQubit", "{}"]
+    // expected-error@+1 {{the called function measures}}
+    %r:2 = func.call @calls_measures(%q, %p) : (!quantum.bit, !quantum.bit) -> (!quantum.bit, !quantum.bit)
+    quantum.device_release
+    return %r#0, %r#1 : !quantum.bit, !quantum.bit
+}
+
+// -----
+
+// A called function that only applies gates is fine.
+
+func.func private @flip(%q: !quantum.bit) -> !quantum.bit {
+    %x = quantum.custom "PauliX"() %q : !quantum.bit
+    return %x : !quantum.bit
+}
+
+// CHECK-LABEL: @gate_callee
+func.func @gate_callee(%q: !quantum.bit) -> !quantum.bit {
+    quantum.device ["librtd_null_qubit.so", "NullQubit", "{}"]
+    // CHECK: quantum.delegate
+    // CHECK: call @flip
+    %r = func.call @flip(%q) : (!quantum.bit) -> !quantum.bit
+    quantum.device_release
     return %r : !quantum.bit
 }
 
