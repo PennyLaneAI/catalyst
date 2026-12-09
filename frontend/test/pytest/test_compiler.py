@@ -154,7 +154,7 @@ class TestCompilerOptions:
             z = expensive_function(1, 2)
             return x + z
 
-        with instrumentation(filename=None, detailed=True):
+        with instrumentation("session", filename=None, detailed=True):
             fn(2)
 
         capture_result = capsys.readouterr()
