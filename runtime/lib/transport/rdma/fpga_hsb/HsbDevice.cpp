@@ -270,6 +270,8 @@ void HsbDevice::hsb_configure(const DataPlane &dp) {
     TP_CHECK(dp.ring_pitch != 0 && dp.ring_pitch % HSB_PAGE_SIZE == 0 && dp.ring_slots != 0 &&
                  dp.ring_slots <= 4096,
              "hsb: bad ring (pitch %u, slots %u)", dp.ring_pitch, dp.ring_slots);
+    TP_CHECK(dp.packet_pages != 0 && dp.packet_pages <= MAX_PACKET_PAGES,
+             "hsb: %u-page packets, want 1 to %u", dp.packet_pages, MAX_PACKET_PAGES);
     const std::uint32_t version = ecb_read(HSB_IP_VERSION) & 0xFFFF;
     TP_CHECK(version >= HSB_IP_VERSION_MIN, "hsb: HSB IP version 0x%04x < 0x%04x", version,
              HSB_IP_VERSION_MIN);
@@ -277,7 +279,7 @@ void HsbDevice::hsb_configure(const DataPlane &dp) {
     // The VP stays off while its registers change.
     ecb_write(hif + HSB_DP_VP_MASK, ecb_read(hif + HSB_DP_VP_MASK) & ~1u);
 
-    ecb_write(hif + HSB_DP_PACKET_SIZE, 8); // 8 x 128 B: one packet per message
+    ecb_write(hif + HSB_DP_PACKET_SIZE, dp.packet_pages);
     ecb_write(hif + HSB_DP_PACKET_UDP_PORT, HSB_DATA_SOURCE_UDP_PORT);
     ecb_write(vp + HSB_DP_BUFFER_LENGTH, dp.frame_bytes);
     ecb_write(vp + HSB_DP_HOST_MAC_LOW, (std::uint32_t{dp.host_mac[2]} << 24) |
@@ -309,6 +311,25 @@ void HsbDevice::hsb_stop() noexcept {
     try {
         const std::uint32_t mask = HSB_HIF(0) + HSB_DP_VP_MASK;
         ecb_write(mask, ecb_read(mask) & ~1u);
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "[hsb] %s\n", e.what());
+    }
+}
+
+void HsbDevice::data_gen_start(std::uint32_t rate, bool prbs) {
+    TP_CHECK(rate != 0 && rate <= 0xFFFF, "hsb: data_gen rate %u, want 1 to 65535", rate);
+    const std::uint32_t dg = HSB_DATA_GEN(0);
+    // The generator starts on the 0 -> 1 edge of ON.
+    ecb_write(dg + HSB_DG_ENA, 0);
+    ecb_write(dg + HSB_DG_MODE, prbs ? HSB_DG_MODE_PRBS : HSB_DG_MODE_COUNTER);
+    ecb_write(dg + HSB_DG_SEED, 1);
+    ecb_write(dg + HSB_DG_RATE, rate);
+    ecb_write(dg + HSB_DG_ENA, HSB_DG_ON | HSB_DG_CONTINUOUS);
+}
+
+void HsbDevice::data_gen_stop() noexcept {
+    try {
+        ecb_write(HSB_DATA_GEN(0) + HSB_DG_ENA, 0);
     } catch (const std::exception &e) {
         std::fprintf(stderr, "[hsb] %s\n", e.what());
     }

@@ -24,6 +24,13 @@
   [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
   [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
 
+* A `cpu_verbs` coprocessor can take a one-way stream: with `stream=<frame bytes>` in its config,
+  the peer fills one ring slot per frame, and the coprocessor hands each frame to its function.
+  The new `stream_monitor` function publishes what arrives in shared memory. The `hsb_hwhs`
+  controller streams with `stream=1`: `run_paced()` starts HSB's data generator, which writes frames until `stop()`, or for `stream_seconds`. With `stream_pattern=prbs`, it sends pseudo-random values
+  instead of a counter.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA GPU sends each reply
   itself through the NIC's BlueFlame register. `gpu_send=0` in the coprocessor's
   config leaves the replies to the host. On a GPU that shares host memory, such as a GH200, the
