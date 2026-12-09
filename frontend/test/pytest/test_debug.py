@@ -259,6 +259,25 @@ class TestPrintStage:
 
         func.workspace.cleanup()
 
+    def test_nameloc_in_saved_ir(self):
+        """With use_nameloc, the IR saved after each pipeline and each pass names the arguments."""
+
+        @qjit(keep_intermediate="pass", use_nameloc=True)
+        def func(x, y):
+            return x * y
+
+        # Create tmp workspaces for intermediates to avoid CI race conditions
+        func.use_cwd_for_workspace = False
+        func.jit_compile((0.3, 0.4))
+
+        workspace = pathlib.Path(str(func.workspace))
+        stage_irs = [path.read_text() for path in workspace.glob("*_After*.mlir")]
+        pass_irs = [path.read_text() for path in workspace.glob("*/*.mlir")]
+        func.workspace.cleanup()
+
+        assert stage_irs and pass_irs
+        assert all(re.search(r"@jit_func\(%x: .*%y: ", ir) for ir in stage_irs + pass_irs)
+
     def test_invalid_object(self):
         """Test the function on a non-QJIT object."""
 

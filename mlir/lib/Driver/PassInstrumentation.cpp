@@ -74,7 +74,7 @@ void CatalystPassInstrumentation::runAfterPassFailed(mlir::Pass *pass, mlir::Ope
     this->options.diagnosticStream << "While processing '" << pass->getName().str() << "' pass ";
     std::string tmp;
     llvm::raw_string_ostream s{tmp};
-    s << *operation;
+    operation->print(s, this->options.getOpPrintingFlags().useLocalScope());
     if (this->options.keepIntermediate) {
         driver::dumpToFile(
             this->options,
@@ -93,12 +93,14 @@ void CatalystPassInstrumentation::dumpIRAfterPass(mlir::Pass *pass, mlir::Operat
     // Save IR after pass
     std::string tmp;
     llvm::raw_string_ostream s{tmp};
+    mlir::OpPrintingFlags flags = this->options.getOpPrintingFlags();
+    flags.useLocalScope();
     if (this->options.dumpModuleScope) {
         mlir::ModuleOp mod = isa<mlir::ModuleOp>(op) ? cast<mlir::ModuleOp>(op)
                                                      : op->getParentOfType<mlir::ModuleOp>();
-        s << mod;
+        mod->print(s, flags);
     } else {
-        s << *op;
+        op->print(s, flags);
     }
     std::string fileName;
     llvm::raw_string_ostream os(fileName);

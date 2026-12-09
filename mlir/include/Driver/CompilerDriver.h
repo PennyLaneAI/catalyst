@@ -113,6 +113,15 @@ struct CompilerOptions {
     bool dumpPassPipeline;
     /// If true, the compiler will write bytecode rather than text.
     bool shouldEmitBytecode;
+
+    /// Flags for printing IR, shared by the output file and intermediate dumps.
+    mlir::OpPrintingFlags getOpPrintingFlags() const {
+        mlir::OpPrintingFlags flags;
+        if (useNameLocAsPrefix) {
+            flags.printNameLocAsPrefix();
+        }
+        return flags;
+    }
 };
 
 /**

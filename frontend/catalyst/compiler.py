@@ -703,7 +703,10 @@ class Compiler:
         workspace = args[0] if args else kwargs.get("workspace")
         module_name = str(mlir_module.operation.attributes["sym_name"]).replace('"', "")
         ir = mlir_module.operation.get_asm(
-            binary=False, print_generic_op_form=using_python_compiler, assume_verified=True
+            binary=False,
+            print_generic_op_form=using_python_compiler,
+            assume_verified=True,
+            enable_debug_info=self.options.use_nameloc,
         )
 
         # Save intermediate IR before any compiler transformation is applied

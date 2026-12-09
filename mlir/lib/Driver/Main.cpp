@@ -28,6 +28,7 @@
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 #include "mlir/Bytecode/BytecodeWriter.h" // mlir::writeBytecodeToFile
+#include "mlir/Debug/CLOptionsSetup.h"    // mlir::tracing::InstallDebugHandler
 #include "mlir/IR/BuiltinOps.h"           // mlir::ModuleOp
 #include "mlir/IR/Diagnostics.h"          // mlir::Diagnostic
 #include "mlir/IR/MLIRContext.h"          // mlir::MLIRContext
@@ -64,10 +65,7 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
                                       mlir::DialectRegistry &registry) {
     using timer = catalyst::utils::Timer<>;
 
-    mlir::OpPrintingFlags opPrintingFlags{};
-    if (options.useNameLocAsPrefix) {
-        opPrintingFlags.printNameLocAsPrefix();
-    }
+    mlir::OpPrintingFlags opPrintingFlags = options.getOpPrintingFlags();
 
     mlir::MLIRContext ctx(registry);
     ctx.printOpOnDiagnostic(true);
@@ -78,6 +76,11 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
     // The transform dialect doesn't appear to load dependent dialects
     // fpr named passes.
     ctx.loadAllAvailableDialects();
+
+    // Apply MLIR's action tracing options (--log-actions-to, --profile-actions-to,
+    // --mlir-debug-counter, --mlir-enable-debugger-hook), as mlir-opt does.
+    mlir::tracing::InstallDebugHandler installDebugHandler(
+        ctx, mlir::tracing::DebugConfig::createFromCLOptions());
 
     mlir::ScopedDiagnosticHandler scopedHandler(
         &ctx, [&](mlir::Diagnostic &diag) { diag.print(options.diagnosticStream); });

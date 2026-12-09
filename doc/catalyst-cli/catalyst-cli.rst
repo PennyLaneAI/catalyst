@@ -130,7 +130,8 @@ are saved. Using ``--keep-intermediate`` is equivalent to using ``--save-ir-afte
 ``--use-nameloc-as-prefix[=<true|false>]``
 """"""""""""""""""""""""""""""""""""""""""
 
-Print SSA IDs using their name location, if provided, as prefix. By default, name location information is not used.
+Print SSA IDs using their name location, if provided, as prefix. This applies to the output and to
+the intermediate files. By default, name location information is not used.
 Name location, or named source location, is a type of source location information that allows attaching a name to a child location.
 
 ``--{passname}``
@@ -209,6 +210,17 @@ given stage. The stages that are currently available are:
 """""""""""""""""""""""""""""""""""""""""""
 
 Print (to stderr) the pipeline(s) that will be run.
+
+``--log-actions-to=<file>``, ``--profile-actions-to=<file>``, ``--mlir-debug-counter=<counters>``
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Trace the passes and pattern applications of the compilation with MLIR's
+`action framework <https://mlir.llvm.org/docs/ActionTracing/>`_. ``--log-actions-to`` writes a
+line for each of them to a file, or to stdout with ``-``. ``--profile-actions-to`` writes them as a
+Chrome trace, which can be opened in Perfetto. ``--mlir-debug-counter`` limits how many of them
+run, which helps find the rewrite that breaks a program. For example,
+``--mlir-debug-counter=apply-pattern-skip=0,apply-pattern-count=7`` allows only the first seven
+pattern application attempts.
 
 Examples
 ^^^^^^^^

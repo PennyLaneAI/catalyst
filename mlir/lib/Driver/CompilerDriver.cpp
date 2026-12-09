@@ -416,7 +416,7 @@ llvm::LogicalResult catalyst::driver::runPipeline(PassManager &pm, const Compile
     if (options.keepIntermediate && (options.checkpointStage.empty() || output.isCheckpointFound)) {
         std::string tmp;
         llvm::raw_string_ostream s{tmp};
-        s << moduleOp;
+        moduleOp->print(s, options.getOpPrintingFlags().useLocalScope());
         dumpToFile(options, output.nextPipelineSummaryFilename(pipeline.getName(), ".mlir"), tmp);
     }
     return success();

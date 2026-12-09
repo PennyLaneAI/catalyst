@@ -214,6 +214,13 @@
 
 <h3>Improvements 🛠</h3>
 
+* The `catalyst` compiler tool now applies MLIR's action tracing options to the passes it runs.
+  `--log-actions-to` logs each pass and pattern application, `--profile-actions-to` writes them as
+  a Chrome trace, `--mlir-debug-counter` limits how many of them run, and
+  `--mlir-enable-debugger-hook` lets a debugger break on them. Before, the tool accepted these
+  options and ignored them.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
@@ -1045,6 +1052,12 @@
 <h3>Deprecations 👋</h3>
 
 <h3>Bug fixes 🐛</h3>
+
+* Fixed a bug where `use_nameloc=True` did not apply to the IR files saved with
+  `keep_intermediate`. The IR saved after each pipeline, after each pass, and after a failed pass
+  now names values after their name locations, such as the function's argument names, as the
+  `mlir` and `mlir_opt` properties of a `qjit` object do.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
