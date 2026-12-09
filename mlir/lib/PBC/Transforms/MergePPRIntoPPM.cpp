@@ -54,8 +54,10 @@ bool verifyNextNonClifford(PPMeasurementOp op, Operation *nextOp) {
 }
 
 /// The prevOp is valid when:
-/// 1. prevOp is a non-Clifford operation. (We want to absorb the Clifford PPR into PPM)
+/// 1. prevOp is a Clifford operation. (We want to absorb the Clifford PPR into PPM)
 /// 2. The users of the users of prevOp are not PPMeasurementOp.
+/// 3. prevOp is unconditional. A conditional PPR is the identity when its condition is false,
+///    so absorbing it would apply its conjugation to the measurement unconditionally.
 ///
 /// For example, if PPRotationOp is Z⊗Z and prevOp is X⊗X:
 ///
@@ -71,7 +73,7 @@ bool verifyPrevNonClifford(PPMeasurementOp op, PPRotationOp prevOp) {
         return false;
     }
 
-    if (prevOp.isNonClifford()) {
+    if (prevOp.isNonClifford() || prevOp.getCondition()) {
         return false;
     }
 

@@ -1073,6 +1073,12 @@
   into identity-only Pauli product rotations, which had an incorrect global phase of -1.
   [(#3571)](https://github.com/PennyLaneAI/catalyst/pull/3571)
 
+* The `merge-ppr-ppm` and `commute-ppr` passes no longer rewrite around a conditional `pbc.ppr` as
+  though it always ran. A conditional PPR is the identity when its condition is false, so absorbing
+  it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
+  conditional is not valid.
+  [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
+
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
   [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
