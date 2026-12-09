@@ -143,28 +143,28 @@ class TestCompilerOptions:
         assert "run" in capture
 
     def test_compilation_with_instrumentation_wrapper(self, capsys):
-            """Test if the output sections from compilation with instrumentation are correct"""
+        """Test if the output sections from compilation with instrumentation are correct"""
 
-            @instruments.instrument
-            def expensive_function(a, b):
-                return a + b
-    
-            @qjit
-            def fn(x):
-                z = expensive_function(1,2)
-                return x + z
-    
-            with instrumentation(filename=None, detailed=True):
-                fn(2)
-    
-            capture_result = capsys.readouterr()
-            capture = capture_result.out + capture_result.err
-            assert "expensive_function" in capture
-            assert "capture" in capture
-            assert "generate_ir" in capture
-            assert "compile" in capture
-            assert "link" in capture
-            assert "run" in capture
+        @instruments.instrument
+        def expensive_function(a, b):
+            return a + b
+
+        @qjit
+        def fn(x):
+            z = expensive_function(1, 2)
+            return x + z
+
+        with instrumentation(filename=None, detailed=True):
+            fn(2)
+
+        capture_result = capsys.readouterr()
+        capture = capture_result.out + capture_result.err
+        assert "expensive_function" in capture
+        assert "capture" in capture
+        assert "generate_ir" in capture
+        assert "compile" in capture
+        assert "link" in capture
+        assert "run" in capture
 
     @pytest.mark.parametrize(
         "input_value, expected_level",
