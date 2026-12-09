@@ -1222,6 +1222,11 @@
   committed, instead of writing into an unallocated buffer.
   [(#3281)](https://github.com/PennyLaneAI/catalyst/pull/3281)
 
+* `gridsynth` now raises a `ValueError` for an `epsilon` that is not positive and finite.
+  Previously, `nan` and `inf` were accepted silently, and `epsilon=0.0` made `qp.analyze` fail
+  with a `JSONDecodeError`.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * `qp.specs` no longer fails on programs compiled with the `gridsynth` pass, and no longer counts
   an extra wire per decomposed rotation. The pass also reports an error for controlled `RZ` and
   `PhaseShift` gates instead of crashing.
@@ -1674,6 +1679,10 @@
   passes and by `gridsynth` with `ppr_basis=True` are updated: they run on `lightning.qubit`,
   `lightning.kokkos` and `lightning.gpu` or `null.qubit` (for mock-execution).
   [(#3413)](https://github.com/PennyLaneAI/catalyst/pull/3413)
+
+* The `gridsynth` example now defines the rotation angle as a typed argument and compiles with
+  `target="mlir_opt"`, so it produces the MLIR it shows.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
 
 <h3>Contributors ✍️</h3>
 
