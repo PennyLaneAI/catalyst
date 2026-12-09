@@ -245,11 +245,18 @@ def _rem_apply_to_samples(
 
     # Column k of the bitstrings is wire k, paired with confusion_matrices[k]. With rows
     # measured and columns prepared, transition_probs[i, j] is the probability of measuring
-    # bitstring i when bitstring j was prepared.
-    stretched = jax.vmap(_stretch_confusion_matrix, in_axes=(1, 0))(
-        unique_bitstrings, confusion_matrices
-    )  # (n_qubits, K, K)
-    transition_probs = jnp.prod(stretched, axis=0)
+    # bitstring i when bitstring j was prepared. The per-wire factors are multiplied in one
+    # wire at a time, so that memory holds one (K, K) product instead of n_qubits factors.
+    def _multiply_wire_factor(transition_probs, wire):
+        wire_values, confusion_matrix = wire
+        return transition_probs * _stretch_confusion_matrix(wire_values, confusion_matrix), None
+
+    k = unique_bitstrings.shape[0]
+    transition_probs, _ = jax.lax.scan(
+        _multiply_wire_factor,
+        jnp.ones((k, k), dtype=confusion_matrices.dtype),
+        (unique_bitstrings.T, confusion_matrices),
+    )
 
     # Pin rows/cols for non-counted bitstrings to the identity, so the linear
     # solve sees a well-conditioned reduced system.
