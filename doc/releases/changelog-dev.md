@@ -1055,6 +1055,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where pressing Ctrl-C after a `@qjit` call crashed Python instead of raising
+  `KeyboardInterrupt`. Each call sets up its own Ctrl-C handler and now removes it when the call
+  returns.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
   capture, such as a shared observable, failed in every QNode after the first with
   `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so

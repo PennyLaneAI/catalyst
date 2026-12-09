@@ -16,9 +16,10 @@
 #include "nanobind/stl/string.h"
 #include "nanobind/stl/vector.h"
 
-#include <csignal>
 #include <string>
 #include <vector>
+
+#include <signal.h>
 
 // TODO: Periodically check and increment version.
 // https://endoflife.date/numpy
@@ -194,10 +195,21 @@ nb::list move_returns(void *memref_array_ptr, nb::object result_desc, nb::object
     return returns;
 }
 
+// Turns CTRL-C into a C++ exception while in scope, then puts the previous SIGINT handler back.
+struct SigintGuard {
+    struct sigaction previous;
+    SigintGuard() {
+        struct sigaction action = {};
+        action.sa_handler = [](int) { throw std::runtime_error("KeyboardInterrupt (SIGINT)"); };
+        sigemptyset(&action.sa_mask);
+        sigaction(SIGINT, &action, &previous);
+    }
+    ~SigintGuard() { sigaction(SIGINT, &previous, nullptr); }
+};
+
 nb::list wrap(nb::object func, nb::tuple py_args, nb::object result_desc, nb::object transfer,
               nb::dict numpy_arrays) {
-    // Install signal handler to catch user interrupts (e.g. CTRL-C).
-    signal(SIGINT, [](int code) { throw std::runtime_error("KeyboardInterrupt (SIGINT)"); });
+    SigintGuard sigint_guard;
 
     nb::list returns;
 

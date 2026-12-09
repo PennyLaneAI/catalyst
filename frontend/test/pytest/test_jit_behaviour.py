@@ -14,6 +14,9 @@
 
 import os
 import random
+import subprocess
+import sys
+import textwrap
 import warnings
 from copy import deepcopy
 from functools import partial
@@ -1436,6 +1439,29 @@ class TestAOTCompileErrors:
         assert "Cannot compile" in caplog.text
         with pytest.raises(ValueError, match="Cannot compile"):
             f(0.5)
+
+
+def test_ctrl_c_after_call():
+    """Test that CTRL-C after a qjit call raises KeyboardInterrupt instead of aborting."""
+    script = textwrap.dedent("""
+        import signal
+        from catalyst import qjit
+
+        @qjit
+        def f(x):
+            return x + 1
+
+        f(1.0)
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except KeyboardInterrupt:
+            print("KeyboardInterrupt")
+        """)
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "KeyboardInterrupt"
 
 
 @pytest.mark.parametrize("enable_aot", [True, False])
