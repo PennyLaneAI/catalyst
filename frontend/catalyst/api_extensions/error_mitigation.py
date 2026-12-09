@@ -276,9 +276,9 @@ def mitigate_with_rem(
         import pennylane2 as qp
         from catalyst import qjit, mitigate_with_rem
 
-        # qrack requires shots on the device when readout_noise_prob is set
-        dev = qp.device("qrack.simulator", wires=2, shots=1000, readout_noise_prob=0.1)
+        dev = qp.device("qrack.simulator", wires=2, readout_noise_prob=0.1)
 
+        @qp.set_shots(1000)
         @qp.qnode(dev)
         def circuit(x):
             qp.RX(x, wires=0)
@@ -318,8 +318,9 @@ def mitigate_with_rem(
 
     .. code-block:: python
 
-        dev = qp.device("qrack.simulator", wires=20, shots=1000, readout_noise_prob=0.01)
+        dev = qp.device("qrack.simulator", wires=20, readout_noise_prob=0.01)
 
+        @qp.set_shots(1000)
         @qp.qnode(dev)
         def circuit():
             qp.Hadamard(wires=0)
