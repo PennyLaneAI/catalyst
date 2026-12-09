@@ -118,6 +118,31 @@ class TestCompilerOptions:
         assert os.environ.get("ENABLE_DIAGNOSTICS") == "ON"
 
     @pytest.mark.parametrize(
+        "detailed",
+        [
+            (True),
+            (False),
+        ],
+    )
+    def test_compilation_with_instrumentation_output(self, capsys, backend, detailed):
+        """Test if the output sections from compilation with instrumentation are correct"""
+
+        @qp.qnode(qp.device(backend, wires=1))
+        def circuit():
+            return qp.state()
+
+        with instrumentation(circuit.__name__, filename=None, detailed=detailed):
+            qjit(circuit)()
+
+        capture_result = capsys.readouterr()
+        capture = capture_result.out + capture_result.err
+        assert "capture" in capture
+        assert "generate_ir" in capture
+        assert "compile" in capture
+        assert "link" in capture
+        assert "run" in capture
+
+    @pytest.mark.parametrize(
         "input_value, expected_level",
         [
             (None, KeepIntermediateLevel.NONE),

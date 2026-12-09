@@ -45,7 +45,14 @@ from catalyst.backline import (
     settle_executors,
 )
 from catalyst.compiled_functions import CompilationCache, CompiledFunction
-from catalyst.compiler import CompileOptions, Compiler, LinkerDriver, canonicalize, to_llvm, to_mlir_opt
+from catalyst.compiler import (
+    CompileOptions,
+    Compiler,
+    LinkerDriver,
+    canonicalize,
+    to_llvm,
+    to_mlir_opt,
+)
 from catalyst.debug.instruments import instrument
 from catalyst.from_plxpr import trace_from_pennylane
 from catalyst.jax_tracer import lower_jaxpr_to_mlir, trace_to_jaxpr
@@ -780,9 +787,7 @@ class QJIT(CatalystCallable):
 
         with _target_compile_options(self.compile_options):
             output_file = self.compile()
-            self.compiled_function = (
-                self.link(output_file)
-            )
+            self.compiled_function = self.link(output_file)
 
         if target != "binary":
             return
@@ -1020,7 +1025,7 @@ class QJIT(CatalystCallable):
 
         if not self.compile_options.link:
             return None
-        
+
         output_file = LinkerDriver.run(object_file, options=self.compile_options)
         entry_point_func = self.mlir_module.body.operations[0]
         restype = entry_point_func.type.results
@@ -1029,10 +1034,10 @@ class QJIT(CatalystCallable):
         # The MLIR function name is actually a derived type from string which has no
         # `replace` method, so we need to get a regular Python string out of it.
         func_name = str(self.mlir_module.body.operations[0].name).replace('"', "")
-        
+
         return CompiledFunction(
             output_file, func_name, restype, self.out_type, self.compile_options
-            )
+        )
 
     @instrument(has_finegrained=True)
     @debug_logger

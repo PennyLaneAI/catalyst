@@ -61,8 +61,8 @@ def instrumentation(session_name, filename=None, detailed=False):
     ...     expensive_function(1, 2)
     [DIAGNOSTICS] Running capture                           walltime: 1.409 ms      cputime: 1.082 ms       programsize: 0 lines
     [DIAGNOSTICS] Running generate_ir                       walltime: 39.535 ms     cputime: 12.656 ms      programsize: 14 lines
-    [DIAGNOSTICS] Running compile                           walltime: 340.819 ms    cputime: 9.728 ms    
-    [DIAGNOSTICS] Running link                              walltime: 198.451 ms    cputime: 17.085 ms   
+    [DIAGNOSTICS] Running compile                           walltime: 340.819 ms    cputime: 9.728 ms
+    [DIAGNOSTICS] Running link                              walltime: 198.451 ms    cputime: 17.085 ms
     [DIAGNOSTICS] Running run                               walltime: 14.696 ms     cputime: 9.041 ms
 
     We can also write an instrumentation session to a YAML file:
@@ -135,11 +135,11 @@ def instrument(fn=None, *, size_from=None, has_finegrained=False):
 
     >>> with catalyst.debug.instrumentation("session_name"):
     ...     fn(0.43)
-    [DIAGNOSTICS] Running expensive_function                walltime: 0.207 ms      cputime: 0.207 ms    
+    [DIAGNOSTICS] Running expensive_function                walltime: 0.207 ms      cputime: 0.207 ms
     [DIAGNOSTICS] Running capture                           walltime: 1.329 ms      cputime: 1.327 ms       programsize: 5 lines
     [DIAGNOSTICS] Running generate_ir                       walltime: 7.098 ms      cputime: 5.817 ms       programsize: 18 lines
-    [DIAGNOSTICS] Running compile                           walltime: 348.965 ms    cputime: 15.911 ms   
-    [DIAGNOSTICS] Running link                              walltime: 189.037 ms    cputime: 17.313 ms   
+    [DIAGNOSTICS] Running compile                           walltime: 348.965 ms    cputime: 15.911 ms
+    [DIAGNOSTICS] Running link                              walltime: 189.037 ms    cputime: 17.313 ms
     [DIAGNOSTICS] Running run                               walltime: 11.947 ms     cputime: 9.654 ms
     """
     if fn is None:
