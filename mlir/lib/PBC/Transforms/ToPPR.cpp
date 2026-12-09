@@ -130,19 +130,16 @@ void applyAdjointIfNeeded(GateConversion &gateConversion, CustomOp op) {
     }
 }
 
-void applyGlobalPhase(Location loc, Value phaseValue, ConversionPatternRewriter &rewriter) {
-    //   static GlobalPhaseOp create(::mlir::OpBuilder &builder, ::mlir::Location location,
-    //   ::mlir::TypeRange out_ctrl_qubits, ::mlir::Value params, /*optional*/bool adjoint,
-    //   ::mlir::ValueRange in_ctrl_qubits, ::mlir::ValueRange in_ctrl_values);
-
+void applyGlobalPhase(Location loc, double phase, ConversionPatternRewriter &rewriter) {
+    Value phaseValue = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(phase));
     GlobalPhaseOp::create(rewriter, loc, /*out_ctrl_qubits=*/TypeRange{}, /*params=*/phaseValue,
                           /*adjoint=*/false, /*in_ctrl_qubits*/ ValueRange{},
                           /*in_ctrl_values*/ ValueRange{});
 }
 
-void applyGlobalPhase(Location loc, const double phase, ConversionPatternRewriter &rewriter) {
-    Value paramValue = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(phase));
-    applyGlobalPhase(loc, paramValue, rewriter);
+// Apply the global phase of the non-adjoint gate, inverting its sign if op is an adjoint
+void applyGateGlobalPhase(CustomOp op, double phase, ConversionPatternRewriter &rewriter) {
+    applyGlobalPhase(op->getLoc(), op.getAdjoint() ? -phase : phase, rewriter);
 }
 
 //===----------------------------------------------------------------------===//
@@ -194,17 +191,15 @@ LogicalResult controlledConversion(CustomOp op, StringRef P1, StringRef P2,
 
     // G1 = (P1 ⊗ 1)−π/4
     SmallVector<Value> inQubitsValues1{G0.getOutQubits()[0]};
-    SmallVector<Type> outQubitsTypesList1{G0.getOutQubits()[0].getType()};
 
     auto G1 =
         PPRotationOp::create(rewriter, loc, g1.pauliOperators, g1.rotationKind, inQubitsValues1);
 
     // G2 = (1 ⊗ P2)−π/4
     SmallVector<Value> inQubitsValues2{G0.getOutQubits()[1]};
-    SmallVector<Type> inQubitsTypesList2{G0.getOutQubits()[1].getType()};
 
     auto G2 =
-        PPRotationOp::create(rewriter, loc, g2.pauliOperators, g1.rotationKind, inQubitsValues2);
+        PPRotationOp::create(rewriter, loc, g2.pauliOperators, g2.rotationKind, inQubitsValues2);
 
     rewriter.replaceOp(op, {G1.getOutQubits()[0], G2.getOutQubits()[0]});
     return success();
@@ -212,7 +207,7 @@ LogicalResult controlledConversion(CustomOp op, StringRef P1, StringRef P2,
 
 // H = (Z · X · Z)π/4
 LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto Z0 = GateConversion({"Z"}, 4);
     auto X1 = GateConversion({"X"}, 4);
@@ -223,7 +218,7 @@ LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // S = (Z)π/4
 LogicalResult convertSGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 4, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 4, rewriter);
 
     auto gate = GateConversion({"Z"}, 4);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -232,7 +227,7 @@ LogicalResult convertSGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // T = (Z)π/8
 LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 8, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 8, rewriter);
 
     auto gate = GateConversion({"Z"}, 8);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -241,7 +236,7 @@ LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // X = (X)π/2
 LogicalResult convertXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"X"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -250,7 +245,7 @@ LogicalResult convertXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // Y = (Y)π/2
 LogicalResult convertYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"Y"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -259,7 +254,7 @@ LogicalResult convertYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // Z = (Z)π/2
 LogicalResult convertZGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), -llvm::numbers::pi / 2, rewriter);
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
     auto gate = GateConversion({"Z"}, 2);
     applySingleQubitConversion(op, {gate}, rewriter);
@@ -274,17 +269,17 @@ LogicalResult convertIGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 }
 
 LogicalResult convertCNOTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGateGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "X", rewriter);
 }
 
 LogicalResult convertCYGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGateGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "Y", rewriter);
 }
 
 LogicalResult convertCZGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    applyGlobalPhase(op->getLoc(), llvm::numbers::pi / 4, rewriter);
+    applyGateGlobalPhase(op, llvm::numbers::pi / 4, rewriter);
     return controlledConversion(op, "Z", "Z", rewriter);
 }
 
@@ -325,9 +320,20 @@ LogicalResult convertRotationLikeGate(Operation *op, Value angleValue, ArrayAttr
 
         double pprAngle = angleOpt.value() / 2;
         double angle = std::fmod(pprAngle, PI);
+        // exp(-i(angle + kπ)P) = (-1)^k exp(-i angle P), so removing an odd number k of half
+        // turns from the angle requires a global phase of π.
+        int64_t halfTurns = std::llround((pprAngle - angle) / PI);
 
-        if (std::abs(angle) < TOLERANCE || PI - std::abs(angle) < TOLERANCE) {
-            // If the angle is 0 or pi, we can just erase the operation.
+        bool isHalfTurn = PI - std::abs(angle) < TOLERANCE;
+
+        if (std::abs(angle) < TOLERANCE || isHalfTurn) {
+            // If the angle is 0 or ±π, the rotation is ±I and we can erase the operation.
+            if (isHalfTurn) {
+                halfTurns++;
+            }
+            if (halfTurns % 2 != 0) {
+                applyGlobalPhase(loc, PI, rewriter);
+            }
             rewriter.replaceOp(op, inQubits);
             return success();
         }
@@ -337,6 +343,9 @@ LogicalResult convertRotationLikeGate(Operation *op, Value angleValue, ArrayAttr
                 int8_t rotationKind = SPECIFIC_DENOMINATORS[i];
                 if (isAdjoint) {
                     rotationKind = -rotationKind;
+                }
+                if (halfTurns % 2 != 0) {
+                    applyGlobalPhase(loc, PI, rewriter);
                 }
 
                 auto pprOp =
@@ -497,8 +506,8 @@ struct PBCGateLowering : public OpInterfaceConversionPattern<QuantumOperation> {
     LogicalResult matchAndRewrite(QuantumOperation operation, ArrayRef<Value> operands,
                                   ConversionPatternRewriter &rewriter) const final {
         StringRef supportedGates =
-            "Supported gates: H, S, T, X, Y, Z, S†, T†, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
-            "RX, RY, RZ, IsingXX, IsingYY, IsingZZ, MultiRZ, and PauliRot.";
+            "Supported gates: H, S, T, X, Y, Z, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
+            "RX, RY, RZ, IsingXX, IsingYY, IsingZZ, MultiRZ, PauliRot, and their adjoints.";
         Operation *op = operation.getOperation();
 
         if (auto gateLikeOp = dyn_cast<QuantumGate>(op)) {

@@ -30,6 +30,7 @@ from operator2_dummy_gates import (
     HybridOpArg,
     HybridOpArgs,
     HybridWires,
+    MockQubitUnitary,
     MultiParams,
     MultiParamsCustom,
     MultipleRegisters,
@@ -38,7 +39,6 @@ from operator2_dummy_gates import (
     SingleParam,
     SingleParamCustomOp,
     StaticData,
-    TestQubitUnitary,
     hybrid_op_args_decomp,
 )
 from pennylane2 import qnode
@@ -1272,14 +1272,14 @@ class TestPrecompiled:
     def test_precompiled_with_decomposition_E2E(self):
         """Test that precompiled rules are used in E2E decomposition."""
 
-        @qp.qjit(target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(target="mlir", collect_decomp_rules=False)
         @qp.decompose(gate_set={qp.RZ, qp.GlobalPhase})
         @qp.qnode(qp.device("null.qubit", wires=2))
         def test_phaseshift():
             qp.PhaseShift(0.5, 1)
             return qp.probs()
 
-        results = qp.specs(test_phaseshift, level="all")().resources
+        results = qp.analyze(test_phaseshift, level="all")().resources
         assert results["graph-decomposition"].counts == {"GlobalPhase": 1, "RZ": 1}
 
 
@@ -3527,29 +3527,29 @@ class TestCustomRuleApplication:
 
     def test_fixed_decomp_rule_with_a_matrix_parameter(self):
         """Test a rule for an operator whose parameter is a matrix."""
-        from operator2_dummy_gates import NoParams, TestQubitUnitary
+        from operator2_dummy_gates import MockQubitUnitary, NoParams
 
         @register_resources({NoParams(reg=Wire[1]): 1})
         def qu_to_noparams(matrix, wires):  # pylint: disable=unused-argument
             NoParams(reg=wires[0:1])
 
         with local_decomps():
-            add_decomps(TestQubitUnitary, qu_to_noparams)
+            add_decomps(MockQubitUnitary, qu_to_noparams)
             unitary = 1 / jnp.sqrt(2) * jnp.array([[1, 1], [1, -1]], dtype=jnp.complex128)
 
             @qjit(capture=True, target="mlir")
             @graph_decomposition(
-                gate_set={NoParams: 1}, fixed_decomps={TestQubitUnitary: qu_to_noparams}
+                gate_set={NoParams: 1}, fixed_decomps={MockQubitUnitary: qu_to_noparams}
             )
             @qnode(qp.device("null.qubit", wires=1))
             def circuit():
-                TestQubitUnitary(unitary, wires=[0])
+                MockQubitUnitary(unitary, wires=[0])
 
             resources = qp.analyze(circuit, level="all-user")().resources
 
-        assert "TestQubitUnitary" in resources["Before MLIR Passes"].counts
+        assert "MockQubitUnitary" in resources["Before MLIR Passes"].counts
         after = resources["graph-decomposition"].counts
-        assert "TestQubitUnitary" not in after
+        assert "MockQubitUnitary" not in after
         assert after.get("NoParams", 0) >= 1
 
     def test_special_symbolic_rules_applied(self):
@@ -4339,7 +4339,7 @@ def test_custom_op_that_decomposes_to_basis_rotation():
         qp.BasisRotation(matrix, wires)
 
     with qp.decomposition.local_decomps():
-        qp.add_decomps(TestQubitUnitary, rule)
+        qp.add_decomps(MockQubitUnitary, rule)
 
         gate_set = {"SingleExcitation", "PhaseShift"}
 
@@ -4353,11 +4353,11 @@ def test_custom_op_that_decomposes_to_basis_rotation():
                     [0.63527644 + 0.0j, -0.03597397 + 0.77144651j],
                 ]
             )
-            TestQubitUnitary(complex_mat, [0, 1])
+            MockQubitUnitary(complex_mat, [0, 1])
             return qp.probs()
 
         resources = qp.analyze(parent_circuit_complex, level="all-user")().resources
-        assert resources["Before MLIR Passes"].counts == {"TestQubitUnitary": 1}
+        assert resources["Before MLIR Passes"].counts == {"MockQubitUnitary": 1}
         assert resources["graph-decomposition"].counts == {
             "PhaseShift": 3,
             "SingleExcitation": 1,
@@ -4368,11 +4368,11 @@ def test_custom_op_that_decomposes_to_basis_rotation():
         @qp.qnode(qp.device("null.qubit", wires=2))
         def parent_circuit_real():
             real_mat = jnp.array([[0.76484219, 0.64421769], [0.64421769, -0.76484219]])
-            TestQubitUnitary(real_mat, [0, 1])
+            MockQubitUnitary(real_mat, [0, 1])
             return qp.probs()
 
         resources = qp.analyze(parent_circuit_real, level="all-user")().resources
-        assert resources["Before MLIR Passes"].counts == {"TestQubitUnitary": 1}
+        assert resources["Before MLIR Passes"].counts == {"MockQubitUnitary": 1}
         assert resources["graph-decomposition"].counts == {
             "PhaseShift": 1,
             "SingleExcitation": 1,

@@ -225,7 +225,7 @@
 
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
   issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
@@ -321,6 +321,11 @@
   Pauli product rotations. Previously, there was about one Clifford rotation for every two
   :math:`\pi/8` rotations. The number of :math:`\pi/8` rotations is unchanged.
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
+
+* With `ppr_basis=True` and `method="mixed-fallback"`, :func:`pennylane.transforms.gridsynth` no
+  longer emits the single-qubit Clifford Pauli product rotations of its two CY gates. This removes
+  four :math:`\pi/4` rotations per decomposed rotation.
+  [(#3572)](https://github.com/PennyLaneAI/catalyst/pull/3572)
 
 * Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
   :class:`~pennylane.PhaseShift` on the control wire when possible (or
@@ -1053,11 +1058,26 @@
 
 <h3>Deprecations 👋</h3>
 
+* Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
+  registered using `@register_resources` in using PennyLane.
+  [(#3568)](https://github.com/PennyLaneAI/catalyst/pull/3568)
+
 <h3>Bug fixes 🐛</h3>
+
+* Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
+  pass.
+  [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
+
+* Fixed two bugs where the `to-ppr` pass applied the wrong global phase. Adjoint Clifford+T gates
+  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`) received the phase of the non-adjoint gate
+  instead of its negation. Rotation gates (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
+  `MultiRZ` and `PauliRot`) lost a global phase of -1 when their angle was reduced by an odd
+  multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
+  [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
   `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
@@ -1299,6 +1319,10 @@
   register from before an insert at another index. When the register an extract reads is replaced
   by something other than a single insert, the pass now reports an error instead of aborting.
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
+
+* Fixed a bug where `debug.instrumentation` did not restore environment variables properly
+  after a session ends.
+  [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
 <h3>Internal changes ⚙️</h3>
 
@@ -1680,6 +1704,7 @@ Christina Lee,
 Joseph Lee,
 Rylan Malarchick,
 Mehrdad Malekmohammadi,
+Allen Mathew,
 River McCubbin,
 Mudit Pandey,
 Rahul,
