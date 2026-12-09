@@ -313,6 +313,11 @@
   :math:`\pi/8` rotations. The number of :math:`\pi/8` rotations is unchanged.
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
 
+* With `ppr_basis=True` and `method="mixed-fallback"`, :func:`pennylane.transforms.gridsynth` no
+  longer emits the single-qubit Clifford Pauli product rotations of its two CY gates. This removes
+  four :math:`\pi/4` rotations per decomposed rotation.
+  [(#3572)](https://github.com/PennyLaneAI/catalyst/pull/3572)
+
 * Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
   :class:`~pennylane.PhaseShift` on the control wire when possible (or
   :class:`~pennylane.ControlledPhaseShift` for multiple controls), via an updated
@@ -1647,6 +1652,9 @@
     generic interface to register operations to the graph solver. `MeasurementOp` implements the `DecomposableOp` interface.
     [(3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler Core](https://docs.pennylane.ai/projects/catalyst/en/stable/modules/mlir.html) documentation page. The link referred to where precompiled decomposition rules were implemented, which has since been refactored.
@@ -1687,6 +1695,7 @@ Yushao Chen,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
+Pragati Gupta,
 Sengthai Heng,
 David Ittah,
 Harshal Janjani,
