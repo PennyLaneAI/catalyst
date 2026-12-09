@@ -1225,7 +1225,7 @@
 * `gridsynth` now raises a `ValueError` for an `epsilon` that is not positive and finite.
   Previously, `nan` and `inf` were accepted silently, and `epsilon=0.0` made `qp.analyze` fail
   with a `JSONDecodeError`.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
 
 * `qp.specs` no longer fails on programs compiled with the `gridsynth` pass, and no longer counts
   an extra wire per decomposed rotation. The pass also reports an error for controlled `RZ` and
@@ -1682,7 +1682,7 @@
 
 * The `gridsynth` example now defines the rotation angle as a typed argument and compiles with
   `target="mlir_opt"`, so it produces the MLIR it shows.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
 
 <h3>Contributors ✍️</h3>
 
