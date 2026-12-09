@@ -45,7 +45,7 @@ from catalyst.backline import (
     settle_executors,
 )
 from catalyst.compiled_functions import CompilationCache, CompiledFunction
-from catalyst.compiler import CompileOptions, Compiler, canonicalize, to_llvm, to_mlir_opt
+from catalyst.compiler import CompileOptions, Compiler, LinkerDriver, canonicalize, to_llvm, to_mlir_opt
 from catalyst.debug.instruments import instrument
 from catalyst.from_plxpr import trace_from_pennylane
 from catalyst.jax_tracer import lower_jaxpr_to_mlir, trace_to_jaxpr
@@ -779,7 +779,11 @@ class QJIT(CatalystCallable):
             return
 
         with _target_compile_options(self.compile_options):
-            self.compiled_function = self.compile()
+            output_file = self.compile()
+            self.compiled_function = (
+                self.link(output_file)
+            )
+
         if target != "binary":
             return
 
@@ -819,7 +823,8 @@ class QJIT(CatalystCallable):
 
             self._configure_backline()
             self.mlir_module = self.generate_ir()
-            self.compiled_function = self.compile()
+            output_file = self.compile()
+            self.compiled_function = self.link(output_file)
 
             self.fn_cache.insert(self.compiled_function, args, self.out_treedef, self.workspace)
 
@@ -965,10 +970,10 @@ class QJIT(CatalystCallable):
     @instrument(has_finegrained=True)
     @debug_logger
     def compile(self):
-        """Compile the MLIR module into a shared library.
+        """Compile the MLIR module without linking it.
 
         Returns:
-            CompiledFunction|None: The compiled user function, or nothing on partial compilation.
+            str: Absolute path to shared library (or IR / object file depending on compile options).
         """
         # WARNING: assumption is that the first function is the entry point to the compiled program.
         entry_point_func = self.mlir_module.body.operations[0]
@@ -981,26 +986,53 @@ class QJIT(CatalystCallable):
             # will fail if it is not available.
             mlir_type_to_numpy_type(baseType)
 
+        # Skipping the linking step to seperate it from the compile stage. It is going to
+        # be its own stage which can be explicitly measured.
+        link = self.compile_options.link
+        self.compile_options.link = False
+
+        try:
+            if self.overwrite_ir:
+                output_file = self.compiler.run_from_ir(
+                    self.overwrite_ir,
+                    str(self.mlir_module.operation.attributes["sym_name"]).replace('"', ""),
+                    self.workspace,
+                )
+            else:
+                output_file = self.compiler.run(self.mlir_module, self.workspace)
+
+        finally:
+            self.compile_options.link = link
+
+        return output_file
+
+    @instrument
+    @debug_logger
+    def link(self, object_file):
+        """Link the object file into a shared library and load it.
+
+        Args:
+            object_file (str): Absolute path to shared library (or IR / object file depending on compile options).
+
+        Returns:
+            CompiledFunction|None: The compiled user function, or nothing on partial compilation.
+        """
+
+        if not self.compile_options.link:
+            return None
+        
+        output_file = LinkerDriver.run(object_file, options=self.compile_options)
+        entry_point_func = self.mlir_module.body.operations[0]
+        restype = entry_point_func.type.results
+
         # The function name out of MLIR has quotes around it, which we need to remove.
         # The MLIR function name is actually a derived type from string which has no
         # `replace` method, so we need to get a regular Python string out of it.
         func_name = str(self.mlir_module.body.operations[0].name).replace('"', "")
-        if self.overwrite_ir:
-            output_file = self.compiler.run_from_ir(
-                self.overwrite_ir,
-                str(self.mlir_module.operation.attributes["sym_name"]).replace('"', ""),
-                self.workspace,
-            )
-        else:
-            output_file = self.compiler.run(self.mlir_module, self.workspace)
-
-        if not self.compile_options.link:
-            return None
-
-        compiled_fn = CompiledFunction(
+        
+        return CompiledFunction(
             output_file, func_name, restype, self.out_type, self.compile_options
-        )
-        return compiled_fn
+            )
 
     @instrument(has_finegrained=True)
     @debug_logger

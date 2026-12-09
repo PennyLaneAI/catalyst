@@ -490,8 +490,7 @@ void _catalyst_pyface_jit_cpp_exception_test(void*, void*) {
                         f"cc -shared {libcpp} -fPIC -x c++ {filename} -o {object_file}".split(),
                         check=True,
                     )
-                    output = LinkerDriver.run(object_file, options=self.options)
-                    filename = str(pathlib.Path(output).absolute())
+                    filename = str(pathlib.Path(object_file).absolute())
                     return filename
 
         @qjit(target="mlir")
@@ -500,7 +499,8 @@ void _catalyst_pyface_jit_cpp_exception_test(void*, void*) {
             return None
 
         cpp_exception_test.compiler = MockCompiler(cpp_exception_test.compiler.options)
-        compiled_function = cpp_exception_test.compile()
+        output_file = cpp_exception_test.compile()
+        compiled_function = cpp_exception_test.link(output_file)
 
         with pytest.raises(RuntimeError, match="Hello world"):
             compiled_function()
