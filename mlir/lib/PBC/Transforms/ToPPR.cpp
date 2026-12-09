@@ -263,8 +263,7 @@ LogicalResult convertZGate(CustomOp op, ConversionPatternRewriter &rewriter) {
 
 // I = I
 LogicalResult convertIGate(CustomOp op, ConversionPatternRewriter &rewriter) {
-    auto gate = GateConversion({"I"}, 1);
-    applySingleQubitConversion(op, {gate}, rewriter);
+    rewriter.replaceOp(op, op.getInQubits());
     return success();
 }
 

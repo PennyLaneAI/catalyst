@@ -1055,6 +1055,12 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
+  capture, such as a shared observable, failed in every QNode after the first with
+  `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so
+  PennyLane captures the operator again instead of reusing a tracer from an earlier trace.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
 * Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
   pass.
   [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
@@ -1065,6 +1071,12 @@
   `MultiRZ` and `PauliRot`) lost a global phase of -1 when their angle was reduced by an odd
   multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
   [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
+
+* Canonicalizing an identity-only Pauli product rotation (`pbc.ppr`, `pbc.ppr.arbitrary`, or
+  `pbc.ref.ppr`) now replaces it with the corresponding global phase instead of erasing it.
+  Correspondingly, the `to-ppr` pass now removes `Identity` gates instead of converting them
+  into identity-only Pauli product rotations, which had an incorrect global phase of -1.
+  [(#3571)](https://github.com/PennyLaneAI/catalyst/pull/3571)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
