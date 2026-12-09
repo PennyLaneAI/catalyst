@@ -1054,7 +1054,7 @@
   `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
   instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
   and `qp.pow(qp.CRX(x, wires=[0, 1]), 0.5)` now compile.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3582)](https://github.com/PennyLaneAI/catalyst/pull/3582)
 
 * Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
   capture, such as a shared observable, failed in every QNode after the first with
