@@ -1052,6 +1052,12 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
+  `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
+  instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
+  and `qp.pow(qp.CRX(x, wires=[0, 1]), 0.5)` now compile.
+  [(#3582)](https://github.com/PennyLaneAI/catalyst/pull/3582)
+
 * Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
   capture, such as a shared observable, failed in every QNode after the first with
   `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so
@@ -1074,6 +1080,12 @@
   Correspondingly, the `to-ppr` pass now removes `Identity` gates instead of converting them
   into identity-only Pauli product rotations, which had an incorrect global phase of -1.
   [(#3571)](https://github.com/PennyLaneAI/catalyst/pull/3571)
+
+* The `merge-ppr-ppm` and `commute-ppr` passes no longer rewrite around a conditional `pbc.ppr` as
+  though it always ran. A conditional PPR is the identity when its condition is false, so absorbing
+  it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
+  conditional is not valid.
+  [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
