@@ -1,380 +1,12 @@
-# Release 0.16.0 (development release)
+# Release 0.16.0b3 (pre-release)
+
+.. note::
+
+    This Catalyst release is compatible with PennyLane2 (``pennylane==2.0.0b1``). For the
+    accompanying changes in PennyLane, see the
+    `PennyLane2 release notes <https://docs.pennylane.ai/en/stable/development/release_notes.html>`__.
 
 <h3>New features since last release</h3>
-
-* The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
-  resource estimation using their registered resource counts, without tracing or compiling
-  their implementations. `qp.estimate` can use these rules even when their implementations
-  cannot be compiled. This option requires program capture and `collect_decomp_rules=True`,
-  and defaults to `False`.
- [(#3482)](https://github.com/PennyLaneAI/catalyst/pull/3482)
-
-* Backline can drive a VPK120 whose FPGA carries NVIDIA's Holoscan Sensor Bridge (HSB), through
-  the new `hsb_hwhs` controller backend. Its coprocessors stay `cpu_verbs` and `gpu_verbs`,
-  set to face HSB with `peer=hsb`.
-  [(#3466)](https://github.com/PennyLaneAI/catalyst/pull/3466)
-
-* Backline can drive a VPK120 whose FPGA carries ETH Zurich's BALBOA RoCE v2 stack, through
-  the new `balboa_hwhs` controller backend. Its coprocessors face BALBOA with `peer=balboa`.
-  [(#3469)](https://github.com/PennyLaneAI/catalyst/pull/3469)
-
-* Backline speaks cudaq-realtime's RPC format, CUQR, on `cpu_verbs`, `gpu_verbs` and the
-  `hsb_hwhs` controller, which writes CUQR requests the way an NVQLink FPGA does.
-  `frame=cuqr` in a node's backend config selects it.
-  [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
-  [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
-
-* Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA GPU sends each reply
-  itself through the NIC's BlueFlame register. `gpu_send=0` in the coprocessor's
-  config leaves the replies to the host. On a GPU that shares host memory, such as a GH200, the
-  NIC writes HSB's requests into the kernel's ring with relaxed ordering. With relaxed ordering
-  enabled on the NIC, they reach GPU memory sooner.
-  [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
-  [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
-
-* A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
-  ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
-  PennyLane's
-  [`qp.backline.onnx_decoder`](https://docs.pennylane.ai/en/latest/code/api/pennylane.backline.onnx_decoder.html)
-  creates it for a model.
-  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
-
-  ```pycon
-  >>> fn = qp.backline.onnx_decoder("predecoder.onnx")
-  >>> fn.name
-  'catalyst_onnx_coprocessor'
-  >>> dev = qp.Backline(
-  ...     controller=qp.Controller(),
-  ...     coprocessors=[qp.Coprocessor(hardware="gpu", coprocessor_fn=fn)],
-  ...     transport="memcpy",
-  ... )
-  ```
-
-* The `gridsynth` pass has a new `method` option with two randomized methods from
-  [arXiv:2203.10064](https://arxiv.org/abs/2203.10064). `method="mixed"` (Section 3.4) randomly
-  applies an under- or an over-rotating Clifford+T sequence to each rotation, with probabilities
-  that cancel their coherent errors and leave a smaller incoherent error. This roughly halves the
-  T-count compared to `method="deterministic"` (the default) at the same accuracy of the channel
-  averaged over executions. `method="mixed-fallback"` (Section 3.5) roughly halves the T-count
-  again, at the cost of one temporary ancilla qubit and a mid-circuit measurement per rotation.
-  [(#3314)](https://github.com/PennyLaneAI/catalyst/pull/3314)
-  [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
-  [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
-
-  ```python
-  from catalyst.passes import gridsynth
-
-  @qp.qjit(capture=True)
-  @gridsynth(epsilon=1e-6, method="mixed")
-  @qp.qnode(qp.device("lightning.qubit", wires=1))
-  def circuit(x: float):
-      qp.Hadamard(0)
-      qp.RZ(x, wires=0)
-      return qp.expval(qp.X(0))
-  ```
-
-  Each execution samples a sequence, so results can differ around the exact value
-  `cos(0.3) = 0.95534`:
-
-  ```pycon
-  >>> circuit(0.3)
-  Array(0.95551714, dtype=float64)
-  >>> circuit(0.3)
-  Array(0.95507396, dtype=float64)
-  ```
-
-* You can now dynamically prepare magic T states inside captured Catalyst workflows using
-  ``qp.allocate(state="magic-T")`` and ``qp.allocate(state="magic-T-adj")``, which makes it
-  easier to compile FTQC-style routines that need T-state ancillas on the fly (for example
-  TemporaryAND) with ``qjit(capture=True)``.
-  [(#3029)](https://github.com/PennyLaneAI/catalyst/pull/3029)
-
-  ```python
-  @qjit(capture=True)
-  @qnode(dev)
-  def circuit():
-      qb = qp.allocate(state="magic-T")
-      # ... use qb in your circuit ...
-      qp.deallocate(qb)
-  ```
-
-* A new `quantum.ctrl` region op and a `ctrl-lowering` pass are added to the Quantum Dialect
-  for controlled subcircuits in Catalyst.
-
-  Programs can now express an entire controlled quantum region, as opposed to individual
-  operations. The `ctrl-lowering` pass distributes the control wires and control values from
-  the `quantum.ctrl` operation onto the individual gate operations inside the region.
-
-  The corresponding reference semantics operation `qref.ctrl`, and the bidirectional conversion
-  between the two operations, are also added.
-  [(#3089)](https://github.com/PennyLaneAI/catalyst/pull/3089)
-  [(#3090)](https://github.com/PennyLaneAI/catalyst/pull/3090)
-  [(#3096)](https://github.com/PennyLaneAI/catalyst/pull/3096)
-  [(#3116)](https://github.com/PennyLaneAI/catalyst/pull/3116)
-  [(#3127)](https://github.com/PennyLaneAI/catalyst/pull/3127)
-  [(#3131)](https://github.com/PennyLaneAI/catalyst/pull/3131)
-  [(#3227)](https://github.com/PennyLaneAI/catalyst/pull/3227)
-  [(#3401)](https://github.com/PennyLaneAI/catalyst/pull/3401)
-
-* The graph-based decomposition system now supports **adjoint operators** for `Operator2`.
-  [(#3120)](https://github.com/PennyLaneAI/catalyst/pull/3120)
-  [(#3115)](https://github.com/PennyLaneAI/catalyst/pull/3115)
-  [(#3204)](https://github.com/PennyLaneAI/catalyst/pull/3204)
-
-  For a target gate set, `Adjoint(Op)` is reached through any of three pathways:
-    1. Rules registered on the base `Op`,
-    2. Rules registered directly for `Adjoint(Op)`, and
-    3. Rules *synthesized by distribution* (`decompose(Adjoint(Op)) = adjoint(decompose(Op))`).
-
-  Pathway 2 now also covers the rules PennyLane registers with the *symbolic* operator's arguments,
-  i.e. `rule(base)` rather than the base op's `(*params, wires)`. This is how
-  `self_adjoint`, `adjoint_rotation` and other symbolic rules are written, so `Adjoint(H)`, `Adjoint(X)`,
-  `Adjoint(RZ)`, `Adjoint(Rot)`, ... now decompose straight back to their base operator instead of
-  falling through to the (much longer) distributed rules, or failing to solve at all when the base
-  op is the only member of the target `gate_set`.
-
-  A rule registered for `Adjoint(Op)` must now take `base`; this is the convention PennyLane's own
-  graph calls such a rule with, and the one every `Operator2` rule in PennyLane already follows. A
-  rule written against the base op's parameters instead is skipped with a `RuleLoweringWarning`.
-
-* The graph-based decomposition system now supports **controlled operators** for `Operator2`,
-  including single control (`1C(Op)`), multiple controls (`<n>C(Op)`), and their composition with
-  adjoint.
-  [(#3129)](https://github.com/PennyLaneAI/catalyst/pull/3129)
-  [(#3127)](https://github.com/PennyLaneAI/catalyst/pull/3127)
-  [(#3213)](https://github.com/PennyLaneAI/catalyst/pull/3213)
-  [(#3248)](https://github.com/PennyLaneAI/catalyst/pull/3248)
-  [(#3307)](https://github.com/PennyLaneAI/catalyst/pull/3307)
-  [(#3365)](https://github.com/PennyLaneAI/catalyst/pull/3365)
-  [(#3382)](https://github.com/PennyLaneAI/catalyst/pull/3382)
-  [(#3421)](https://github.com/PennyLaneAI/catalyst/pull/3421)
-
-  Control is folded into the operator identity *control-outermost* (e.g. `1C(Adjoint(Op))`), so
-  `ctrl(adjoint(Op))` and `adjoint(ctrl(Op))` collapse to a single node, while a distinct control
-  count is its own node keyed. For a target gate set, `<n>C(Op)` is reached through:
-    1. Rules registered directly for `C(Op)` (PennyLane names a controlled operator `C(Op)` whatever
-       its control count), and
-    2. Rules *synthesized by distribution* (`decompose(C(Op)) = ctrl(decompose(Op))`), controlling
-       each produced gate with the same control count.
-
-  Controls can be specified in the `gate_set` argument of decomposition with `C(Op)`, which
-  matches any number of controls. Every specific control count is spelled `<n>C(Op)` in
-  decomposition identities and resource reports, including `1C(Op)` for one control.
-
-  A rule may re-emit its base decomposition inside a `quantum.ctrl` region; the apply pipeline
-  reduces it to op-level controls with `ctrl-lowering`, iterating
-  `(decompose-lowering -> ctrl-lowering -> adjoint-lowering)` to a fixpoint.
-  Controlled basis gates are only free when their own `<n>C(...)` id is in the target gate set.
-
-  Pathway 1 covers the rules PennyLane registers against the *symbolic* operator, i.e.
-  `rule(base, control_wires, control_values, work_wires, work_wire_type)` rather than the base op's
-  `(*params, wires)` — the `flip_zero_ctrl_values(...)` family. These are the rules that terminate a
-  controlled chain in plain gates (`C(Hadamard) -> CH`, `2C(Hadamard) -> H, RY, Toffoli`), so
-  `<n>C(Op)` can now reach a target gate set at all. A resource that is itself a generic symbolic
-  operator is spelled the way the compiler spells a modified operator: the modifier is folded into
-  the base op's id (`2C(S){}{wires:1}{}`), not the wrapper's own arguments. The number of controls
-  an operator instance carries now reaches the rule closure from lowering, so `<n>C(...)` rules are
-  synthesized at trace time rather than only on demand.
-
-  The id a distributed rule declares for each gate it produces is now *generated* with its
-  modifiers, through the same `build_graph_op_id` builder the rest of the frontend uses, instead of
-  being spliced into a finished id string. The modifiers are placed canonically by construction, so
-  a resource that is already symbolic composes (`Adjoint(C(X))` spells `C(Adjoint(X))`) rather than
-  being rejected as out of order.
-
-  A rule may also *produce* a multi-controlled gate. The control count a resource carries is now
-  kept when the closure explores it through its base, so the `<n>C(...)` node that resource names
-  gets rules of its own instead of only `C(...)`; an operator reached again under more controls
-  pays just for the variants it is still missing. The name paired with such an id is spelled the
-  way PennyLane's registry spells it, since a multi-controlled id reads `<n>C(...)` and PennyLane
-  names every controlled operator `C(...)` whatever its control count.
-
-  Two defects in applying a register-mode controlled rule are fixed along with it:
-
-  - The rule's operands are now emitted as `func(qreg, param*, inWires*, inCtrlWires*, inCtrlValues*)`, matching
-    what `DecomposeLoweringPass` reads back. They were previously emitted control-wires-first
-    (`qp.capture.subroutine` traces through `jax.jit`, which flattens keyword arguments in sorted
-    order, and `_ctrl_wires` sorts ahead of `wires`), which silently swapped a rule's control and
-    target for a single control and mismatched the tensor shapes for more than one.
-
-  - `DecomposeLoweringPass` now inserts the *control* qubits into the register it hands to a
-    register-mode rule, not just the base qubits. A control qubit left out was read back at its
-    pre-decomposition state, dropping whatever had been applied to it earlier in the circuit.
-
-* The `local-random` unitary folding option for :func:`~.mitigate_with_zne` is now implemented,
-  reproducing Mitiq's ``fold_gates_at_random``: every gate is folded ``floor((scale_factor-1)/2)``
-  times, then a random subset is folded once more (without replacement) to reach ``scale_factor * n``
-  gates. Non-integer scale factors are now also accepted for `local-random`. The `mitigation.zne`
-  operation's `numFolds` operand is now always a floating-point tensor; the integer folding methods
-  require integral values and convert the count internally.
-  [(#2956)](https://github.com/PennyLaneAI/catalyst/pull/2956)
-
-* A device can now declare shared runtime libraries via an optional `get_runtime_artifacts` method.
-  These will be linked by the compiler.
-  [(#3303)](https://github.com/PennyLaneAI/catalyst/pull/3303)
-
-<h3>Improvements 🛠</h3>
-
-* When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
-  propagated to the `QNode` as `static_argnums`.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
-
-* The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
-  issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
-  [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
-
-* Operators whose operator-valued arguments share wires are now supported
-  with `qjit`.
-  [(#3470)](https://github.com/PennyLaneAI/catalyst/pull/3470)
-
-* Ahead-of-time compilation with `qjit` can now stop at any of the main internal compiler stages,
-  in addition to the frontend-controlled stages (`target="jaxpr"|"mlir"|"binary"`).
-  The `"llvmir"` target now correctly stops after LLVM IR is first generated from the MLIR, and
-  two new targets (`"llvmir_opt"` and `"object"`) provide additional control over the LLVM-based
-  stages.
-  [(#3406)](https://github.com/PennyLaneAI/catalyst/pull/3406)
-
-* The Catalyst CLI interface is reworked for consistency and flexibility.
-  [(#3403)](https://github.com/PennyLaneAI/catalyst/pull/3403)
-
-  - The `--keep-intermediate` flag no longer affects whether IR is produced in the final output
-    (it continues to affect intermediate outputs). This means it is no longer required in order
-    to use `-o` flag for IR.
-  - Exactly one 'final' output is produced per invocation, either object code or IR, but not both.
-  - `-o` is the unified way to set the location of the final output, regardless of whether its
-    object code or IR. The default is stdout for IR and `<module-name>.o` for object code.
-    Stdout (i.e. `-o -`) is rejected when the output is object code.
-
-* Decomposition to the device's gate set is now applied by default with `capture=True`.
-  This may introduce performance slowdowns or failures with cases that are not yet supported by the
-  decomposition pass. In the event of issues, this can be turned off with `skip_preprocess=True` being
-  passed to `qjit`.
-  [(#3275)](https://github.com/PennyLaneAI/catalyst/pull/3275)
-
-* Transforms can now be directly applied to a `QJIT`'d workflow. A new `QJIT` will be produced with
-  the transform applied to the `QJIT`'s body.
-  [(#3397)](https://github.com/PennyLaneAI/catalyst/pull/3397)
-
-* The ``target`` argument of :func:`~catalyst.qjit` now accepts ``"mlir_opt"``, which stops the
-  ahead-of-time compilation after running the MLIR passes, without translating the program to
-  LLVM IR. Calling the function still compiles it to a shared library.
-  [(#3391)](https://github.com/PennyLaneAI/catalyst/pull/3391)
-
-* A new `user-transform-stage` pipeline runs the quantum compilation stage only up to and including
-  `apply-transform-sequence`, where the user transforms are applied.
-  [(#3345)](https://github.com/PennyLaneAI/catalyst/pull/3345)
-
-* Backline messages larger than 8 bytes now travel over every transport in a variable-length frame
-  (BLV): a 32 B header, the payload and a completion word written last. The compiler picks the
-  16 B frame when requests and replies fit in 8 B, so such programs compile as before, and the
-  variable-length one otherwise, writing it into both ends' backend configs. The `cpu_verbs`
-  and `memcpy` backends carry any size. Each ring has 256 slots unless a node's backend config sets
-  `frame_slots=<n>`, a power of two, which the compiler passes to every node; FPGA controllers keep
-  256. Over RDMA, ends with different frame configs fail to connect.
-  [(#3379)](https://github.com/PennyLaneAI/catalyst/pull/3379)
-
-* Backline's persistent GPU kernels now read requests and write replies through the shared frame
-  codec, so a GPU coprocessor's replies carry the request's fn_id like every other transport's, and
-  Catalyst's own GPU kernels (`gpu_echo_launcher`, `gpu_steane_launcher`) carry messages of any
-  size over `memcpy` and `gpu_verbs`. Other persistent kernels, such as PennyLane's Triton
-  decoders, still carry at most 8 B.
-  [(#3383)](https://github.com/PennyLaneAI/catalyst/pull/3383)
-
-* The :func:`~catalyst.qjit` function now accepts an ``enable_aot_compilation`` argument, which can be
-  used to toggle whether or not to use ahead-of-time compilation.
-  [(#3339)](https://github.com/PennyLaneAI/catalyst/pull/3339)
-
-* `QJIT.aot_compile` now accepts function arguments, so functions without type hints
-  can be compiled ahead of time.
-  [(#3369)](https://github.com/PennyLaneAI/catalyst/pull/3369)
-
-  ```python
-  @qjit
-  def f(x):
-      return x * 2
-
-  f.aot_compile(jax.ShapeDtypeStruct((3,), jnp.float64))
-  f(jnp.array([1.0, 2.0, 3.0]))  # no compilation
-  ```
-
-* Calling `QJIT.aot_compile` explicitly now raises any compilation error, instead of silently
-  logging it. Errors in the automatic ahead-of-time compilation from type hints, when the `QJIT`
-  object is created, are still only logged, and are raised when the function is called.
-  [(#3390)](https://github.com/PennyLaneAI/catalyst/pull/3390)
-
-* :func:`pennylane.transforms.gridsynth` now produces correct, deterministic decompositions for
-  any `epsilon` down to `1e-15`, and invalid angles or `epsilon` values raise an error.
-  [(#3333)](https://github.com/PennyLaneAI/catalyst/pull/3333)
-
-* With `ppr_basis=True`, :func:`pennylane.transforms.gridsynth` now moves all Clifford gates of a
-  sequence past its T gates. Each sequence consists of one :math:`\pi/8` Pauli product rotation
-  per T gate, about :math:`\pm X`, :math:`\pm Y` or :math:`\pm Z`, with signs chosen such that no
-  Clifford gates remain. Only short sequences with few T gates may end with up to two Clifford
-  Pauli product rotations. Previously, there was about one Clifford rotation for every two
-  :math:`\pi/8` rotations. The number of :math:`\pi/8` rotations is unchanged.
-  [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
-
-* Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
-  :class:`~pennylane.PhaseShift` on the control wire when possible (or
-  :class:`~pennylane.ControlledPhaseShift` for multiple controls), via an updated
-  PennyLane dependency. The common single-control case no longer lowers as a controlled
-  ``gphase``.
-  [(#3323)](https://github.com/PennyLaneAI/catalyst/pull/3323)
-
-* Transforms from pass plugins can now be used. The plugin must
-  have an entry point for `catalyst.passes_resolution`, provide a `name2pass` in its
-  namespace, and provide the package name via
-  `pennylane.transform(pass_name=f"{package_name}.{pass_name}")`.
-  [(#3316)](https://github.com/PennyLaneAI/catalyst/pull/3316)
-
-* The memcpy transport now carries messages of any size in each direction, as set by a PennyLane
-  `qp.Controller`'s `in_bytes` and `out_bytes`.
-
-  ```python
-  ctrl = qp.Controller(in_bytes=120, out_bytes=121)
-  dev = qp.Backline(controller=ctrl, coprocessors=[coproc], transport="memcpy")
-  ```
-
-  [(#3281)](https://github.com/PennyLaneAI/catalyst/pull/3281)
-
-* The memcpy GPU coprocessor can now run a host coprocessor function once per message, for a model
-  launched from the host rather than as a persistent kernel. The frontend selects this mode for a
-  function marked `per_message`.
-  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
-
-* Coprocessor functions can now be configured. A function whose library exports `<symbol>_info`
-  receives its `config` and the message sizes in an `init` hook before its first message (see
-  `CatalystCoprocessorFnInfo` in `TransportABI.h`).
-  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
-
-* Under program capture, PennyLane :func:`~.transforms.decompose` (``qp.decompose``) is now an
-  alias for :func:`~.passes.graph_decomposition`. Multiple ``qp.decompose`` transforms is also
-  supported. Additionally, the ``fixed_decomps`` argument now accepts strings referring to the
-  names of existing decomposition rules.
-  [(#3290)](https://github.com/PennyLaneAI/catalyst/pull/3290)
-  [(#3317)](https://github.com/PennyLaneAI/catalyst/pull/3317)
-
-* :func:`~.passes.graph_decomposition` accepts a `verbose` keyword argument. When `True`, the pass
-  prints the decomposition rule the solver chose for each operator, along with its cost and the
-  resulting gate counts, to `stderr`.
-  [(#3250)](https://github.com/PennyLaneAI/catalyst/pull/3250)
-
-* When the graph-based decomposition solver cannot reach the target gate set, the error now lists
-  the actual operators that could not be decomposed (e.g. arbitrary-angle rotations) and the rules
-  it tried, instead of only naming the top-level operator.
-  [(#3246)](https://github.com/PennyLaneAI/catalyst/pull/3246)
-
-* Add the `XMEM_REPLY_BRAM` memory type and use it to allocate reply buffers in dedicated BRAM.
-  [(#3148)](https://github.com/PennyLaneAI/catalyst/pull/3148)
-
-* a PennyLane `Backline` is serialized to the `catalyst.backline` module attribute and compiled
-  through the transport passes.
-  [(#3068)](https://github.com/PennyLaneAI/catalyst/pull/3068)
-
-* A PennyLane `Backline` can now have a controller alone, with `transport="none"` and no
-  coprocessors. With this option, no transport session is opened, and the controller can still
-  be dispatched to an executor of its own.
-  [(#3255)](https://github.com/PennyLaneAI/catalyst/pull/3255)
 
 * The new `pennylane.core.Operator2` can now be lowered to MLIR with program capture for operators
   without non-lowerable arguments. `Operator2` classes are now lowered to specialized operations
@@ -496,27 +128,37 @@
     [(#3232)](https://github.com/PennyLaneAI/catalyst/pull/3232)
     [(#3285)](https://github.com/PennyLaneAI/catalyst/pull/3285)
     [(#3292)](https://github.com/PennyLaneAI/catalyst/pull/3292)
+    [(#2893)](https://github.com/PennyLaneAI/catalyst/pull/2893)
+    [(#3040)](https://github.com/PennyLaneAI/catalyst/pull/3040)
+    [(#2861)](https://github.com/PennyLaneAI/catalyst/pull/2861)
 
-    1. The pass now supports applying a selection of the available decomposition rules via the `target_rules` parameter.
+    1. The pass now uses the `DecomposableGate` interface, allowing it to support many new gate
+    operations, including `quantum.paulirot`.
 
-    2. The pass also no longer applies the `inline`, `cse` and `canonicalize` passes to avoid unnecessary IR mutations.
+    2. The pass now supports applying a selection of the available decomposition rules via the `target_rules` parameter.
+
+    3. The pass also no longer applies the `inline`, `cse` and `canonicalize` passes to avoid unnecessary IR mutations.
 
     By default, the pass now emits call operations to the rule functions instead of inlining.
     A new boolean option `inline-rule-body` is added to the pass, which when set to true will inline the rule functions.
     The same boolean option is added to the `graph-decomposition` pass as well.
     When inlining is active, decomposition rules are deterministically inlined by a custom function (the upstream MLIR `inline` is non-deterministic, using an estimated benefit and threshold as criteria for inlining).
 
-    3. Decomposition rules are no longer removed after the `decompose-lowering` pass, which allows them to be used by subsequent passes, namely `graph-decomposition`.
+    4. Decomposition rules are no longer removed after the `decompose-lowering` pass, which allows them to be used by subsequent passes, namely `graph-decomposition`.
     Instead, rules are removed by the `symbol-dce` pass at the end of the `QuantumCompilationStage`.
 
-    4. The pass can now handle decomposition rule functions whose quantum register argument is at an arbitrary position in the argument list.
+    5. The pass can now handle decomposition rule functions whose quantum register argument is at an arbitrary position in the argument list.
 
-    5. The pass can now handle null decomposition rules, which are rule functions that do not have any quantum values as arguments or results.
+    6. The pass can now handle null decomposition rules, which are rule functions that do not have any quantum values as arguments or results.
     Gates with null decomposition rules are simply removed.
 
-    6. The pass can now handle register-mode rules that target gates in control flow regions whose qubits were extracted outside the region.
+    7. The pass can now handle register-mode rules that target gates in control flow regions whose qubits were extracted outside the region.
 
-    7. The pass is now in reference semantics. This eliminates the need to walk back the qubit
+    8. The pass can now handle cases where the decomposed gate acts on qubit values extracted from
+    different quantum register SSA values, as long as all these quantum register values trace back to
+    the same allocation.
+
+    9. The pass is now in reference semantics. This eliminates the need to walk back the qubit
     SSA def-use chain when querying their extract indices, which is very time consuming for
     big circuits.
     This also means now the output of `--decompose-lowering` will have a canonical order for
@@ -534,6 +176,386 @@
     to lists of rules to omit from the decomposition graph. Excluded rules are still lowered by
     the frontend and remain available to subsequent passes.
     [(#3450)](https://github.com/PennyLaneAI/catalyst/pull/3450)
+
+* The graph-based decomposition system now supports **adjoint operators** for `Operator2`.
+  [(#3120)](https://github.com/PennyLaneAI/catalyst/pull/3120)
+  [(#3115)](https://github.com/PennyLaneAI/catalyst/pull/3115)
+  [(#3204)](https://github.com/PennyLaneAI/catalyst/pull/3204)
+
+  For a target gate set, `Adjoint(Op)` is reached through any of three pathways:
+    1. Rules registered on the base `Op`,
+    2. Rules registered directly for `Adjoint(Op)`, and
+    3. Rules *synthesized by distribution* (`decompose(Adjoint(Op)) = adjoint(decompose(Op))`).
+
+  Pathway 2 now also covers the rules PennyLane registers with the *symbolic* operator's arguments,
+  i.e. `rule(base)` rather than the base op's `(*params, wires)`. This is how
+  `self_adjoint`, `adjoint_rotation` and other symbolic rules are written, so `Adjoint(H)`, `Adjoint(X)`,
+  `Adjoint(RZ)`, `Adjoint(Rot)`, ... now decompose straight back to their base operator instead of
+  falling through to the (much longer) distributed rules, or failing to solve at all when the base
+  op is the only member of the target `gate_set`.
+
+  A rule registered for `Adjoint(Op)` must now take `base`; this is the convention PennyLane's own
+  graph calls such a rule with, and the one every `Operator2` rule in PennyLane already follows. A
+  rule written against the base op's parameters instead is skipped with a `RuleLoweringWarning`.
+
+* The graph-based decomposition system now supports **controlled operators** for `Operator2`,
+  including single control (`1C(Op)`), multiple controls (`<n>C(Op)`), and their composition with
+  adjoint.
+  [(#3129)](https://github.com/PennyLaneAI/catalyst/pull/3129)
+  [(#3127)](https://github.com/PennyLaneAI/catalyst/pull/3127)
+  [(#3213)](https://github.com/PennyLaneAI/catalyst/pull/3213)
+  [(#3248)](https://github.com/PennyLaneAI/catalyst/pull/3248)
+  [(#3307)](https://github.com/PennyLaneAI/catalyst/pull/3307)
+  [(#3365)](https://github.com/PennyLaneAI/catalyst/pull/3365)
+  [(#3382)](https://github.com/PennyLaneAI/catalyst/pull/3382)
+  [(#3421)](https://github.com/PennyLaneAI/catalyst/pull/3421)
+
+  Control is folded into the operator identity *control-outermost* (e.g. `1C(Adjoint(Op))`), so
+  `ctrl(adjoint(Op))` and `adjoint(ctrl(Op))` collapse to a single node, while a distinct control
+  count is its own node keyed. For a target gate set, `<n>C(Op)` is reached through:
+    1. Rules registered directly for `C(Op)` (PennyLane names a controlled operator `C(Op)` whatever
+       its control count), and
+    2. Rules *synthesized by distribution* (`decompose(C(Op)) = ctrl(decompose(Op))`), controlling
+       each produced gate with the same control count.
+
+  Controls can be specified in the `gate_set` argument of decomposition with `C(Op)`, which
+  matches any number of controls. Every specific control count is spelled `<n>C(Op)` in
+  decomposition identities and resource reports, including `1C(Op)` for one control.
+
+  A rule may re-emit its base decomposition inside a `quantum.ctrl` region; the apply pipeline
+  reduces it to op-level controls with `ctrl-lowering`, iterating
+  `(decompose-lowering -> ctrl-lowering -> adjoint-lowering)` to a fixpoint.
+  Controlled basis gates are only free when their own `<n>C(...)` id is in the target gate set.
+
+  Pathway 1 covers the rules PennyLane registers against the *symbolic* operator, i.e.
+  `rule(base, control_wires, control_values, work_wires, work_wire_type)` rather than the base op's
+  `(*params, wires)` — the `flip_zero_ctrl_values(...)` family. These are the rules that terminate a
+  controlled chain in plain gates (`C(Hadamard) -> CH`, `2C(Hadamard) -> H, RY, Toffoli`), so
+  `<n>C(Op)` can now reach a target gate set at all. A resource that is itself a generic symbolic
+  operator is spelled the way the compiler spells a modified operator: the modifier is folded into
+  the base op's id (`2C(S){}{wires:1}{}`), not the wrapper's own arguments. The number of controls
+  an operator instance carries now reaches the rule closure from lowering, so `<n>C(...)` rules are
+  synthesized at trace time rather than only on demand.
+
+  The id a distributed rule declares for each gate it produces is now *generated* with its
+  modifiers, through the same `build_graph_op_id` builder the rest of the frontend uses, instead of
+  being spliced into a finished id string. The modifiers are placed canonically by construction, so
+  a resource that is already symbolic composes (`Adjoint(C(X))` spells `C(Adjoint(X))`) rather than
+  being rejected as out of order.
+
+  A rule may also *produce* a multi-controlled gate. The control count a resource carries is now
+  kept when the closure explores it through its base, so the `<n>C(...)` node that resource names
+  gets rules of its own instead of only `C(...)`; an operator reached again under more controls
+  pays just for the variants it is still missing. The name paired with such an id is spelled the
+  way PennyLane's registry spells it, since a multi-controlled id reads `<n>C(...)` and PennyLane
+  names every controlled operator `C(...)` whatever its control count.
+
+  Two defects in applying a register-mode controlled rule are fixed along with it:
+
+  - The rule's operands are now emitted as `func(qreg, param*, inWires*, inCtrlWires*, inCtrlValues*)`, matching
+    what `DecomposeLoweringPass` reads back. They were previously emitted control-wires-first
+    (`qp.capture.subroutine` traces through `jax.jit`, which flattens keyword arguments in sorted
+    order, and `_ctrl_wires` sorts ahead of `wires`), which silently swapped a rule's control and
+    target for a single control and mismatched the tensor shapes for more than one.
+
+  - `DecomposeLoweringPass` now inserts the *control* qubits into the register it hands to a
+    register-mode rule, not just the base qubits. A control qubit left out was read back at its
+    pre-decomposition state, dropping whatever had been applied to it earlier in the circuit.
+
+* A new `quantum.ctrl` region op and a `ctrl-lowering` pass are added to the Quantum Dialect
+  for controlled subcircuits in Catalyst.
+
+  Programs can now express an entire controlled quantum region, as opposed to individual
+  operations. The `ctrl-lowering` pass distributes the control wires and control values from
+  the `quantum.ctrl` operation onto the individual gate operations inside the region.
+
+  The corresponding reference semantics operation `qref.ctrl`, and the bidirectional conversion
+  between the two operations, are also added.
+  [(#3089)](https://github.com/PennyLaneAI/catalyst/pull/3089)
+  [(#3090)](https://github.com/PennyLaneAI/catalyst/pull/3090)
+  [(#3096)](https://github.com/PennyLaneAI/catalyst/pull/3096)
+  [(#3116)](https://github.com/PennyLaneAI/catalyst/pull/3116)
+  [(#3127)](https://github.com/PennyLaneAI/catalyst/pull/3127)
+  [(#3131)](https://github.com/PennyLaneAI/catalyst/pull/3131)
+  [(#3227)](https://github.com/PennyLaneAI/catalyst/pull/3227)
+  [(#3401)](https://github.com/PennyLaneAI/catalyst/pull/3401)
+
+* The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
+  resource estimation using their registered resource counts, without tracing or compiling
+  their implementations. `qp.estimate` can use these rules even when their implementations
+  cannot be compiled. This option requires program capture and `collect_decomp_rules=True`,
+  and defaults to `False`.
+ [(#3482)](https://github.com/PennyLaneAI/catalyst/pull/3482)
+
+* The `gridsynth` pass has a new `method` option with two randomized methods from
+  [arXiv:2203.10064](https://arxiv.org/abs/2203.10064). `method="mixed"` (Section 3.4) randomly
+  applies an under- or an over-rotating Clifford+T sequence to each rotation, with probabilities
+  that cancel their coherent errors and leave a smaller incoherent error. This roughly halves the
+  T-count compared to `method="deterministic"` (the default) at the same accuracy of the channel
+  averaged over executions. `method="mixed-fallback"` (Section 3.5) roughly halves the T-count
+  again, at the cost of one temporary ancilla qubit and a mid-circuit measurement per rotation.
+  [(#3314)](https://github.com/PennyLaneAI/catalyst/pull/3314)
+  [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
+  [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
+
+  ```python
+  from catalyst.passes import gridsynth
+
+  @qp.qjit(capture=True)
+  @gridsynth(epsilon=1e-6, method="mixed")
+  @qp.qnode(qp.device("lightning.qubit", wires=1))
+  def circuit(x: float):
+      qp.Hadamard(0)
+      qp.RZ(x, wires=0)
+      return qp.expval(qp.X(0))
+  ```
+
+  Each execution samples a sequence, so results can differ around the exact value
+  `cos(0.3) = 0.95534`:
+
+  ```pycon
+  >>> circuit(0.3)
+  Array(0.95551714, dtype=float64)
+  >>> circuit(0.3)
+  Array(0.95507396, dtype=float64)
+  ```
+
+* You can now dynamically prepare magic T states inside captured Catalyst workflows using
+  ``qp.allocate(state="magic-T")`` and ``qp.allocate(state="magic-T-adj")``, which makes it
+  easier to compile FTQC-style routines that need T-state ancillas on the fly (for example
+  TemporaryAND) with ``qjit(capture=True)``.
+  [(#3029)](https://github.com/PennyLaneAI/catalyst/pull/3029)
+
+  ```python
+  @qjit(capture=True)
+  @qnode(dev)
+  def circuit():
+      qb = qp.allocate(state="magic-T")
+      # ... use qb in your circuit ...
+      qp.deallocate(qb)
+  ```
+
+* The `local-random` unitary folding option for :func:`~.mitigate_with_zne` is now implemented,
+  reproducing Mitiq's ``fold_gates_at_random``: every gate is folded ``floor((scale_factor-1)/2)``
+  times, then a random subset is folded once more (without replacement) to reach ``scale_factor * n``
+  gates. Non-integer scale factors are now also accepted for `local-random`. The `mitigation.zne`
+  operation's `numFolds` operand is now always a floating-point tensor; the integer folding methods
+  require integral values and convert the count internally.
+  [(#2956)](https://github.com/PennyLaneAI/catalyst/pull/2956)
+
+* A device can now declare shared runtime libraries via an optional `get_runtime_artifacts` method.
+  These will be linked by the compiler.
+  [(#3303)](https://github.com/PennyLaneAI/catalyst/pull/3303)
+
+* Backline can drive a VPK120 whose FPGA carries NVIDIA's Holoscan Sensor Bridge (HSB), through
+  the new `hsb_hwhs` controller backend. Its coprocessors stay `cpu_verbs` and `gpu_verbs`,
+  set to face HSB with `peer=hsb`.
+  [(#3466)](https://github.com/PennyLaneAI/catalyst/pull/3466)
+
+* Backline can drive a VPK120 whose FPGA carries ETH Zurich's BALBOA RoCE v2 stack, through
+  the new `balboa_hwhs` controller backend. Its coprocessors face BALBOA with `peer=balboa`.
+  [(#3469)](https://github.com/PennyLaneAI/catalyst/pull/3469)
+
+* Backline speaks cudaq-realtime's RPC format, CUQR, on `cpu_verbs`, `gpu_verbs` and the
+  `hsb_hwhs` controller, which writes CUQR requests the way an NVQLink FPGA does.
+  `frame=cuqr` in a node's backend config selects it.
+  [(#3392)](https://github.com/PennyLaneAI/catalyst/pull/3392)
+  [(#3531)](https://github.com/PennyLaneAI/catalyst/pull/3531)
+
+* Facing the HSB board, a `gpu_verbs` kernel on an NVIDIA GPU sends each reply
+  itself through the NIC's BlueFlame register. `gpu_send=0` in the coprocessor's
+  config leaves the replies to the host. On a GPU that shares host memory, such as a GH200, the
+  NIC writes HSB's requests into the kernel's ring with relaxed ordering. With relaxed ordering
+  enabled on the NIC, they reach GPU memory sooner.
+  [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
+  [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
+
+* A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
+  ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
+  PennyLane's
+  [`qp.backline.onnx_decoder`](https://docs.pennylane.ai/en/latest/code/api/pennylane.backline.onnx_decoder.html)
+  creates it for a model.
+  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
+
+  ```pycon
+  >>> fn = qp.backline.onnx_decoder("predecoder.onnx")
+  >>> fn.name
+  'catalyst_onnx_coprocessor'
+  >>> dev = qp.Backline(
+  ...     controller=qp.Controller(),
+  ...     coprocessors=[qp.Coprocessor(hardware="gpu", coprocessor_fn=fn)],
+  ...     transport="memcpy",
+  ... )
+  ```
+
+<h3>Improvements 🛠</h3>
+
+* When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
+  propagated to the `QNode` as `static_argnums`.
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
+
+* Transforms can now be directly applied to a `QJIT`'d workflow. A new `QJIT` will be produced with
+  the transform applied to the `QJIT`'s body.
+  [(#3397)](https://github.com/PennyLaneAI/catalyst/pull/3397)
+
+* The ``target`` argument of :func:`~catalyst.qjit` now accepts ``"mlir_opt"``, which stops the
+  ahead-of-time compilation after running the MLIR passes, without translating the program to
+  LLVM IR. Calling the function still compiles it to a shared library.
+  [(#3391)](https://github.com/PennyLaneAI/catalyst/pull/3391)
+
+* The :func:`~catalyst.qjit` function now accepts an ``enable_aot_compilation`` argument, which can be
+  used to toggle whether or not to use ahead-of-time compilation.
+  [(#3339)](https://github.com/PennyLaneAI/catalyst/pull/3339)
+
+* `QJIT.aot_compile` now accepts function arguments, so functions without type hints
+  can be compiled ahead of time.
+  [(#3369)](https://github.com/PennyLaneAI/catalyst/pull/3369)
+
+  ```python
+  @qjit
+  def f(x):
+      return x * 2
+
+  f.aot_compile(jax.ShapeDtypeStruct((3,), jnp.float64))
+  f(jnp.array([1.0, 2.0, 3.0]))  # no compilation
+  ```
+
+* Calling `QJIT.aot_compile` explicitly now raises any compilation error, instead of silently
+  logging it. Errors in the automatic ahead-of-time compilation from type hints, when the `QJIT`
+  object is created, are still only logged, and are raised when the function is called.
+  [(#3390)](https://github.com/PennyLaneAI/catalyst/pull/3390)
+
+* A failure during AOT compilation is now logged rather than raised.
+  [(#3100)](https://github.com/PennyLaneAI/catalyst/pull/3100)
+  [(#3194)](https://github.com/PennyLaneAI/catalyst/pull/3194)
+
+* Adds the ability to use `pennylane.typing.AbstractArray` and `pennylane.wires.AbstractWires` as type hints for
+  AOT compilation and as arguments to `pennylane.specs` calculations.
+  [(#2953)](https://github.com/PennyLaneAI/catalyst/pull/2953)
+
+* Ahead-of-time compilation with `qjit` can now stop at any of the main internal compiler stages,
+  in addition to the frontend-controlled stages (`target="jaxpr"|"mlir"|"binary"`).
+  The `"llvmir"` target now correctly stops after LLVM IR is first generated from the MLIR, and
+  two new targets (`"llvmir_opt"` and `"object"`) provide additional control over the LLVM-based
+  stages.
+  [(#3406)](https://github.com/PennyLaneAI/catalyst/pull/3406)
+
+* A new `user-transform-stage` pipeline runs the quantum compilation stage only up to and including
+  `apply-transform-sequence`, where the user transforms are applied.
+  [(#3345)](https://github.com/PennyLaneAI/catalyst/pull/3345)
+
+* The Catalyst CLI interface is reworked for consistency and flexibility.
+  [(#3403)](https://github.com/PennyLaneAI/catalyst/pull/3403)
+
+  - The `--keep-intermediate` flag no longer affects whether IR is produced in the final output
+    (it continues to affect intermediate outputs). This means it is no longer required in order
+    to use `-o` flag for IR.
+  - Exactly one 'final' output is produced per invocation, either object code or IR, but not both.
+  - `-o` is the unified way to set the location of the final output, regardless of whether its
+    object code or IR. The default is stdout for IR and `<module-name>.o` for object code.
+    Stdout (i.e. `-o -`) is rejected when the output is object code.
+
+* The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
+  issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
+  [(#3540)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+
+* Warnings and diagnostics emitted by successful Catalyst compiler subprocesses are now forwarded to
+  Python callers instead of being silently discarded. LLVM diagnostic colors are preserved in
+  interactive terminals.
+  [(#3080)](https://github.com/PennyLaneAI/catalyst/pull/3080)
+
+* Operators whose operator-valued arguments share wires are now supported
+  with `qjit`.
+  [(#3470)](https://github.com/PennyLaneAI/catalyst/pull/3470)
+
+* Dynamic shapes with ``qp.cond`` are now supported with ``qjit(capture=True)``:
+  [(#2740)](https://github.com/PennyLaneAI/catalyst/pull/2740)
+
+* Dynamically allocated wires can now be used in quantum adjoints.
+  [(#2720)](https://github.com/PennyLaneAI/catalyst/pull/2720)
+
+* Exclude more packages from AutoGraph conversion, since converting code unintentionally can lead
+  to tracing errors.
+  [(#2891)](https://github.com/PennyLaneAI/catalyst/pull/2891)
+
+* Global toggles, ``compile_without_static_conditionals`` and ``compile_without_static_loops`` have
+  been added to control the capture behaviour for ``catalyst``/``pennylane`` ``cond`` and
+  ``for_loop`` instructions. Setting the toggle to ``True`` will automatically remove the respective
+  construct from the captured program (i.e., evaluate it in Python) whenever the predicate or bounds
+  are static.
+  [(#2912)](https://github.com/PennyLaneAI/catalyst/pull/2912)
+
+  For example, consider the following circuit with a statically defined `for` loop bound.
+
+  ```python
+  import pennylane as qp
+  import catalyst
+
+  catalyst.compile_without_static_loops = True
+
+  @qp.qjit
+  @qp.qnode(qp.device("lightning.qubit", wires=2))
+  def f():
+      @qp.for_loop(0, 2)
+      def loop(i):
+          qp.H(i)
+      loop()
+      return qp.state()
+  ```
+  Using the `catalyst.compile_without_static_loops` toggle, Catalyst will evaluate
+  the `for_loop` in Python, which unrolls the `for_loop`. This can be verified by printing
+  the `jaxpr` representation of the circuit.
+  ```pycon
+  >>> print(f.jaxpr)
+  ...
+            b:AbstractQreg() = qalloc 2:i64[]
+            c:AbstractQbit() = qextract b 0:i64[]
+            d:AbstractQbit() = qinst[
+              adjoint=False
+              ctrl_len=0
+              op=Hadamard
+              params_len=0
+              qubits_len=1
+            ] c
+            e:AbstractQbit() = qextract b 1:i64[]
+            f:AbstractQbit() = qinst[
+              adjoint=False
+              ctrl_len=0
+              op=Hadamard
+              params_len=0
+              qubits_len=1
+            ]
+  ...
+  ```
+
+* Transforms from pass plugins can now be used. The plugin must
+  have an entry point for `catalyst.passes_resolution`, provide a `name2pass` in its
+  namespace, and provide the package name via
+  `pennylane.transform(pass_name=f"{package_name}.{pass_name}")`.
+  [(#3316)](https://github.com/PennyLaneAI/catalyst/pull/3316)
+
+* Add `post-device-pipeline` to the `transform-sequence` when `qp.qjit(capture=True)`
+  [(#3312)](https://github.com/PennyLaneAI/catalyst/pull/3312)
+
+* Adds a `catalyst::symbolic_array` operation and integrates it with the new `qp.capture.symbolic_array` function.
+  [(#2982)](https://github.com/PennyLaneAI/catalyst/pull/2982)
+
+* Under program capture, PennyLane :func:`~.transforms.decompose` (``qp.decompose``) is now an
+  alias for :func:`~.passes.graph_decomposition`. Multiple ``qp.decompose`` transforms is also
+  supported. Additionally, the ``fixed_decomps`` argument now accepts strings referring to the
+  names of existing decomposition rules.
+  [(#3290)](https://github.com/PennyLaneAI/catalyst/pull/3290)
+  [(#3317)](https://github.com/PennyLaneAI/catalyst/pull/3317)
+
+* :func:`~.passes.graph_decomposition` accepts a `verbose` keyword argument. When `True`, the pass
+  prints the decomposition rule the solver chose for each operator, along with its cost and the
+  resulting gate counts, to `stderr`.
+  [(#3250)](https://github.com/PennyLaneAI/catalyst/pull/3250)
+
+* When the graph-based decomposition solver cannot reach the target gate set, the error now lists
+  the actual operators that could not be decomposed (e.g. arbitrary-angle rotations) and the rules
+  it tried, instead of only naming the top-level operator.
+  [(#3246)](https://github.com/PennyLaneAI/catalyst/pull/3246)
 
 * Numeric molecular/vibrational Hamiltonians carried as hybrid arguments by Trotter operators can now
   be decomposed through the graph-based decomposition system, together with MLIR/lowering tests for
@@ -558,13 +580,12 @@
   that only registered rules terminate. Mixed `qp.ctrl`/`qp.adjoint` of `TrotterCDF`/`TrotterCGF` now
   decompose as a result.
 
-* A failure during AOT compilation is now logged rather than raised.
-  [(#3100)](https://github.com/PennyLaneAI/catalyst/pull/3100)
-  [(#3194)](https://github.com/PennyLaneAI/catalyst/pull/3194)
-
-* Adds the ability to use `pennylane.typing.AbstractArray` and `pennylane.wires.AbstractWires` as type hints for
-  AOT compilation and as arguments to `pennylane.specs` calculations.
-  [(#2953)](https://github.com/PennyLaneAI/catalyst/pull/2953)
+* Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
+  :class:`~pennylane.PhaseShift` on the control wire when possible (or
+  :class:`~pennylane.ControlledPhaseShift` for multiple controls), via an updated
+  PennyLane dependency. The common single-control case no longer lowers as a controlled
+  ``gphase``.
+  [(#3323)](https://github.com/PennyLaneAI/catalyst/pull/3323)
 
 * The `ResourceAnalysis` pass can now report concrete resource counts for nested loops in cases
   where the bounds of an inner loop are directly dependent on the loop variable of a static outer loop.
@@ -601,117 +622,6 @@
   average gate sequences it produces at runtime. Expected (fractional) counts in the
   `ResourceAnalysis` output are no longer rounded before being multiplied by loop trip counts.
   [(#3308)](https://github.com/PennyLaneAI/catalyst/pull/3308)
-
-* Warnings and diagnostics emitted by successful Catalyst compiler subprocesses are now forwarded to
-  Python callers instead of being silently discarded. LLVM diagnostic colors are preserved in
-  interactive terminals.
-  [(#3080)](https://github.com/PennyLaneAI/catalyst/pull/3080)
-
-* A new runtime transport layer for remote/local executors is introduced.
-  [(#3043)](https://github.com/PennyLaneAI/catalyst/pull/3043)
-  [(#3045)](https://github.com/PennyLaneAI/catalyst/pull/3045)
-
-* `qp.runtime_call` is supported to lower to an ordinary `catalyst.custom_call`. The shared library
-  exporting the symbol is given via `qp.runtime_declare(..., library=...)` (or `runtime_call(..., library=...)`)
-  and recorded on the module so the compiler links it. A local call may take a `buf` argument and
-  may return nothing (a `void` call is kept for its side effects), neither of which a dispatched
-  call allows.
-  [(#3101)](https://github.com/PennyLaneAI/catalyst/pull/3101)
-
-* A CPU transport backend built on libibverbs is added, which implements the controller and coprocessor
-  session roles over RDMA.
-  [(#3062)](https://github.com/PennyLaneAI/catalyst/pull/3062)
-
-* A GPU transport backend is added, which implements the coprocessor session role.
-  [(#3069)](https://github.com/PennyLaneAI/catalyst/pull/3069)
-
-* Catalyst can now cross-compile target nested modules to standalone object files and
-  either statically link them into the host program or ship them to an executor for dispatch.
- [(#3033)](https://github.com/PennyLaneAI/catalyst/pull/3033)
-
-* A new `Transport` MLIR dialect is added, providing typed ops for driving a transport session's
-  lifecycle at the IR level.
-  [(#3047)](https://github.com/PennyLaneAI/catalyst/pull/3047)
-
-* A `convert-transport-to-llvm` pass is added, lowering the `Transport` dialect ops to the
-  transport runtime CAPI.
-  [(#3048)](https://github.com/PennyLaneAI/catalyst/pull/3048)
-
-* An `inject-transport-session` pass is added, which reads the `catalyst.backline` module
-  attribute and emits the transport session lifecycle into the host entry function.
-  [(#3063)](https://github.com/PennyLaneAI/catalyst/pull/3063)
-
-* A `BufferizableOpInterface` implementation is added for the `Transport` dialect ops.
-  [(#3064)](https://github.com/PennyLaneAI/catalyst/pull/3064)
-
-* A `lower-decode-to-transport` pass is added, which replaces each qecp.decode_esm_css with
-  a transport kick/collect round over its buffers.
-  [(#3066)](https://github.com/PennyLaneAI/catalyst/pull/3066)
-
-* A `remove-global-phases` pass is added, which removes global phases by deleting `quantum.gphase`
-  operations without control wires.
-  [(#3143)](https://github.com/PennyLaneAI/catalyst/pull/3143)
-
-* A `pbc-ref-collapse-if-ppr` pass is added, which turns `scf.if` branches that only apply pi/2
-  `pbc.ref.ppr` operations into conditional `pbc.ref.ppr` operations, so that they no longer need
-  host control flow.
-  [(#3435)](https://github.com/PennyLaneAI/catalyst/pull/3435)
-
-* An X/Z syndrome decode can now be routed to its own decoder in a backline coprocessor.
-  `qecp.decode_esm_css` carries an optional `check_type` attribute recording which check family a
-  syndrome came from, which `lower-decode-to-transport` maps to a `decoder_id` on `transport.kick`.
-  [(#3092)](https://github.com/PennyLaneAI/catalyst/pull/3092)
-
-* CPU & GPU backline transport backends via `memcpy` are added.
-  [(#3113)](https://github.com/PennyLaneAI/catalyst/pull/3113)
-
-* A new remote/local executor infrastructure has been added to Catalyst, enabling qnode kernels to
-  be dispatched to a separate executor process.
-
-  - `executor` dialect models the session lifecycle through an `!executor.session` handle that is
-    threaded from `executor.open` through `send_binary`, `launch`, `call`, and `close`.
-    [(#2909)](https://github.com/PennyLaneAI/catalyst/pull/2909)
-
-  - `--convert-executor-to-llvm` pass that lowers each `executor` op to a call into the
-    `__catalyst__executor__*` C-ABI runtime, marshalling string endpoints, memref descriptors, and
-    per-argument metadata.
-    [(#2910)](https://github.com/PennyLaneAI/catalyst/pull/2910)
-
-  - Host-side runtime (`rt_executor`) that backs those symbols. It opens a TCP connection to the
-    executor and uses LLVM's ORC v2 EPC as the wire protocol to ship cross-compiled kernel objects
-    into the remote JIT.
-    [(#2915)](https://github.com/PennyLaneAI/catalyst/pull/2915)
-
-  - Added `executor.launch_async` and `executor.await` ops, paired by a new `!executor.token` type
-    to the executor dialect along with the necessary lowerings. This allows one to start an async
-    kernel on a background host thread and join it later.
-    [(#3073)](https://github.com/PennyLaneAI/catalyst/pull/3073)
-    [(#3031)](https://github.com/PennyLaneAI/catalyst/pull/3031)
-    [(#3030)](https://github.com/PennyLaneAI/catalyst/pull/3030)
-
-  - The `catalyst-executor` server side is now added to Catalyst that receives objects, maps them
-    and calls them.
-    [(#3088)](https://github.com/PennyLaneAI/catalyst/pull/3088)
-
-  - A `catalyst.Executor` is added for deploying and managing the `catalyst-executor` process that
-    cross-compiled objects are dispatched to.
-    [(#3082)](https://github.com/PennyLaneAI/catalyst/pull/3082)
-    [(#3119)](https://github.com/PennyLaneAI/catalyst/pull/3119)
-
-
-* A `BufferizableOpInterface` implementation is now added for `catalyst.launch_kernel` operation and it is now bufferizable.
-  [(#3024)](https://github.com/PennyLaneAI/catalyst/pull/3024)
-
-* `quantum.extract` canonicalization now looks through a `quantum.insert` at a distinct
-  static index, rewriting the extract to read from the register feeding the insert and
-  sinking the bypassed insert below the gates acting on the extracted qubits. This removes
-  the false data dependency between wires that act on different qubits of the same register
-  and leaves extracts grouped above the gates and inserts below them.
-  [(#2965)](https://github.com/PennyLaneAI/catalyst/pull/2965)
-  [(#3240)](https://github.com/PennyLaneAI/catalyst/pull/3240)
-
-* Adds a `catalyst::symbolic_array` operation and integrates it with the new `qp.capture.symbolic_array` function.
-  [(#2982)](https://github.com/PennyLaneAI/catalyst/pull/2982)
 
 * The `ResourceAnalysis` pass now reports each loop body and each subroutine as its own entry
   instead of folding their gate counts into the caller. Loops with constant bounds appear as `for_loop_<N>`
@@ -790,9 +700,31 @@
   `measurement_processes`, and pluggable metrics under `extended_fields`.
   [(#3076)](https://github.com/PennyLaneAI/catalyst/pull/3076)
 
-* The `--adjoint-lowering` pass no longer turns statically bounded for loops into
-  dynamically bounded ones. In this way they remain analyzable by functionality like `qp.specs`.
-  [(#2959)](https://github.com/PennyLaneAI/catalyst/issues/2959)
+* :func:`pennylane.transforms.gridsynth` now produces correct, deterministic decompositions for
+  any `epsilon` down to `1e-15`, and invalid angles or `epsilon` values raise an error.
+  [(#3333)](https://github.com/PennyLaneAI/catalyst/pull/3333)
+
+* With `ppr_basis=True`, :func:`pennylane.transforms.gridsynth` now moves all Clifford gates of a
+  sequence past its T gates. Each sequence consists of one :math:`\pi/8` Pauli product rotation
+  per T gate, about :math:`\pm X`, :math:`\pm Y` or :math:`\pm Z`, with signs chosen such that no
+  Clifford gates remain. Only short sequences with few T gates may end with up to two Clifford
+  Pauli product rotations. Previously, there was about one Clifford rotation for every two
+  :math:`\pi/8` rotations. The number of :math:`\pi/8` rotations is unchanged.
+  [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
+
+* Added ``CZ`` and ``CY`` support to ``to-ppr`` pass.
+  [(#3009)](https://github.com/PennyLaneAI/catalyst/pull/3009)
+  [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
+
+* `to_ppr` now directly lowers PennyLane's discrete `PPR_2`, `PPR_4` and `PPR_8` operators
+  to `pbc.ppr`.
+  [(#3185)](https://github.com/PennyLaneAI/catalyst/pull/3185)
+  [(#3262)](https://github.com/PennyLaneAI/catalyst/pull/3262)
+  [(#3319)](https://github.com/PennyLaneAI/catalyst/pull/3319)
+
+* PBC layer commutation checks now use packed binary symplectic bases for large overlapping layers,
+  reducing repeated pairwise normalization while preserving the resulting partition.
+  [(#3095)](https://github.com/PennyLaneAI/catalyst/pull/3095)
 
 * PPRs and PPMs can now be lowered properly into MLIR directly in the non-capture workflow.
   [(#2816)](https://github.com/PennyLaneAI/catalyst/pull/2816)
@@ -802,97 +734,34 @@
   overlapping qubits may still be merged into one layer.
   [(#2858)](https://github.com/PennyLaneAI/catalyst/pull/2858)
 
-* Global toggles, ``compile_without_static_conditionals`` and ``compile_without_static_loops`` have
-  been added to control the capture behaviour for ``catalyst``/``pennylane`` ``cond`` and
-  ``for_loop`` instructions. Setting the toggle to ``True`` will automatically remove the respective
-  construct from the captured program (i.e., evaluate it in Python) whenever the predicate or bounds
-  are static.
-  [(#2912)](https://github.com/PennyLaneAI/catalyst/pull/2912)
+* Added reference semantics support for PBC operations.
+  [(#3136)](https://github.com/PennyLaneAI/catalyst/pull/3136)
+  [(#3305)](https://github.com/PennyLaneAI/catalyst/pull/3305)
 
-  For example, consider the following circuit with a statically defined `for` loop bound.
+* A `pbc-ref-collapse-if-ppr` pass is added, which turns `scf.if` branches that only apply pi/2
+  `pbc.ref.ppr` operations into conditional `pbc.ref.ppr` operations, so that they no longer need
+  host control flow.
+  [(#3435)](https://github.com/PennyLaneAI/catalyst/pull/3435)
 
-  ```python
-  import pennylane as qp
-  import catalyst
+* A `remove-global-phases` pass is added, which removes global phases by deleting `quantum.gphase`
+  operations without control wires.
+  [(#3143)](https://github.com/PennyLaneAI/catalyst/pull/3143)
 
-  catalyst.compile_without_static_loops = True
+* `quantum.extract` canonicalization now looks through a `quantum.insert` at a distinct
+  static index, rewriting the extract to read from the register feeding the insert and
+  sinking the bypassed insert below the gates acting on the extracted qubits. This removes
+  the false data dependency between wires that act on different qubits of the same register
+  and leaves extracts grouped above the gates and inserts below them.
+  [(#2965)](https://github.com/PennyLaneAI/catalyst/pull/2965)
+  [(#3240)](https://github.com/PennyLaneAI/catalyst/pull/3240)
 
-  @qp.qjit
-  @qp.qnode(qp.device("lightning.qubit", wires=2))
-  def f():
-      @qp.for_loop(0, 2)
-      def loop(i):
-          qp.H(i)
-      loop()
-      return qp.state()
-  ```
-  Using the `catalyst.compile_without_static_loops` toggle, Catalyst will evaluate
-  the `for_loop` in Python, which unrolls the `for_loop`. This can be verified by printing
-  the `jaxpr` representation of the circuit.
-  ```pycon
-  >>> print(f.jaxpr)
-  ...
-            b:AbstractQreg() = qalloc 2:i64[]
-            c:AbstractQbit() = qextract b 0:i64[]
-            d:AbstractQbit() = qinst[
-              adjoint=False
-              ctrl_len=0
-              op=Hadamard
-              params_len=0
-              qubits_len=1
-            ] c
-            e:AbstractQbit() = qextract b 1:i64[]
-            f:AbstractQbit() = qinst[
-              adjoint=False
-              ctrl_len=0
-              op=Hadamard
-              params_len=0
-              qubits_len=1
-            ]
-  ...
-  ```
-
-* The `--decompose-lowering` pass can now handle cases where the decomposed gate act on qubit values
-  extracted from different quantum register SSA values, as long as all these quantum register values
-  trace back to the same allocation.
-  [(#2861)](https://github.com/PennyLaneAI/catalyst/pull/2861)
+* The `--adjoint-lowering` pass no longer turns statically bounded for loops into
+  dynamically bounded ones. In this way they remain analyzable by functionality like `qp.specs`.
+  [(#2959)](https://github.com/PennyLaneAI/catalyst/issues/2959)
 
 * The `--adjoint-lowering` pass can now handle adjoint operations containing control flow operations
   that have multiple quantum operands, of either quantum register or qubit type.
   [(#2868)](https://github.com/PennyLaneAI/catalyst/pull/2868)
-
-* The `--decompose-lowering` pass now uses the `DecomposableGate` interface, allowing it to support
-  many new gate operations, including `quantum.paulirot`.
-  [(#2893)](https://github.com/PennyLaneAI/catalyst/pull/2893)
-  [(#3040)](https://github.com/PennyLaneAI/catalyst/pull/3040)
-
-* Exclude more packages from AutoGraph conversion, since converting code unintentionally can lead
-  to tracing errors.
-  [(#2891)](https://github.com/PennyLaneAI/catalyst/pull/2891)
-
-* Dynamically allocated wires can now be used in quantum adjoints.
-  [(#2720)](https://github.com/PennyLaneAI/catalyst/pull/2720)
-
-* Dynamic shapes with ``qp.cond`` are now supported with ``qjit(capture=True)``:
-  [(#2740)](https://github.com/PennyLaneAI/catalyst/pull/2740)
-
-* The `catalyst.custom_call` operation now accepts an optional `backend_config` attribute,
-  which allows backend-specific configuration to be attached to custom calls.
-  [(#3037)](https://github.com/PennyLaneAI/catalyst/pull/3037)
-
-* Added ``CZ`` and ``CY`` support to ``to-ppr`` pass.
-  [(#3009)](https://github.com/PennyLaneAI/catalyst/pull/3009)
-  [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
-
-* PBC layer commutation checks now use packed binary symplectic bases for large overlapping layers,
-  reducing repeated pairwise normalization while preserving the resulting partition.
-  [(#3095)](https://github.com/PennyLaneAI/catalyst/pull/3095)
-
-* `to_ppr` now directly lowers PennyLane's discrete `PPR_2`, `PPR_4` and `PPR_8` operators
-  to `pbc.ppr`.
-  [(#3185)](https://github.com/PennyLaneAI/catalyst/pull/3185)
-  [(#3262)](https://github.com/PennyLaneAI/catalyst/pull/3262)
-  [(#3319)](https://github.com/PennyLaneAI/catalyst/pull/3319)
 
 * The `--adjoint-lowering` pass no longer caches all classical gate parameters.
   Parameters that are trivially available to the reverse pass are no longer cached.
@@ -902,20 +771,159 @@
   unsupported quantum-bearing `scf` operations are encountered.
   [(#3238)](https://github.com/PennyLaneAI/catalyst/pull/3238)
 
+* The `--convert-to-value-semantics` and `--convert-to-reference-semantics` passes now collect
+  subroutine symbol uses only once instead of once per subroutine, improving their performance.
+  [(#3341)](https://github.com/PennyLaneAI/catalyst/pull/3341)
+
+* The `catalyst.custom_call` operation now accepts an optional `backend_config` attribute,
+  which allows backend-specific configuration to be attached to custom calls.
+  [(#3037)](https://github.com/PennyLaneAI/catalyst/pull/3037)
+
+* A new runtime transport layer for remote/local executors is introduced.
+  [(#3043)](https://github.com/PennyLaneAI/catalyst/pull/3043)
+  [(#3045)](https://github.com/PennyLaneAI/catalyst/pull/3045)
+
+* A new remote/local executor infrastructure has been added to Catalyst, enabling qnode kernels to
+  be dispatched to a separate executor process.
+
+  - `executor` dialect models the session lifecycle through an `!executor.session` handle that is
+    threaded from `executor.open` through `send_binary`, `launch`, `call`, and `close`.
+    [(#2909)](https://github.com/PennyLaneAI/catalyst/pull/2909)
+
+  - `--convert-executor-to-llvm` pass that lowers each `executor` op to a call into the
+    `__catalyst__executor__*` C-ABI runtime, marshalling string endpoints, memref descriptors, and
+    per-argument metadata.
+    [(#2910)](https://github.com/PennyLaneAI/catalyst/pull/2910)
+
+  - Host-side runtime (`rt_executor`) that backs those symbols. It opens a TCP connection to the
+    executor and uses LLVM's ORC v2 EPC as the wire protocol to ship cross-compiled kernel objects
+    into the remote JIT.
+    [(#2915)](https://github.com/PennyLaneAI/catalyst/pull/2915)
+
+  - Added `executor.launch_async` and `executor.await` ops, paired by a new `!executor.token` type
+    to the executor dialect along with the necessary lowerings. This allows one to start an async
+    kernel on a background host thread and join it later.
+    [(#3073)](https://github.com/PennyLaneAI/catalyst/pull/3073)
+    [(#3031)](https://github.com/PennyLaneAI/catalyst/pull/3031)
+    [(#3030)](https://github.com/PennyLaneAI/catalyst/pull/3030)
+
+  - The `catalyst-executor` server side is now added to Catalyst that receives objects, maps them
+    and calls them.
+    [(#3088)](https://github.com/PennyLaneAI/catalyst/pull/3088)
+
+  - A `catalyst.Executor` is added for deploying and managing the `catalyst-executor` process that
+    cross-compiled objects are dispatched to.
+    [(#3082)](https://github.com/PennyLaneAI/catalyst/pull/3082)
+    [(#3119)](https://github.com/PennyLaneAI/catalyst/pull/3119)
+
+* A CPU transport backend built on libibverbs is added, which implements the controller and coprocessor
+  session roles over RDMA.
+  [(#3062)](https://github.com/PennyLaneAI/catalyst/pull/3062)
+
+* A GPU transport backend is added, which implements the coprocessor session role.
+  [(#3069)](https://github.com/PennyLaneAI/catalyst/pull/3069)
+
+* CPU & GPU backline transport backends via `memcpy` are added.
+  [(#3113)](https://github.com/PennyLaneAI/catalyst/pull/3113)
+
+* Catalyst can now cross-compile target nested modules to standalone object files and
+  either statically link them into the host program or ship them to an executor for dispatch.
+ [(#3033)](https://github.com/PennyLaneAI/catalyst/pull/3033)
+
+* A new `Transport` MLIR dialect is added, providing typed ops for driving a transport session's
+  lifecycle at the IR level.
+  [(#3047)](https://github.com/PennyLaneAI/catalyst/pull/3047)
+
+* A `convert-transport-to-llvm` pass is added, lowering the `Transport` dialect ops to the
+  transport runtime CAPI.
+  [(#3048)](https://github.com/PennyLaneAI/catalyst/pull/3048)
+
+* An `inject-transport-session` pass is added, which reads the `catalyst.backline` module
+  attribute and emits the transport session lifecycle into the host entry function.
+  [(#3063)](https://github.com/PennyLaneAI/catalyst/pull/3063)
+
+* A `BufferizableOpInterface` implementation is added for the `Transport` dialect ops.
+  [(#3064)](https://github.com/PennyLaneAI/catalyst/pull/3064)
+
+* A `lower-decode-to-transport` pass is added, which replaces each qecp.decode_esm_css with
+  a transport kick/collect round over its buffers.
+  [(#3066)](https://github.com/PennyLaneAI/catalyst/pull/3066)
+
+* An X/Z syndrome decode can now be routed to its own decoder in a backline coprocessor.
+  `qecp.decode_esm_css` carries an optional `check_type` attribute recording which check family a
+  syndrome came from, which `lower-decode-to-transport` maps to a `decoder_id` on `transport.kick`.
+  [(#3092)](https://github.com/PennyLaneAI/catalyst/pull/3092)
+
+* `qp.runtime_call` is supported to lower to an ordinary `catalyst.custom_call`. The shared library
+  exporting the symbol is given via `qp.runtime_declare(..., library=...)` (or `runtime_call(..., library=...)`)
+  and recorded on the module so the compiler links it. A local call may take a `buf` argument and
+  may return nothing (a `void` call is kept for its side effects), neither of which a dispatched
+  call allows.
+  [(#3101)](https://github.com/PennyLaneAI/catalyst/pull/3101)
+
+* A `BufferizableOpInterface` implementation is now added for `catalyst.launch_kernel` operation and it is now bufferizable.
+  [(#3024)](https://github.com/PennyLaneAI/catalyst/pull/3024)
+
+* Backline messages larger than 8 bytes now travel over every transport in a variable-length frame
+  (BLV): a 32 B header, the payload and a completion word written last. The compiler picks the
+  16 B frame when requests and replies fit in 8 B, so such programs compile as before, and the
+  variable-length one otherwise, writing it into both ends' backend configs. The `cpu_verbs`
+  and `memcpy` backends carry any size. Each ring has 256 slots unless a node's backend config sets
+  `frame_slots=<n>`, a power of two, which the compiler passes to every node; FPGA controllers keep
+  256. Over RDMA, ends with different frame configs fail to connect.
+  [(#3379)](https://github.com/PennyLaneAI/catalyst/pull/3379)
+
+* Backline's persistent GPU kernels now read requests and write replies through the shared frame
+  codec, so a GPU coprocessor's replies carry the request's fn_id like every other transport's, and
+  Catalyst's own GPU kernels (`gpu_echo_launcher`, `gpu_steane_launcher`) carry messages of any
+  size over `memcpy` and `gpu_verbs`. Other persistent kernels, such as PennyLane's Triton
+  decoders, still carry at most 8 B.
+  [(#3383)](https://github.com/PennyLaneAI/catalyst/pull/3383)
+
+* The memcpy transport now carries messages of any size in each direction, as set by a PennyLane
+  `qp.Controller`'s `in_bytes` and `out_bytes`.
+
+  ```python
+  ctrl = qp.Controller(in_bytes=120, out_bytes=121)
+  dev = qp.Backline(controller=ctrl, coprocessors=[coproc], transport="memcpy")
+  ```
+
+  [(#3281)](https://github.com/PennyLaneAI/catalyst/pull/3281)
+
+* The memcpy GPU coprocessor can now run a host coprocessor function once per message, for a model
+  launched from the host rather than as a persistent kernel. The frontend selects this mode for a
+  function marked `per_message`.
+  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
+
+* Coprocessor functions can now be configured. A function whose library exports `<symbol>_info`
+  receives its `config` and the message sizes in an `init` hook before its first message (see
+  `CatalystCoprocessorFnInfo` in `TransportABI.h`).
+  [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
+
+* Add the `XMEM_REPLY_BRAM` memory type and use it to allocate reply buffers in dedicated BRAM.
+  [(#3148)](https://github.com/PennyLaneAI/catalyst/pull/3148)
+
+* a PennyLane `Backline` is serialized to the `catalyst.backline` module attribute and compiled
+  through the transport passes.
+  [(#3068)](https://github.com/PennyLaneAI/catalyst/pull/3068)
+
+* A PennyLane `Backline` can now have a controller alone, with `transport="none"` and no
+  coprocessors. With this option, no transport session is opened, and the controller can still
+  be dispatched to an executor of its own.
+  [(#3255)](https://github.com/PennyLaneAI/catalyst/pull/3255)
+
 * A remote `Executor` now takes its sudo password from an environment variable named by
   `sudo_password_env=`, so the password is no longer directly in source, config files or reprs.
   Once read, the password is held in a `Secret` that prints as `***`, so it does not leak
   through logs or tracebacks.
   [(#3309)](https://github.com/PennyLaneAI/catalyst/pull/3309)
 
-* The `--convert-to-value-semantics` and `--convert-to-reference-semantics` passes now collect
-  subroutine symbol uses only once instead of once per subroutine, improving their performance.
-  [(#3341)](https://github.com/PennyLaneAI/catalyst/pull/3341)
-
-* Add `post-device-pipeline` to the `transform-sequence` when `qp.qjit(capture=True)`
-  [(#3312)](https://github.com/PennyLaneAI/catalyst/pull/3312)
-
 <h3>Breaking changes 💔</h3>
+
+* Development builds now require PennyLane2. Use `import pennylane2 as qp`;
+  the `catalyst` import and package version scheme remain unchanged.
+  These builds no longer support Classic PennyLane.
+  [(#3505)](https://github.com/PennyLaneAI/catalyst/pull/3505)
 
 * Catalyst no longer installs PennyLane or Lightning automatically. Use a compatible PennyLane
   release that includes Catalyst and an execution backend. For development, `make frontend`
@@ -923,30 +931,12 @@
   Python frontend still requires PennyLane.
   [(#3514)](https://github.com/PennyLaneAI/catalyst/pull/3514)
 
-* Development builds now require PennyLane2. Use `import pennylane2 as qp`;
-  the `catalyst` import and package version scheme remain unchanged.
-  These builds no longer support Classic PennyLane.
-  [(#3505)](https://github.com/PennyLaneAI/catalyst/pull/3505)
-
 * Captured operators now use PennyLane's `Operator` class, formerly named `Operator2`, while
   the legacy operation class is named `LegacyOperator`.
   [(#3524)](https://github.com/PennyLaneAI/catalyst/pull/3524)
-* Catalyst now provides its own :func:`~.polynomial_extrapolate` and
-  :func:`~.exponential_extrapolate` functions for use with :func:`~.mitigate_with_zne`, replacing
-  ``pennylane.noise.poly_extrapolate`` and ``pennylane.noise.exponential_extrapolate``, which has been removed from PennyLane.
-  [(#3289)](https://github.com/PennyLaneAI/catalyst/pull/3289)
 
 * We now have `capture=True` as the default mode for Catalyst `qjit`.
   [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
-
-* The `register-decomp-rule-resource` pass is being removed, since rules are now attributed on-demand via `ResourceAnalysis`.
-  [(#3432)](https://github.com/PennyLaneAI/catalyst/pull/3432)
-
-* The `lazy` argument has been removed from `catalyst.adjoint`, matching
-  `qp.adjoint`. Adjoint construction is always symbolic, and captured adjoint
-  regions no longer carry `lazy` metadata. Construct known inverse gates directly
-  when an explicit inverse representation is required.
-  [(#3394)](https://github.com/PennyLaneAI/catalyst/pull/3394)
 
 * Decomposition to the device's gateset is now applied by default with `capture=True`.
   This may introduce performance slowdowns or failures with cases that are not yet supported by the
@@ -954,10 +944,31 @@
   passed to `qjit`.
   [(#3275)](https://github.com/PennyLaneAI/catalyst/pull/3275)
 
-* Instrumentation no longer reports `programsize` for the high-level `compile` stage,
-  since the compiler no longer returns an IR string to Python in addition to producing
-  compiled object code.
-  [(#3403)](https://github.com/PennyLaneAI/catalyst/pull/3403)
+* Removes the non-graph decomposition fallback when `capture=True` is enabled.
+  [(#3058)](https://github.com/PennyLaneAI/catalyst/pull/3058/)
+
+* Removes support for `Transform.plxpr_transform` from the `qp.qjit(capture=True)` capture pipeline.
+  All transforms must now have a MLIR or XDSL implementation and a corresponding `pass_name`.
+
+* Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
+  registered using `@register_resources` in using PennyLane.
+  [(#3568)](https://github.com/PennyLaneAI/catalyst/pull/3568)
+
+* Python 3.11 is no longer supported. Catalyst now requires Python 3.12 or newer.
+  [(#2974)](https://github.com/PennyLaneAI/catalyst/pull/2974)
+
+* Catalyst's xDSL dependencies have been updated to `xdsl` 0.63.0 and `xdsl-jax` 0.5.2.
+  [(#2840)](https://github.com/PennyLaneAI/catalyst/pull/2840)
+
+* Support for `qjit` integration with `cudaq` has been removed in order to feasbily drop support
+  for Python 3.11.
+  [(#2984)](https://github.com/PennyLaneAI/catalyst/pull/2984)
+
+* The `lazy` argument has been removed from `catalyst.adjoint`, matching
+  `qp.adjoint`. Adjoint construction is always symbolic, and captured adjoint
+  regions no longer carry `lazy` metadata. Construct known inverse gates directly
+  when an explicit inverse representation is required.
+  [(#3394)](https://github.com/PennyLaneAI/catalyst/pull/3394)
 
 * Removed ``catalyst.pipeline``, ``catalyst.passes.apply_pass``,
   ``catalyst.passes.apply_pass_plugin``, ``catalyst.passes.Pass``,
@@ -966,12 +977,38 @@
   :class:`~pennylane.transforms.core.CompilePipeline` on individual QNodes instead.
   [(#3324)](https://github.com/PennyLaneAI/catalyst/pull/3324)
 
+* `catalyst.logging` has been removed. `pennylane.logging` should be used instead.
+  [(#3283)](https://github.com/PennyLaneAI/catalyst/pull/3283)
+
+* Removes :func:`~.passes.ppm_specs` and the ``--ppm-specs`` MLIR pass. Use :func:`~.specs` and
+  the ``ResourceAnalysis`` pass instead for PPR/PPM resource counts and PBC layer depth
+  (``any_commuting_depth`` / ``qubit_disjoint_depth``).
+  [(#3081)](https://github.com/PennyLaneAI/catalyst/pull/3081)
+
+* The `register-decomp-rule-resource` pass is being removed, since rules are now attributed on-demand via `ResourceAnalysis`.
+  [(#3432)](https://github.com/PennyLaneAI/catalyst/pull/3432)
+
+* The ``ResourceAnalysis`` pass no longer reports PBC Pauli product rotations and measurements
+  with an ``Adjoint(...)`` prefix. Resource keys such as ``Adjoint(PPR-pi/4)`` and ``Adjoint(PPM)``
+  are now counted under ``PPR-pi/4`` and ``PPM`` instead.
+  [(#3210)](https://github.com/PennyLaneAI/catalyst/pull/3210)
+
+* Instrumentation no longer reports `programsize` for the high-level `compile` stage,
+  since the compiler no longer returns an IR string to Python in addition to producing
+  compiled object code.
+  [(#3403)](https://github.com/PennyLaneAI/catalyst/pull/3403)
+
 * The Catalyst CLI now exposes LLVM transformations separately from object code generation, via
   the `--tool=llvm-opt` option. Originally this was part of the same tool that is responsible
   for object code generation (`--tool=llc`).
   Combined "tools" are now also exposed via `--tool=opt-translate` and `--tool=opt-translate-llvm`
   for compilation from MLIR to a stage before object code generation.
   [(#3402)](https://github.com/PennyLaneAI/catalyst/pull/3402)
+
+* Catalyst now provides its own :func:`~.polynomial_extrapolate` and
+  :func:`~.exponential_extrapolate` functions for use with :func:`~.mitigate_with_zne`, replacing
+  ``pennylane.noise.poly_extrapolate`` and ``pennylane.noise.exponential_extrapolate``, which has been removed from PennyLane.
+  [(#3289)](https://github.com/PennyLaneAI/catalyst/pull/3289)
 
 * A Backline per-message coprocessor function (`CoprocessorFn`, `CatalystCoprocessorFn` in
   `TransportABI.h`) is now called with the message's payload, its length and its fn_id,
@@ -1010,44 +1047,8 @@
   `ValueError`.
   [(#3379)](https://github.com/PennyLaneAI/catalyst/pull/3379)
 
-* `catalyst.logging` has been removed. `pennylane.logging` should be used instead.
-  [(#3283)](https://github.com/PennyLaneAI/catalyst/pull/3283)
-
-* Removes :func:`~.passes.ppm_specs` and the ``--ppm-specs`` MLIR pass. Use :func:`~.specs` and
-  the ``ResourceAnalysis`` pass instead for PPR/PPM resource counts and PBC layer depth
-  (``any_commuting_depth`` / ``qubit_disjoint_depth``).
-  [(#3081)](https://github.com/PennyLaneAI/catalyst/pull/3081)
-
-* The ``ResourceAnalysis`` pass no longer reports PBC Pauli product rotations and measurements
-  with an ``Adjoint(...)`` prefix. Resource keys such as ``Adjoint(PPR-pi/4)`` and ``Adjoint(PPM)``
-  are now counted under ``PPR-pi/4`` and ``PPM`` instead.
-  [(#3210)](https://github.com/PennyLaneAI/catalyst/pull/3210)
-
-* Removes the non-graph decomposition fallback when `capture=True` is enabled.
-  [(#3058)](https://github.com/PennyLaneAI/catalyst/pull/3058/)
-
-* Python 3.11 is no longer supported. Catalyst now requires Python 3.12 or newer.
-  [(#2974)](https://github.com/PennyLaneAI/catalyst/pull/2974)
-
-* Catalyst's xDSL dependencies have been updated to `xdsl` 0.63.0 and `xdsl-jax` 0.5.2.
-  [(#2840)](https://github.com/PennyLaneAI/catalyst/pull/2840)
-
-* Removes support for `Transform.plxpr_transform` from the `qp.qjit(capture=True)` capture pipeline.
-  All transforms must now have a MLIR or XDSL implementation and a corresponding `pass_name`.
-
-* Support for `qjit` integration with `cudaq` has been removed in order to feasbily drop support
-  for Python 3.11.
-  [(#2984)](https://github.com/PennyLaneAI/catalyst/pull/2984)
-
-* Added reference semantics support for PBC operations.
-  [(#3136)](https://github.com/PennyLaneAI/catalyst/pull/3136)
-  [(#3305)](https://github.com/PennyLaneAI/catalyst/pull/3305)
-
 <h3>Deprecations 👋</h3>
 
-* Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
-  registered using `@register_resources` in using PennyLane.
-  [(#3568)](https://github.com/PennyLaneAI/catalyst/pull/3568)
 
 <h3>Bug fixes 🐛</h3>
 
@@ -1715,6 +1716,7 @@ Allen Mathew,
 River McCubbin,
 Mudit Pandey,
 Rahul,
+Haider Sajjad,
 Shuli Shu,
 Nikhil Sreekumar,
 Kalman Szenes,
@@ -1723,5 +1725,4 @@ Paul Haochen Wang,
 David Wierichs,
 Johannes Wittmann,
 Jake Zaia,
-Haider Sajjad,
 Hongsheng Zheng.
