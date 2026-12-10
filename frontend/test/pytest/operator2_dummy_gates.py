@@ -94,7 +94,7 @@ class MultiParamsCustom(Operator):
         super().__init__(wires, a, b, c)
 
 
-class TestQubitUnitary(Operator):
+class MockQubitUnitary(Operator):
 
     dynamic_argnames = ("matrix",)
 
