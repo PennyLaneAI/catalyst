@@ -2,7 +2,7 @@
 
 .. note::
 
-    This Catalyst release is compatible with PennyLane2 (``pennylane==2.0.0b1``). For the
+    This Catalyst release is compatible with PennyLane2 (``pennylane2=2.0.0b1``). For the
     accompanying changes in PennyLane, see the
     `PennyLane2 release notes <https://docs.pennylane.ai/en/latest/development/release_notes.html>`__.
 
