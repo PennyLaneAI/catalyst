@@ -57,7 +57,6 @@
   T-count compared to `method="deterministic"` (the default) at the same accuracy of the channel
   averaged over executions. `method="mixed-fallback"` (Section 3.5) roughly halves the T-count
   again, at the cost of one temporary ancilla qubit and a mid-circuit measurement per rotation.
-  An `epsilon` that is not positive and finite now raises a `ValueError`.
   [(#3314)](https://github.com/PennyLaneAI/catalyst/pull/3314)
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
   [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
