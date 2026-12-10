@@ -30,8 +30,7 @@ sphinx-sitemap
 matplotlib==3.10.0
 lxml_html_clean
 
-# Pre-install PL release-candidate wheels
-# Revert to tracking dev versions when merging RC back to main
+# Pre-install PL development wheels
 --extra-index-url https://test.pypi.org/simple/
 pennylane-lightning-kokkos==0.46.0-dev53
 pennylane-lightning==0.46.0-dev53
