@@ -48,7 +48,6 @@ from catalyst.compiled_functions import CompilationCache, CompiledFunction
 from catalyst.compiler import (
     CompileOptions,
     Compiler,
-    LinkerDriver,
     canonicalize,
     to_llvm,
     to_mlir_opt,
@@ -991,23 +990,14 @@ class QJIT(CatalystCallable):
             # will fail if it is not available.
             mlir_type_to_numpy_type(baseType)
 
-        # Skipping the linking step to seperate it from the compile stage. It is going to
-        # be its own stage which can be explicitly measured.
-        link = self.compile_options.link
-        self.compile_options.link = False
-
-        try:
-            if self.overwrite_ir:
-                output_file = self.compiler.run_from_ir(
-                    self.overwrite_ir,
-                    str(self.mlir_module.operation.attributes["sym_name"]).replace('"', ""),
-                    self.workspace,
-                )
-            else:
-                output_file = self.compiler.run(self.mlir_module, self.workspace)
-
-        finally:
-            self.compile_options.link = link
+        if self.overwrite_ir:
+            output_file = self.compiler.run_from_ir(
+                self.overwrite_ir,
+                str(self.mlir_module.operation.attributes["sym_name"]).replace('"', ""),
+                self.workspace,
+            )
+        else:
+            output_file = self.compiler.run(self.mlir_module, self.workspace)
 
         return output_file
 
@@ -1026,7 +1016,7 @@ class QJIT(CatalystCallable):
         if not self.compile_options.link:
             return None
 
-        output_file = LinkerDriver.run(object_file, options=self.compile_options)
+        output_file = self.compiler.link(object_file)
         entry_point_func = self.mlir_module.body.operations[0]
         restype = entry_point_func.type.results
 

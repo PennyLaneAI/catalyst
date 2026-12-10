@@ -361,6 +361,9 @@ class TestCompilerOutput:
         compiler = Compiler(CompileOptions(compiler_tool=tool, link=link))
         output = compiler.run_from_ir("func.func @foo() { return }", "foo", Directory(tmp_path))
 
+        if link:
+            output = compiler.link(output)
+
         assert output == str(tmp_path / f"foo{suffix}")
         assert pathlib.Path(output).stat().st_size > 0
 
@@ -786,6 +789,26 @@ class TestCompilerState:
             qjit(circuit, pipelines=test_pipelines, verbose=True)()
 
         assert stack_trace_pattern in e.value.args[0]
+
+    def test_compiler_linker_step(self, tmp_path):
+        """Tests the compiler.linker function step."""
+        compiler = Compiler(CompileOptions(compiler_tool="all", link=True))
+
+        object_file = compiler.run_from_ir(
+            "func.func @foo() { return }", "foo", Directory(tmp_path)
+        )
+        assert object_file == str(tmp_path / "foo.o")
+        assert not (tmp_path / "foo.so").exists()
+
+        shared_object = compiler.link(object_file)
+        assert shared_object == str(tmp_path / "foo.so")
+        assert pathlib.Path(shared_object).stat().st_size > 0
+
+    def test_link_requires_object_file(self, tmp_path):
+        """Test that linking is rejected when the compiler is not configured to emit an object file."""
+        compiler = Compiler(CompileOptions(compiler_tool="opt"))
+        with pytest.raises(AssertionError, match="linking requires an object file"):
+            compiler.link(str(tmp_path / "foo.mlir"))
 
 
 class TestCustomCall:
