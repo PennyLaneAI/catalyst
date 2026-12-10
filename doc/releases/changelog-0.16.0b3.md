@@ -4,7 +4,7 @@
 
     This Catalyst release is compatible with PennyLane2 (``pennylane==2.0.0b1``). For the
     accompanying changes in PennyLane, see the
-    `PennyLane2 release notes <https://docs.pennylane.ai/en/stable/development/release_notes.html>`__.
+    `PennyLane2 release notes <https://docs.pennylane.ai/en/latest/development/release_notes.html>`__.
 
 <h3>New features since last release</h3>
 
@@ -949,6 +949,7 @@
 
 * Removes support for `Transform.plxpr_transform` from the `qp.qjit(capture=True)` capture pipeline.
   All transforms must now have a MLIR or XDSL implementation and a corresponding `pass_name`.
+  [(#2853)](https://github.com/PennyLaneAI/catalyst/pull/2853)
 
 * Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
   registered using `@register_resources` in using PennyLane.
