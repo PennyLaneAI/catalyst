@@ -1667,6 +1667,9 @@
 * Removed linking step from `compiler.run_from_ir()` and created a new function `compiler.link()` to house the linker.
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
+* Removed `self.compile_options.link` flag since compiling and linking are done separately now. Also added a QJIT attribute to store the output path of the compile stage.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler Core](https://docs.pennylane.ai/projects/catalyst/en/stable/modules/mlir.html) documentation page. The link referred to where precompiled decomposition rules were implemented, which has since been refactored.

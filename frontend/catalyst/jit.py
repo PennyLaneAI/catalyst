@@ -603,6 +603,7 @@ class QJIT(CatalystCallable):
         # ``(jaxpr, placement)`` once searched; see ``_placement``.
         self._placement_cache = None
         self.mlir_module = None
+        self.compile_output_path = None
         self.out_type = None
         self.overwrite_ir = None
         self.use_cwd_for_workspace = self.compile_options.keep_intermediate
@@ -785,12 +786,12 @@ class QJIT(CatalystCallable):
             return
 
         with _target_compile_options(self.compile_options):
-            output_file = self.compile()
-            self.compiled_function = self.link(output_file)
+            self.compile_output_path = self.compile()
 
         if target != "binary":
             return
 
+        self.compiled_function = self.link()
         self.fn_cache.insert(self.compiled_function, args, self.out_treedef, self.workspace)
 
     @debug_logger
@@ -805,7 +806,7 @@ class QJIT(CatalystCallable):
                   function
         """
         opts = self.compile_options
-        assert opts.compiler_tool == "all" and opts.link, "invalid options for jit_compile"
+        assert opts.compiler_tool == "all", "invalid options for jit_compile"
 
         cached_fn, requires_promotion = self.fn_cache.lookup(args)
 
@@ -827,8 +828,8 @@ class QJIT(CatalystCallable):
 
             self._configure_backline()
             self.mlir_module = self.generate_ir()
-            output_file = self.compile()
-            self.compiled_function = self.link(output_file)
+            self.compile_output_path = self.compile()
+            self.compiled_function = self.link()
 
             self.fn_cache.insert(self.compiled_function, args, self.out_treedef, self.workspace)
 
@@ -1003,20 +1004,14 @@ class QJIT(CatalystCallable):
 
     @instrument
     @debug_logger
-    def link(self, object_file):
+    def link(self):
         """Link the object file into a shared library and load it.
 
-        Args:
-            object_file (str): Absolute path to shared library (or IR / object file depending on compile options).
-
         Returns:
-            CompiledFunction|None: The compiled user function, or nothing on partial compilation.
+            CompiledFunction: The compiled user function, or nothing on partial compilation.
         """
 
-        if not self.compile_options.link:
-            return None
-
-        output_file = self.compiler.link(object_file)
+        output_file = self.compiler.link(self.compile_output_path)
         entry_point_func = self.mlir_module.body.operations[0]
         restype = entry_point_func.type.results
 
@@ -1224,7 +1219,7 @@ def _ensure_capture_mode(enable_capture: bool):
 
 @contextmanager
 def _target_compile_options(options: CompileOptions):
-    """Set the ``compiler_tool`` and ``link`` compile options for the compilation target, for the
+    """Set the ``compiler_tool`` compile options for the compilation target, for the
     duration of the context.
 
     The original values are restored on exit, since the function must still be compiled to a
@@ -1233,7 +1228,7 @@ def _target_compile_options(options: CompileOptions):
     Args:
         options (CompileOptions): The compile options to set for their target.
     """
-    original_values = options.compiler_tool, options.link
+    original_tool = options.compiler_tool
 
     tools = {
         "mlir_opt": "opt",
@@ -1243,12 +1238,12 @@ def _target_compile_options(options: CompileOptions):
         "binary": "all",
     }
     assert options.target in tools
-    options.compiler_tool, options.link = tools[options.target], options.target == "binary"
+    options.compiler_tool = tools[options.target]
 
     try:
         yield
     finally:
-        options.compiler_tool, options.link = original_values
+        options.compiler_tool = original_tool
 
 
 @Transform.generic_register

@@ -358,7 +358,7 @@ class TestCompilerOutput:
     )
     def test_frontend_output_path(self, tool, link, suffix, tmp_path):
         """The compiler returns the path of its generated file."""
-        compiler = Compiler(CompileOptions(compiler_tool=tool, link=link))
+        compiler = Compiler(CompileOptions(compiler_tool=tool))
         output = compiler.run_from_ir("func.func @foo() { return }", "foo", Directory(tmp_path))
 
         if link:
@@ -551,8 +551,8 @@ void _catalyst_pyface_jit_cpp_exception_test(void*, void*) {
             return None
 
         cpp_exception_test.compiler = MockCompiler(cpp_exception_test.compiler.options)
-        output_file = cpp_exception_test.compile()
-        compiled_function = cpp_exception_test.link(output_file)
+        cpp_exception_test.compile_output_path = cpp_exception_test.compile()
+        compiled_function = cpp_exception_test.link()
 
         with pytest.raises(RuntimeError, match="Hello world"):
             compiled_function()
@@ -627,7 +627,6 @@ class TestCompilerState:
         if target not in ("object", "binary"):
             assert not list(workspace.glob("*.o"))
         assert f.compile_options.compiler_tool == "all"
-        assert f.compile_options.link
         assert f(0.5) == 1.5
 
     @pytest.mark.parametrize("target", ["llvmir", "llvmir_opt"])
@@ -670,7 +669,6 @@ class TestCompilerState:
             f.aot_compile(0.5)
 
         assert f.compile_options.compiler_tool == "all"
-        assert f.compile_options.link
 
     def test_callable_without_name(self):
         """Test that a callable without __name__ property can be compiled, if it is otherwise
@@ -792,7 +790,7 @@ class TestCompilerState:
 
     def test_compiler_linker_step(self, tmp_path):
         """Tests the compiler.linker function step."""
-        compiler = Compiler(CompileOptions(compiler_tool="all", link=True))
+        compiler = Compiler(CompileOptions(compiler_tool="all"))
 
         object_file = compiler.run_from_ir(
             "func.func @foo() { return }", "foo", Directory(tmp_path)
