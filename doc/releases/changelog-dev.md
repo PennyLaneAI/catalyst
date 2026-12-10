@@ -1661,7 +1661,7 @@
 * Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
   syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
 
-* Seperated the linking stage from `QJIT.compile()`, giving the linking stage its own function `QJIT.link()`.
+* Separated the linking stage from `QJIT.compile()`, giving the linking stage its own function `QJIT.link()`.
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
 * Removed linking step from `compiler.run_from_ir()` and created a new function `compiler.link()` to house the linker.

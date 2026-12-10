@@ -978,7 +978,7 @@ class QJIT(CatalystCallable):
         """Compile the MLIR module without linking it.
 
         Returns:
-            str: Absolute path to shared library (or IR / object file depending on compile options).
+            str: Absolute path to the IR / object file depending on compile options.
         """
         # WARNING: assumption is that the first function is the entry point to the compiled program.
         entry_point_func = self.mlir_module.body.operations[0]
@@ -1008,7 +1008,7 @@ class QJIT(CatalystCallable):
         """Link the object file into a shared library and load it.
 
         Returns:
-            CompiledFunction: The compiled user function, or nothing on partial compilation.
+            CompiledFunction: The compiled user function.
         """
 
         output_file = self.compiler.link(self.compile_output_path)

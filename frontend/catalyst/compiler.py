@@ -706,7 +706,7 @@ class Compiler:
             mlir_module: The MLIR module to be compiled
 
         Returns:
-            str: Absolute path to output IR / object file depending on compile options).
+            str: Absolute path to output IR / object file depending on compile options.
         """
         using_python_compiler = self.is_using_python_compiler(mlir_module)
         workspace = args[0] if args else kwargs.get("workspace")
