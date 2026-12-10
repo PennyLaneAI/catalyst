@@ -73,13 +73,16 @@ bool verifyNextNonClifford(PPRotationOp op, PPRotationOp nextOp) {
 
 LogicalResult visitValidNonCliffordPPR(PPRotationOp op,
                                        std::function<LogicalResult(PPRotationOp)> callback) {
-    if (op.isNonClifford()) {
+    // A conditional PPR is the identity when its condition is false, so the rewrite would apply
+    // the Clifford conjugation or the non-Clifford rotation unconditionally. Conditional PPRs are
+    // therefore not commuted.
+    if (op.isNonClifford() || op.getCondition()) {
         return failure();
     }
 
     for (auto userOp : op->getUsers()) {
         if (auto pprOp = llvm::dyn_cast<PPRotationOp>(userOp)) {
-            if (verifyNextNonClifford(op, pprOp)) {
+            if (!pprOp.getCondition() && verifyNextNonClifford(op, pprOp)) {
                 return callback(pprOp);
             }
         }
