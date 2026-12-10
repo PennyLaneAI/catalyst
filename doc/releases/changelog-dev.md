@@ -59,6 +59,7 @@
   again, at the cost of one temporary ancilla qubit and a mid-circuit measurement per rotation.
   [(#3314)](https://github.com/PennyLaneAI/catalyst/pull/3314)
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
+  [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
 
   ```python
   from catalyst.passes import gridsynth
@@ -216,7 +217,7 @@
 
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * The `catalyst` and `quantum-opt` compiler tools now direct crash reports to the Catalyst GitHub
   issue page. The message uses bold red text and a bold yellow URL when stderr supports color.
@@ -1044,11 +1045,50 @@
 
 <h3>Deprecations 👋</h3>
 
+* Removed the `@decomposition_rule` decorator from Catalyst. Decomposition rules should be
+  registered using `@register_resources` in using PennyLane.
+  [(#3568)](https://github.com/PennyLaneAI/catalyst/pull/3568)
+
 <h3>Bug fixes 🐛</h3>
+
+* Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
+  `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
+  instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
+  and `qp.pow(qp.CRX(x, wires=[0, 1]), 0.5)` now compile.
+  [(#3582)](https://github.com/PennyLaneAI/catalyst/pull/3582)
+
+* Fixed a bug where an operator used by more than one QNode compiled with `qjit` and program
+  capture, such as a shared observable, failed in every QNode after the first with
+  `InvalidInputException`. JAX traces are now marked invalid once tracing finishes or raises an error, so
+  PennyLane captures the operator again instead of reusing a tracer from an earlier trace.
+  [(#3517)](https://github.com/PennyLaneAI/catalyst/pull/3517)
+
+* Fixed a bug where costs from PennyLane's `GateSet` objects were ignored by the `graph-decomposition`
+  pass.
+  [(#3565)](https://github.com/PennyLaneAI/catalyst/pull/3565)
+
+* Fixed two bugs where the `to-ppr` pass applied the wrong global phase. Adjoint Clifford+T gates
+  (`H`, `S`, `T`, `X`, `Y`, `Z`, `CNOT`, `CY` and `CZ`) received the phase of the non-adjoint gate
+  instead of its negation. Rotation gates (`RX`, `RY`, `RZ`, `IsingXX`, `IsingYY`, `IsingZZ`,
+  `MultiRZ` and `PauliRot`) lost a global phase of -1 when their angle was reduced by an odd
+  multiple of 2π. For example, `RX(2π)`, which equals `-I`, was removed without a global phase.
+  [(#3556)](https://github.com/PennyLaneAI/catalyst/pull/3556)
+
+* Canonicalizing an identity-only Pauli product rotation (`pbc.ppr`, `pbc.ppr.arbitrary`, or
+  `pbc.ref.ppr`) now replaces it with the corresponding global phase instead of erasing it.
+  Correspondingly, the `to-ppr` pass now removes `Identity` gates instead of converting them
+  into identity-only Pauli product rotations, which had an incorrect global phase of -1.
+  [(#3571)](https://github.com/PennyLaneAI/catalyst/pull/3571)
+
+* The `merge-ppr-ppm` and `commute-ppr` passes no longer rewrite around a conditional `pbc.ppr` as
+  though it always ran. A conditional PPR is the identity when its condition is false, so absorbing
+  it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
+  conditional is not valid.
+  [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
 
 * Fixed a bug where calling a `qjit` function with a new value for an argument in `static_argnames`
   reused the program compiled for an earlier value instead of recompiling.
-  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3540)
+  [(#3544)](https://github.com/PennyLaneAI/catalyst/pull/3544)
 
 * Fixed a bug where a decode whose syndrome or correction is larger than the backline controller's
   `in_bytes` or `out_bytes` compiled without error. The `lower-decode-to-transport` pass now
@@ -1290,6 +1330,10 @@
   register from before an insert at another index. When the register an extract reads is replaced
   by something other than a single insert, the pass now reports an error instead of aborting.
   [(#3409)](https://github.com/PennyLaneAI/catalyst/pull/3409)
+
+* Fixed a bug where `debug.instrumentation` did not restore environment variables properly
+  after a session ends.
+  [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
 <h3>Internal changes ⚙️</h3>
 
@@ -1667,6 +1711,7 @@ Christina Lee,
 Joseph Lee,
 Rylan Malarchick,
 Mehrdad Malekmohammadi,
+Allen Mathew,
 River McCubbin,
 Mudit Pandey,
 Rahul,

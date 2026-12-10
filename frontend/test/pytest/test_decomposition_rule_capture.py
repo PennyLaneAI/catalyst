@@ -1007,8 +1007,8 @@ def test_registered_callable_captures_work_wire_operands(work_wire_type):
     assert "callable_ctrl_rule" in circuit.mlir
 
 
-def test_registry_lookup_uses_operator_class(mocker):
-    """An Operator2 whose graph name is shared with an Operator1 uses its own registry rules."""
+def test_registry_lookup_uses_operator_instance(mocker):
+    """An Operator2 instance uses its own rules even when its graph name matches an Operator1."""
 
     from pennylane2.ops.op_math.prod2 import Prod2
 
@@ -1023,7 +1023,7 @@ def test_registry_lookup_uses_operator_class(mocker):
     mlir = str(circuit.mlir)
 
     assert 'frontend_name = "expand_factors"' in mlir
-    assert any(call.args == (Prod2,) for call in lookup.call_args_list)
+    assert any(isinstance(call.args[0], Prod2) for call in lookup.call_args_list)
     assert not any(call.args == (qp.ops.Prod,) for call in lookup.call_args_list)
 
 
@@ -1165,7 +1165,6 @@ def test_estimate_decomps_reuses_declaration_cache():
                 target_gate="RepeatedGate{}{wires:1}{}",
                 resources=(),
                 frontend_name="rule",
-                num_wires=None,
                 estimate_decomps=estimate_decomps,
             )
         return 0

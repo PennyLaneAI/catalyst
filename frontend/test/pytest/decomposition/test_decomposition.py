@@ -1272,14 +1272,14 @@ class TestPrecompiled:
     def test_precompiled_with_decomposition_E2E(self):
         """Test that precompiled rules are used in E2E decomposition."""
 
-        @qp.qjit(target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(target="mlir", collect_decomp_rules=False)
         @qp.decompose(gate_set={qp.RZ, qp.GlobalPhase})
         @qp.qnode(qp.device("null.qubit", wires=2))
         def test_phaseshift():
             qp.PhaseShift(0.5, 1)
             return qp.probs()
 
-        results = qp.specs(test_phaseshift, level="all")().resources
+        results = qp.analyze(test_phaseshift, level="all")().resources
         assert results["graph-decomposition"].counts == {"GlobalPhase": 1, "RZ": 1}
 
 
@@ -3490,6 +3490,33 @@ def test_cyclic_decompositions_find_cheapest_solution(reverse):
 
 class TestCustomRuleApplication:
     """Integration tests for applying custom decomposition rules end-to-end."""
+
+    def test_fractional_power_decomposition(self):
+        """Fractional powers discover rules specific to the base operator."""
+
+        @qjit
+        @qnode(qp.device("lightning.qubit", wires=1))
+        def circuit():
+            qp.pow(qp.X(0), 0.5)
+            return qp.expval(qp.Z(0))
+
+        assert circuit() == pytest.approx(0.0)
+
+    def test_on_demand_decomposition_preserves_tuple_static_data(self):
+        """On-demand decomposition deserializes MLIR ArrayAttr static_data as tuples so operators
+        with hashable tuple compilable_argnames (like PartialUnaryStatePreparation) reconstruct."""
+        indices = (0, 3, 7, 17, 25)
+        coefficients = np.arange(1, 6) / np.sqrt(55)
+
+        @qjit(collect_decomp_rules=False)
+        @qnode(qp.device("lightning.qubit", wires=7))
+        def circuit(values):
+            qp.PartialUnaryStatePreparation(values, range(5), indices, work_wires=(5, 6))
+            return qp.state()
+
+        expected = np.zeros(128)
+        expected[np.array(indices) << 2] = coefficients
+        assert np.allclose(circuit(coefficients), expected)
 
     def test_fixed_decomp_rule_ignoring_a_parameter(self):
         """Test a ``fixed_decomps`` rule whose body does not use the operator's parameter decomposes end

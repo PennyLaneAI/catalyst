@@ -350,6 +350,6 @@ class InstrumentSession:
             os.environ["ENABLE_DIAGNOSTICS"] = enable_flag
 
         if path_flag is None:
-            os.environ.pop("ENABLE_DIAGNOSTICS", None)  # safely delete
+            os.environ.pop("DIAGNOSTICS_RESULTS_PATH", None)  # safely delete
         else:
             os.environ["DIAGNOSTICS_RESULTS_PATH"] = path_flag
