@@ -574,6 +574,33 @@ def test_cached_matrices_wrong_shape(capture_mode):
         qjitted()
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_gradient_through_probs(cached):
+    """grad differentiates mitigated probs. The calibration does not depend on the
+    circuit parameter, so the gradient is the inverse confusion matrix applied to the
+    gradient of the raw probs."""
+    x = 0.4
+    # lightning.qubit has no readout noise, so a fresh calibration measures the identity.
+    cm = _per_qubit_asymmetric_confusion(1) if cached else np.eye(2)[np.newaxis]
+    dev = qp.device("lightning.qubit", wires=1)
+
+    @qp.qnode(dev, diff_method="parameter-shift")
+    def circuit(x):
+        qp.RX(x, wires=0)
+        return qp.probs()
+
+    def mitigated_p0(x):
+        calibration_matrices = cm if cached else None
+        return mitigate_with_rem(circuit, calibration_matrices=calibration_matrices)(x)[0]
+
+    # Like the QNode gradient tests in test_gradient.py, differentiate with capture=False.
+    gradient = catalyst.qjit(qp.grad(mitigated_p0), capture=False)(x)
+
+    raw_probs_gradient = np.array([-np.sin(x) / 2, np.sin(x) / 2])
+    expected = np.linalg.solve(_transition_matrix(cm), raw_probs_gradient)[0]
+    assert np.isclose(gradient, expected)
+
+
 @pytest.mark.parametrize(
     "bad, message",
     [

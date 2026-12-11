@@ -230,6 +230,9 @@ def mitigate_with_rem(
     :func:`~pennylane2.probs` and :func:`~pennylane2.counts` always use the full
     :math:`2^n \times 2^n` system.
 
+    Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~.grad`, using
+    ``diff_method="parameter-shift"``.
+
     Args:
         fn (qp.QNode): the circuit to be mitigated. It must return a single
             :func:`~pennylane2.probs`, :func:`~pennylane2.counts` or :func:`~pennylane2.sample`

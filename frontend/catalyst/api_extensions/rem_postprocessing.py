@@ -110,6 +110,18 @@ def _stretch_confusion_matrix(qubit_k_values: jax.Array, confusion_matrix: jax.A
     return one_hot @ confusion_matrix @ one_hot.T
 
 
+def _invert_2x2(matrix: jax.Array) -> jax.Array:
+    """Invert a 2x2 matrix with the closed-form adjugate formula.
+
+    Note: used instead of ``jnp.linalg.inv``, which lowers to a LAPACK call that
+    ``catalyst.grad`` cannot differentiate.
+    """
+    a, b = matrix[0, 0], matrix[0, 1]
+    c, d = matrix[1, 0], matrix[1, 1]
+    adjugate = jnp.array([[d, -b], [-c, a]])
+    return adjugate / (a * d - b * c)
+
+
 # Per-measurement-process implementations, called by `rem_calibrate` and
 # `rem_apply` below. Each is `@jax.jit`'d so that catalyst emits it as
 # a single private `func.func` and the @qjit'd kernel ends up calling each
@@ -294,7 +306,7 @@ def _rem_apply_to_counts(
     # List comprehension runs at JAX compile time, when `n_qubits` is static and already known.
     # this is then unrolled, just like `reduce`, no loop is present at runtime.
     # Wire 0 is the first (most significant) Kronecker factor, matching the basis-state index.
-    selected = [jnp.linalg.inv(confusion_matrices[i]) for i in range(n_qubits)]  # (n_qubits, 2, 2)
+    selected = [_invert_2x2(confusion_matrices[i]) for i in range(n_qubits)]  # (n_qubits, 2, 2)
     inv_transition_matrix = reduce(jnp.kron, selected)
 
     # transition_probs = transition_probs / jnp.sum(transition_probs, axis=0, keepdims=True)
@@ -323,7 +335,7 @@ def _rem_apply_to_probs(
     # List comprehension runs at JAX compile time, when `n_qubits` is static and already known.
     # this is then unrolled, just like `reduce`, no loop is present at runtime.
     # Wire 0 is the first (most significant) Kronecker factor, matching the basis-state index.
-    selected = [jnp.linalg.inv(confusion_matrices[i]) for i in range(n_qubits)]  # (n_qubits, 2, 2)
+    selected = [_invert_2x2(confusion_matrices[i]) for i in range(n_qubits)]  # (n_qubits, 2, 2)
     inv_transition_matrix = reduce(jnp.kron, selected)
 
     # transition_probs = transition_probs / jnp.sum(transition_probs, axis=0, keepdims=True)
