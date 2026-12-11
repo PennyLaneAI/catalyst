@@ -244,7 +244,7 @@
 
     The graph-solver now uses `Knuth's generalization of Dijkstra's algorithm for hypergraphs
     <https://www.sciencedirect.com/science/article/abs/pii/0020019077900023>`__. As a result, gate
-    set weights must be non-negative; negative weights are not supported.
+    set weights must be non-negative.
 
   - Generally, a decomposition rule is supported in three ways:
 
@@ -412,7 +412,7 @@
       `2C(Hadamard) -> H, RY, Toffoli`). These rules are prepared when the program is traced,
       instead of only on-demand during compilation.
     + Rules that produce multi-controlled gates, or gates with both controls and adjoints (such as
-      `Adjoint(C(X))`), are now resolved instead of being rejected or left undecomposed. When an
+      `C(Adjoint(X))`), are now resolved instead of being rejected or left undecomposed. When an
       operator appears with a different number of controls, rules are only prepared for the counts
       that are still missing.
     + Rules that wrap part of their body in a controlled region are supported. The compiler repeats
