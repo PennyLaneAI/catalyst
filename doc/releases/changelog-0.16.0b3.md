@@ -16,6 +16,21 @@
 
 <h3>New features since last release</h3>
 
+* PennyLane2 uses Catalyst and program capture (`capture=True`) by default. Features that were
+  previously only available with `capture=True` are now available by default.
+  [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
+
+  Prefer PennyLane2 APIs over the Catalyst-specific ones. For example:
+  - use `qp.qjit` instead of `catalyst.qjit`
+  - use `qp.cond`, `qp.for_loop` and `qp.while_loop` instead of `catalyst.cond`,
+    `catalyst.for_loop` and `catalyst.while_loop`
+  - use `qp.adjoint` and `qp.ctrl` instead of `catalyst.adjoint` and `catalyst.ctrl`
+  - use `qp.measure` instead of `catalyst.measure`
+  - use `qp.transform(pass_name="some_pass")` instead of `catalyst.passes.some_pass`
+
+  The legacy Catalyst frontend is still available with `@qjit(capture=False)`, but it is no longer
+  actively developed or maintained, and may be removed in a future release.
+
 * Many PennyLane subroutines were fundamentally incompatible with Catalyst, necessitating a
   re-architecture of quantum operators for extensible support. With this release, the new
   `pennylane.core.Operator2` class accomplishes exactly this, making PennyLane operators fully
@@ -225,7 +240,7 @@
     [(#2769)](https://github.com/PennyLaneAI/catalyst/pull/2769)
     [(#3110)](https://github.com/PennyLaneAI/catalyst/pull/3110)
 
-    With pathways 2 and 3, gates with static data only known at compile time can now be decomposed using the decomposition rule defined in PennyLane.
+    Gates with static data only known at compile time can now be decomposed using the decomposition rule defined in PennyLane.
     For example, this includes `quantum.paulirot`, with Pauli words being the static data.
     Note that decomposition rules that dynamically allocate work wires are skipped (even when
     named in `fixed_decomps`), since `decompose-lowering` cannot handle them yet. The solver will
@@ -449,7 +464,7 @@
   ```
 
 * You can now dynamically prepare magic T states inside captured Catalyst workflows using
-  ``qp.allocate(state="magic-T")`` and ``qp.allocate(state="magic-T-adj")``, which makes it
+  ``qp.allocate(1, state="magic-T")`` and ``qp.allocate(1, state="magic-T-adj")``, which makes it
   easier to compile FTQC-style routines that need T-state ancillas on the fly (for example
   TemporaryAND) with ``qjit(capture=True)``.
   [(#3029)](https://github.com/PennyLaneAI/catalyst/pull/3029)
@@ -458,7 +473,7 @@
   @qjit(capture=True)
   @qnode(dev)
   def circuit():
-      qb = qp.allocate(state="magic-T")
+      qb = qp.allocate(1, state="magic-T")
       # ... use qb in your circuit ...
       qp.deallocate(qb)
   ```
@@ -501,7 +516,7 @@
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
   PennyLane's
-  [`qp.backline.onnx_decoder`](https://docs.pennylane.ai/en/latest/code/api/pennylane.backline.onnx_decoder.html)
+  [`qp.backline.onnx_decoder`](https://docs.pennylane.ai/en/latest/code/api/pennylane2.backline.onnx_decoder.html)
   creates it for a model.
   [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
 
@@ -557,8 +572,8 @@
   [(#3100)](https://github.com/PennyLaneAI/catalyst/pull/3100)
   [(#3194)](https://github.com/PennyLaneAI/catalyst/pull/3194)
 
-* Adds the ability to use `pennylane.typing.AbstractArray` and `pennylane.wires.AbstractWires` as type hints for
-  AOT compilation and as arguments to `pennylane.specs` calculations.
+* Adds the ability to use `pennylane2.typing.AbstractArray` and `pennylane2.wires.AbstractWires` as type hints for
+  AOT compilation and as arguments to `qp.analyze` calculations.
   [(#2953)](https://github.com/PennyLaneAI/catalyst/pull/2953)
 
 * Ahead-of-time compilation with `qjit` can now stop at any of the main internal compiler stages,
@@ -607,7 +622,7 @@
   [(#2891)](https://github.com/PennyLaneAI/catalyst/pull/2891)
 
 * Global toggles, ``compile_without_static_conditionals`` and ``compile_without_static_loops`` have
-  been added to control the capture behaviour for ``catalyst``/``pennylane`` ``cond`` and
+  been added to control the capture behaviour for ``catalyst``/``pennylane2`` ``cond`` and
   ``for_loop`` instructions. Setting the toggle to ``True`` will automatically remove the respective
   construct from the captured program (i.e., evaluate it in Python) whenever the predicate or bounds
   are static.
@@ -616,12 +631,12 @@
   For example, consider the following circuit with a statically defined `for` loop bound.
 
   ```python
-  import pennylane as qp
+  import pennylane2 as qp
   import catalyst
 
   catalyst.compile_without_static_loops = True
 
-  @qp.qjit
+  @qp.qjit(capture=False)
   @qp.qnode(qp.device("lightning.qubit", wires=2))
   def f():
       @qp.for_loop(0, 2)
@@ -643,6 +658,7 @@
               ctrl_len=0
               op=Hadamard
               params_len=0
+              pcphase_dim=None
               qubits_len=1
             ] c
             e:AbstractQbit() = qextract b 1:i64[]
@@ -651,6 +667,7 @@
               ctrl_len=0
               op=Hadamard
               params_len=0
+              pcphase_dim=None
               qubits_len=1
             ]
   ...
@@ -659,7 +676,7 @@
 * Transforms from pass plugins can now be used. The plugin must
   have an entry point for `catalyst.passes_resolution`, provide a `name2pass` in its
   namespace, and provide the package name via
-  `pennylane.transform(pass_name=f"{package_name}.{pass_name}")`.
+  `pennylane2.transform(pass_name=f"{package_name}.{pass_name}")`.
   [(#3316)](https://github.com/PennyLaneAI/catalyst/pull/3316)
 
 * Add `post-device-pipeline` to the `transform-sequence` when `qp.qjit(capture=True)`
@@ -708,9 +725,9 @@
   that only registered rules terminate. Mixed `qp.ctrl`/`qp.adjoint` of `TrotterCDF`/`TrotterCGF` now
   decompose as a result.
 
-* Controlled :class:`~pennylane.GlobalPhase` operations now decompose to
-  :class:`~pennylane.PhaseShift` on the control wire when possible (or
-  :class:`~pennylane.ControlledPhaseShift` for multiple controls), via an updated
+* Controlled :class:`~pennylane2.GlobalPhase` operations now decompose to
+  :class:`~pennylane2.PhaseShift` on the control wire when possible (or
+  :class:`~pennylane2.ControlledPhaseShift` for multiple controls), via an updated
   PennyLane dependency. The common single-control case no longer lowers as a controlled
   ``gphase``.
   [(#3323)](https://github.com/PennyLaneAI/catalyst/pull/3323)
@@ -722,7 +739,7 @@
   For example, this program reports a total of `56` `PauliX` operations, since the number of iterations of the inner loops can be statically determined from the outer loop:
 
   ```python
-  import pennylane as qp
+  import pennylane2 as qp
 
   @qp.qjit(autograph=True)
   @qp.qnode(qp.device("null.qubit", wires=1))
@@ -734,7 +751,7 @@
 
       return qp.expval(qp.X(0))
 
-  resources = qp.specs(circuit, level=0)().resources
+  resources = qp.analyze(circuit, level=0)().resources
   print(resources.quantum_operations["PauliX"])  # 56
   ```
 
@@ -746,7 +763,7 @@
   [(#3059)](https://github.com/PennyLaneAI/catalyst/pull/3059)
   [(#3195)](https://github.com/PennyLaneAI/catalyst/pull/3195)
 
-* `qp.specs` now reports realistic resource estimates for the `gridsynth` pass, based on the
+* `qp.analyze` now reports realistic resource estimates for the `gridsynth` pass, based on the
   average gate sequences it produces at runtime. Expected (fractional) counts in the
   `ResourceAnalysis` output are no longer rounded before being multiplied by loop trip counts.
   [(#3308)](https://github.com/PennyLaneAI/catalyst/pull/3308)
@@ -828,11 +845,11 @@
   `measurement_processes`, and pluggable metrics under `extended_fields`.
   [(#3076)](https://github.com/PennyLaneAI/catalyst/pull/3076)
 
-* :func:`pennylane.transforms.gridsynth` now produces correct, deterministic decompositions for
+* :func:`pennylane2.transforms.gridsynth` now produces correct, deterministic decompositions for
   any `epsilon` down to `1e-15`, and invalid angles or `epsilon` values raise an error.
   [(#3333)](https://github.com/PennyLaneAI/catalyst/pull/3333)
 
-* With `ppr_basis=True`, :func:`pennylane.transforms.gridsynth` now moves all Clifford gates of a
+* With `ppr_basis=True`, :func:`pennylane2.transforms.gridsynth` now moves all Clifford gates of a
   sequence past its T gates. Each sequence consists of one :math:`\pi/8` Pauli product rotation
   per T gate, about :math:`\pm X`, :math:`\pm Y` or :math:`\pm Z`, with signs chosen such that no
   Clifford gates remain. Only short sequences with few T gates may end with up to two Clifford
@@ -884,7 +901,7 @@
   [(#3240)](https://github.com/PennyLaneAI/catalyst/pull/3240)
 
 * The `--adjoint-lowering` pass no longer turns statically bounded for loops into
-  dynamically bounded ones. In this way they remain analyzable by functionality like `qp.specs`.
+  dynamically bounded ones. In this way they remain analyzable by functionality like `qp.analyze`.
   [(#2959)](https://github.com/PennyLaneAI/catalyst/issues/2959)
 
 * The `--adjoint-lowering` pass can now handle adjoint operations containing control flow operations
@@ -1053,18 +1070,15 @@
   These builds no longer support Classic PennyLane.
   [(#3505)](https://github.com/PennyLaneAI/catalyst/pull/3505)
 
-* Catalyst no longer installs PennyLane or Lightning automatically. Use a compatible PennyLane
+* Catalyst no longer installs PennyLane2 or Lightning automatically. Use a compatible PennyLane2
   release that includes Catalyst and an execution backend. For development, `make frontend`
   installs the versions pinned in `.dep-versions` alongside the Catalyst checkout. The current
-  Python frontend still requires PennyLane.
+  Python frontend still requires PennyLane2.
   [(#3514)](https://github.com/PennyLaneAI/catalyst/pull/3514)
 
 * Captured operators now use PennyLane's `Operator` class, formerly named `Operator2`, while
   the legacy operation class is named `LegacyOperator`.
   [(#3524)](https://github.com/PennyLaneAI/catalyst/pull/3524)
-
-* We now have `capture=True` as the default mode for Catalyst `qjit`.
-  [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
 
 * Decomposition to the device's gateset is now applied by default with `capture=True`.
   This may introduce performance slowdowns or failures with cases that are not yet supported by the
@@ -1102,14 +1116,14 @@
 * Removed ``catalyst.pipeline``, ``catalyst.passes.apply_pass``,
   ``catalyst.passes.apply_pass_plugin``, ``catalyst.passes.Pass``,
   ``catalyst.passes.PassPlugin``, and the ``circuit_transform_pipeline`` argument of
-  :func:`~.qjit`. Apply transforms with :func:`pennylane.transform` and
-  :class:`~pennylane.transforms.core.CompilePipeline` on individual QNodes instead.
+  :func:`~.qjit`. Apply transforms with :func:`pennylane2.transform` and
+  :class:`~pennylane2.CompilePipeline` on individual QNodes instead.
   [(#3324)](https://github.com/PennyLaneAI/catalyst/pull/3324)
 
-* `catalyst.logging` has been removed. `pennylane.logging` should be used instead.
+* `catalyst.logging` has been removed. `pennylane2.logging` should be used instead.
   [(#3283)](https://github.com/PennyLaneAI/catalyst/pull/3283)
 
-* Removes :func:`~.passes.ppm_specs` and the ``--ppm-specs`` MLIR pass. Use :func:`~.specs` and
+* Removes :func:`~.passes.ppm_specs` and the ``--ppm-specs`` MLIR pass. Use :func:`~pennylane2.analyze` and
   the ``ResourceAnalysis`` pass instead for PPR/PPM resource counts and PBC layer depth
   (``any_commuting_depth`` / ``qubit_disjoint_depth``).
   [(#3081)](https://github.com/PennyLaneAI/catalyst/pull/3081)
@@ -1362,7 +1376,7 @@
   committed, instead of writing into an unallocated buffer.
   [(#3281)](https://github.com/PennyLaneAI/catalyst/pull/3281)
 
-* `qp.specs` no longer fails on programs compiled with the `gridsynth` pass, and no longer counts
+* `qp.analyze` no longer fails on programs compiled with the `gridsynth` pass, and no longer counts
   an extra wire per decomposed rotation. The pass also reports an error for controlled `RZ` and
   `PhaseShift` gates instead of crashing.
   [(#3308)](https://github.com/PennyLaneAI/catalyst/pull/3308)
@@ -1532,7 +1546,7 @@
   kernel module, which the `ResourceAnalysis` pass uses to identify the entry function.
   [(#3308)](https://github.com/PennyLaneAI/catalyst/pull/3308)
 
-* Integration tests for :func:`pennylane.specs` have been migrated from the Catalyst frontend to PennyLane.
+* Integration tests for ``qp.specs`` have been migrated from the Catalyst frontend to PennyLane.
   [(#3107)](https://github.com/PennyLaneAI/catalyst/pull/3107)
 
 * The value semantics conversion pass now preserves compiler hints on for, while, and cond.
@@ -1619,7 +1633,7 @@
   [(#3238)](https://github.com/PennyLaneAI/catalyst/pull/3238)
   [(#3341)](https://github.com/PennyLaneAI/catalyst/pull/3341)
 
-* Removed the internal ``mlir_specs`` function which was the old backend for :func:`qp.specs`. The resource analysis pass replaces its use.
+* Removed the internal ``mlir_specs`` function which was the old backend for ``qp.specs``. The resource analysis pass replaces its use.
   [(#2841)](https://github.com/PennyLaneAI/catalyst/pull/2841)
 
 * Fixed ``KeyError`` in autograph when using ``qp.prod`` as a decorator with PennyLane >= 0.45.
