@@ -34,10 +34,6 @@ def LogicalInitKind : I32EnumAttr<"LogicalInitKind",
         I32EnumAttrCase<"minus_i",  5>,     // |-Y⟩ = (|0⟩ - i|1⟩) / sqrt(2) Non-magic / Magic state
         I32EnumAttrCase<"magic",    6>,     // |m⟩  = |0⟩ + e^{iπ/4}|1⟩      Magic state
         I32EnumAttrCase<"magic_conj", 7>,   // |m̅⟩  = |0⟩ + e^{-iπ/4}|1⟩     Magic state
-        // Catalysts of arXiv:2612.13839, real non-stabilizer states RY(beta)|0⟩ that are reused.
-        I32EnumAttrCase<"catalyst_gamma3", 8>,  // |Γ3⟩, eigenstate of THT, for P(π/3)
-        I32EnumAttrCase<"catalyst_b_plus", 9>,  // |B+⟩, eigenstate of THT³HT, for P(Φ+)
-        I32EnumAttrCase<"catalyst_b_minus", 10>, // |B-⟩, eigenstate of THTHT, for P(Φ-)
     ]> {
     let cppNamespace = "::catalyst::pbc";
     let genSpecializedAttr = 0;

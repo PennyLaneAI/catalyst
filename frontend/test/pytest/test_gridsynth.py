@@ -487,33 +487,34 @@ def test_error_for_unsupported_epsilon(method):
 @pytest.mark.parametrize("method, num_catalysts", [("catalysts", 3), ("single-catalyst", 1)])
 @pytest.mark.parametrize("ppr_basis", [False, True])
 def test_catalytic_gridsynth_specs(method, num_catalysts, ppr_basis):
-    """Test that specs counts the catalysts once per qnode, and roughly half the T gates of the
-    mixed fallback method per rotation."""
+    """Test that specs counts roughly half the T gates of the mixed fallback method per rotation,
+    and about one mixed fallback rotation per catalyst for preparing the catalysts once."""
 
-    def analyze(method):
+    def analyze(method, num_rotations):
         @qp.qjit(capture=True, target="mlir")
         @gridsynth(epsilon=1e-6, ppr_basis=ppr_basis, method=method)
         @qp.qnode(qp.device("null.qubit", wires=2))
         def circuit(x: float):
-            qp.RZ(x, 0)
-            qp.RZ(x, 1)
+            for i in range(num_rotations):
+                qp.RZ(x, i % 2)
             return qp.expval(qp.Z(0))
 
         return qp.analyze(circuit, level=1)(0.5).resources
 
-    resources = analyze(method)
-    ops = resources.quantum_operations
-    assert ops["pbc.fabricate"] == num_catalysts
-
-    def t_count(ops):
+    def t_count(method, num_rotations):
+        ops = analyze(method, num_rotations).quantum_operations
         if ppr_basis:
             return ops["PPR-pi/8-w1"]
         return ops.get("T", 0) + ops.get("Adjoint(T)", 0)
 
-    assert t_count(ops) < 0.6 * t_count(analyze("mixed-fallback").quantum_operations)
+    mixed_fallback = t_count("mixed-fallback", 1)
+    per_rotation = t_count(method, 3) - t_count(method, 2)
+    assert per_rotation < 0.6 * mixed_fallback
+    preparation = t_count(method, 1) - per_rotation
+    assert preparation == pytest.approx(num_catalysts * mixed_fallback, rel=0.1)
     # Every scratch allocation of the expected protocol steps counts as a wire, as for the mixed
     # fallback method, on top of the two wires and the catalysts.
-    assert resources.num_wires > 2 + num_catalysts
+    assert analyze(method, 2).num_wires > 2 + num_catalysts
 
 
 @pytest.mark.parametrize("method", ["catalysts", "single-catalyst"])

@@ -168,9 +168,10 @@ def GridsynthPass : Pass<"gridsynth"> {
         result.
 
         With `method=catalysts` and `method=single-catalyst`, rotations use the catalytic mixed
-        fallback protocols of arXiv:2612.13839. Each qnode fabricates the catalyst states once
-        (`pbc.fabricate`: Gamma_3, B+ and B-, or Gamma_3 only) and passes them to every rotation,
-        including those in subroutines, which gain catalyst arguments. Each rotation runs an
+        fallback protocols of arXiv:2612.13839. Each qnode prepares the catalyst states once
+        (Gamma_3, B+ and B-, or Gamma_3 only), each with an RY rotation whose RZ uses the
+        `mixed-fallback` lowering, and passes them to every rotation, including those in
+        subroutines, which gain catalyst arguments. Each rotation runs an
         `scf.while` loop over the steps of its protocol, which the runtime compiles at execution
         time: a step applies gates to the target, a scratch qubit and the catalysts, and may
         measure the scratch. Modifier regions are lowered first, and the module is converted to

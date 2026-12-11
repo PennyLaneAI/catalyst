@@ -90,7 +90,9 @@ struct GridsynthPass : impl::GridsynthPassBase<GridsynthPass> {
      * The catalysts of a qnode are shared by all its rotations, including those in subroutines.
      * The module is converted to reference semantics, where a catalyst is a single value that can
      * be passed around, and back to value semantics, which threads the catalysts through control
-     * flow and calls.
+     * flow and calls. Each catalyst is prepared with one rotation, which uses mixed fallback
+     * synthesis: its error enters once, like the error of one rotation, since the catalytic
+     * rotations never mix a catalyst with its orthogonal state.
      */
     void runCatalytic() {
         auto module = dyn_cast<ModuleOp>(getOperation());
@@ -151,6 +153,13 @@ struct GridsynthPass : impl::GridsynthPassBase<GridsynthPass> {
         toValue.addPass(qref::createValueSemanticsConversionPass());
         if (failed(runPipeline(toValue, module))) {
             return signalPassFailure();
+        }
+
+        // The only rotations left prepare the catalysts.
+        RewritePatternSet patterns(&getContext());
+        populateGridsynthPatterns(patterns, epsilon, pprBasis, GridsynthMethod::MixedFallback);
+        if (failed(applyPatternsGreedily(module, std::move(patterns)))) {
+            signalPassFailure();
         }
     }
 };
