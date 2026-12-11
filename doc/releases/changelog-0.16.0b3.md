@@ -227,12 +227,9 @@
 
     The types in the `dynamic_shape_dictionary` are written as MLIR-style type annotations, and the
     UID is a hash computed from the shapes, dtypes and pytree structures of any data on the operator
-    that cannot be lowered to MLIR directly.
-
-    For example, an operator with class name `HybridOpArg`, taking in one float param argument named
-    `angle`, one wire argument named `cwires`, one static data argument `label="hello"`, and a
-    computed UID of `10` would be parsed to the following graph op ID:
-    `HybridOpArg{angle:[tensor<f64>]}{cwires:1}{label = "hello"}[10]`.
+    that cannot be lowered to MLIR directly. Adjoint and controlled operators wrap the name, as in
+    `Adjoint(MultiRZ){theta:[f64]}{wires:1}{}`, or `2C(Rot){0:[f64],1:[f64],2:[f64]}{wires:1}{}` for
+    a `Rot` with two control wires.
 
     A node in the decomposition graph is completely identified by its `graphOpId`. For example,
     `PauliRot{theta:[f64]}{wires:1}{pauli_word = "X"}` and
@@ -247,56 +244,60 @@
 
     The graph-solver now uses `Knuth's generalization of Dijkstra's algorithm for hypergraphs
     <https://www.sciencedirect.com/science/article/abs/pii/0020019077900023>`__. As a result, gate
-    set weights must be non-negative numbers; negative or `NaN` weights are not supported.
+    set weights must be non-negative; negative weights are not supported.
 
   - Generally, a decomposition rule is supported in three ways:
 
     1. As a *precompiled* rule shipped with the Catalyst package directly. This speeds up
-    compilation, since built-in rules don't need to be traced again for every program. Catalyst now
-    generates this library from the abstract operator signatures in PennyLane2's
-    `signature_registry`. Every registered signature is lowered, as well as any operations/rules
-    reachable from these signatures, or their adjoint/control variants.
-    [(#3057)](https://github.com/PennyLaneAI/catalyst/pull/3057)
+       compilation, since built-in rules don't need to be traced again for every program. Catalyst
+       now generates this library from the abstract operator signatures in PennyLane2's
+       `signature_registry`. Every registered signature is lowered, as well as any operations/rules
+       reachable from these signatures, or their adjoint/control variants. Precompiled rules are
+       loaded by the graph-decomposition pass alongside the program's own rules and, like any rule,
+       can be excluded by name with `exclude_decomps`.
+       [(#3057)](https://github.com/PennyLaneAI/catalyst/pull/3057)
 
     2. As a *trace-time* rule that is accounted for when tracing an operation. All rules reachable
-    from that gate are injected at trace-time. Note that rules already available in the precompiled
-    rule library above will not get re-traced. Along with this, several rules that previously failed
-    now work: rules that call helper functions, rules whose applicability depends on static data
-    (such as `mod` in :class:`~pennylane2.OutMultiplier`), and rules for operators that take other
-    operators as input (such as :class:`~pennylane2.GQSP`).
-    [(#3061)](https://github.com/PennyLaneAI/catalyst/pull/3061)
-    [(#3160)](https://github.com/PennyLaneAI/catalyst/pull/3160)
-    [(#3149)](https://github.com/PennyLaneAI/catalyst/pull/3149)
-    [(#3169)](https://github.com/PennyLaneAI/catalyst/pull/3169)
-    [(#3222)](https://github.com/PennyLaneAI/catalyst/pull/3222)
-    [(#3237)](https://github.com/PennyLaneAI/catalyst/pull/3237)
-    [(#3239)](https://github.com/PennyLaneAI/catalyst/pull/3239)
-    [(#3243)](https://github.com/PennyLaneAI/catalyst/pull/3243)
-    [(#3252)](https://github.com/PennyLaneAI/catalyst/pull/3252)
-    [(#3261)](https://github.com/PennyLaneAI/catalyst/pull/3261)
-    [(#3393)](https://github.com/PennyLaneAI/catalyst/pull/3393)
-    [(#3416)](https://github.com/PennyLaneAI/catalyst/pull/3416)
+       from that gate are injected at trace-time. Note that rules already available in the
+       precompiled rule library above will not get re-traced. Along with this, several rules that
+       previously failed now work: rules that call helper functions, rules whose applicability
+       depends on static data (such as `mod` in :class:`~pennylane2.OutMultiplier`), and rules for
+       operators that take other operators as input (such as :class:`~pennylane2.GQSP`).
+       [(#3061)](https://github.com/PennyLaneAI/catalyst/pull/3061)
+       [(#3160)](https://github.com/PennyLaneAI/catalyst/pull/3160)
+       [(#3149)](https://github.com/PennyLaneAI/catalyst/pull/3149)
+       [(#3169)](https://github.com/PennyLaneAI/catalyst/pull/3169)
+       [(#3222)](https://github.com/PennyLaneAI/catalyst/pull/3222)
+       [(#3237)](https://github.com/PennyLaneAI/catalyst/pull/3237)
+       [(#3239)](https://github.com/PennyLaneAI/catalyst/pull/3239)
+       [(#3243)](https://github.com/PennyLaneAI/catalyst/pull/3243)
+       [(#3252)](https://github.com/PennyLaneAI/catalyst/pull/3252)
+       [(#3261)](https://github.com/PennyLaneAI/catalyst/pull/3261)
+       [(#3393)](https://github.com/PennyLaneAI/catalyst/pull/3393)
+       [(#3416)](https://github.com/PennyLaneAI/catalyst/pull/3416)
 
-    This pathway of rule injection can be opted out of via a new keyword argument on
-    :func:`~pennylane2.qjit` named `collect_decomp_rules`. This kwarg controls whether or not to
-    compile the decomposition rules during lower-time. Default value is `True`. If ``False``, only
-    the circuit itself will be compiled (aka standard legacy behavior), which reduces compilation
-    time for programs that don't use decomposition. If `True`, all the decomposition rules reachable
-    from all gates in the circuit will be compiled. Arguments of :func:`~pennylane2.decompose` such
-    as `fixed_decomps` require `collect_decomp_rules=True`. If `capture=False`, or
-    `capture="global"` and `qp.capture.enabled() == False`, this argument will be ignored.
+       This pathway of rule injection can be opted out of via a new keyword argument on
+       :func:`~pennylane2.qjit` named `collect_decomp_rules`. This kwarg controls whether or not to
+       compile the decomposition rules during lower-time. Default value is `True`. If ``False``,
+       only the circuit itself will be compiled (aka standard legacy behavior), which reduces
+       compilation time for programs that don't use decomposition. If `True`, all the decomposition
+       rules reachable from all gates in the circuit will be compiled. Arguments of
+       :func:`~pennylane2.decompose` such as `fixed_decomps` may require
+       `collect_decomp_rules=True`, unless the precompiled rules already cover every operator in the
+       circuit. If `capture=False`, or `capture="global"` and `qp.capture.enabled() == False`, this
+       argument will be ignored.
 
     3. As an *on-demand* rule that is accounted for when the decomposition compilation pass
-    encounters a gate operation without an existing rule in the IR. It will compile rules from
-    that gate with a newly launched Python subprocess on-demand.
-    [(#2769)](https://github.com/PennyLaneAI/catalyst/pull/2769)
+       encounters a gate operation without an existing rule in the IR. It will compile rules from
+       that gate with a newly launched Python subprocess on-demand.
+       [(#2769)](https://github.com/PennyLaneAI/catalyst/pull/2769)
 
-    This allows for gates with static data only known at compile-time to be decomposed using the
-    decomposition rule defined in PennyLane2. For example, this includes `quantum.paulirot`, with
-    Pauli words being the static data. Note that decomposition rules that dynamically allocate work
-    wires are skipped (even when named in `fixed_decomps`), since `decompose-lowering` cannot handle
-    them yet. The solver will choose a different rule for these operators, and a
-    `RuleLoweringWarning` is emitted.
+       This allows for gates with static data only known at compile-time to be decomposed using the
+       decomposition rule defined in PennyLane2. For example, this includes `quantum.paulirot`, with
+       Pauli words being the static data. Note that decomposition rules that dynamically allocate
+       work wires are skipped (even when named in `fixed_decomps`), since `decompose-lowering`
+       cannot handle them yet. The solver will choose a different rule for these operators, and a
+       `RuleLoweringWarning` is emitted.
 
   - Programs that apply graph-based decomposition several times, such as by stacking multiple
     :func:`~pennylane2.decompose` transforms, now compile faster. The decomposition compilation pass
@@ -321,25 +322,25 @@
     1. Any gate that implements the `DecomposableGate` interface can now be decomposed, instead of
     only a fixed set of gate types. This includes :class:`~pennylane2.PauliRot`.
 
-    2. Gates inside control flow (such as :func:`~pennylane2.for_loop`) that act on qubits from
-    outside the loop can now be decomposed.
-
-    3. Gates can now be decomposed when their qubits were taken from the register at different
-    points in the program. For example, a two-qubit gate where one qubit was used by an earlier gate
-    and the other was not.
-
-    4. Gates whose decomposition is empty are now removed from the circuit.
-
-    5. Compilation is much faster for large circuits. Decomposed gates are now replaced with calls
+    2. Compilation is much faster for large circuits. Decomposed gates are now replaced with calls
     to the rule functions instead of copies of the rule bodies, which keeps the program small, and
     the pass no longer runs `inline`, `cse` and `canonicalize`. To inline the rule bodies instead,
     set the new `inline-rule-body` option to true on `--decompose-lowering` or
     `--graph-decomposition`. Inlining is now deterministic, unlike the upstream MLIR `inline` pass
     it replaces.
 
-    6. Decomposition is also faster for large circuits because the pass no longer traces each qubit
+    3. Decomposition is also faster for large circuits because the pass no longer traces each qubit
     back through the program to find which wire it belongs to. As a result, decomposition rule
     functions now always receive their target qubits before their control qubits.
+
+    4. Gates inside control flow (such as :func:`~pennylane2.for_loop`) that act on qubits from
+    outside the loop can now be decomposed.
+
+    5. Gates can now be decomposed when their qubits were taken from the register at different
+    points in the program. For example, a two-qubit gate where one qubit was used by an earlier gate
+    and the other was not.
+
+    6. Gates whose decomposition is empty are now removed from the circuit.
 
     7. Several decomposition passes can now be applied in a row, such as by stacking
     :func:`~pennylane2.decompose` transforms, because decomposition rules stay available after each
@@ -1252,8 +1253,8 @@
   16 B frame when requests and replies fit in 8 B, so such programs compile as before, and the
   variable-length one otherwise, writing it into both ends' backend configs. The `cpu_verbs`
   and `memcpy` backends carry any size. Each ring has 256 slots unless a node's backend config sets
-  `frame_slots=<n>`, a power of two, which the compiler passes to every node; FPGA controllers keep
-  256. Over RDMA, ends with different frame configs fail to connect.
+  `frame_slots=<n>`, a power of two, which the compiler passes to every node; FPGA controllers
+  always use 256 slots. Over RDMA, ends with different frame configs fail to connect.
   [(#3379)](https://github.com/PennyLaneAI/catalyst/pull/3379)
 
 * Backline's persistent GPU kernels now read requests and write replies through the shared frame
