@@ -27,6 +27,8 @@ void __catalyst__rt__fail_cstr(const char *);
 void __catalyst__rt__initialize(uint32_t *);
 void __catalyst__rt__device_init(int8_t *, int8_t *, int8_t *, int64_t, bool);
 void __catalyst__rt__device_release();
+// The active device's extension table (name, min_version), or fails. See DeviceExtensions.h.
+const void *__catalyst__rt__device_require(int8_t *, int32_t);
 void __catalyst__rt__finalize();
 void __catalyst__rt__toggle_recorder(bool);
 void __catalyst__rt__print_state();

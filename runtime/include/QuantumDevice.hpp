@@ -24,13 +24,30 @@
 #include "Exception.hpp"
 #include "Types.h"
 
+/**
+ * The device ABI that `GENERATE_DEVICE_FACTORY` stamps into a device library.
+ *
+ * - 0: no `<Name>DeviceAbiVersion` symbol. Every library built before version 1.
+ * - 1: adds `<Name>DeviceAbiVersion` and the `QuantumDevice::QueryInterface` virtual.
+ *
+ * Without a version, the runtime cannot tell which virtuals a library's vtable has, so it can
+ * never add one safely. With it, new device features become extension tables
+ * (`DeviceExtensions.h`) and the vtable stays fixed.
+ */
+#define CATALYST_DEVICE_ABI_VERSION 1u
+
 // A helper template macro to generate the <IDENTIFIER>Factory function by
-// calling <CONSTRUCTOR>(kwargs). Check the Custom Devices guideline for details:
+// calling <CONSTRUCTOR>(kwargs), and the <IDENTIFIER>DeviceAbiVersion function
+// that tells the runtime which device ABI the library was built against. The
+// version is a plain C function, not a virtual, so the runtime can read it
+// before it relies on any part of the vtable.
+// Check the Custom Devices guideline for details:
 // https://docs.pennylane.ai/projects/catalyst/en/stable/dev/custom_devices.html
 #define GENERATE_DEVICE_FACTORY(IDENTIFIER, CONSTRUCTOR)                                           \
     extern "C" Catalyst::Runtime::QuantumDevice *IDENTIFIER##Factory(const char *kwargs) {         \
         return new CONSTRUCTOR(std::string(kwargs));                                               \
-    }
+    }                                                                                              \
+    extern "C" uint32_t IDENTIFIER##DeviceAbiVersion() { return CATALYST_DEVICE_ABI_VERSION; }
 
 namespace Catalyst::Runtime {
 
@@ -579,6 +596,30 @@ struct QuantumDevice {
      * See `Gradient` for additional information.
      */
     virtual void StopTapeRecording() { RT_FAIL("Differentiation is unsupported by device"); }
+
+    // ----------------------------------------
+    //  EXTENSIONS (device ABI 1)
+    // ----------------------------------------
+
+    /**
+     * @brief (Optional) Look up an extension table by name.
+     *
+     * Extension tables let a device offer an optional feature without a new virtual here,
+     * which would break every device library already built. The tables and their rules are in
+     * `DeviceExtensions.h`.
+     *
+     * Added in device ABI 1, and the last virtual. The runtime calls it only on a library that
+     * exports `<Name>DeviceAbiVersion`, so a library built earlier, whose vtable has no such
+     * slot, is never asked. A device that offers no table need not override it.
+     *
+     * @param name The table's name.
+     * @param min_version The lowest table version the caller accepts.
+     * @return A table whose header's `abi_version` is at least `min_version`,
+     * or null. The table stays valid for the device's lifetime.
+     */
+    virtual auto QueryInterface(const char *name, uint32_t min_version) -> const void * {
+        return nullptr;
+    }
 };
 
 } // namespace Catalyst::Runtime
