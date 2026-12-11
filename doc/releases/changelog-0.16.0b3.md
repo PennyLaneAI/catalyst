@@ -508,7 +508,7 @@
 
   catalyst.compile_without_static_loops = True
 
-  @qp.qjit
+  @qp.qjit(capture=False)
   @qp.qnode(qp.device("lightning.qubit", wires=2))
   def f():
       @qp.for_loop(0, 2)
