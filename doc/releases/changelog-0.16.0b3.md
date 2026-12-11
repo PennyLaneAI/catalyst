@@ -2,53 +2,155 @@
 
 .. note::
 
-    This Catalyst release is compatible with PennyLane2 (``pennylane2=2.0.0b1``). For the
+    This Catalyst release is compatible with the open-beta release of PennyLane2 (``pennylane2=2.0.0b1``). For the
     accompanying changes in PennyLane, see the
     `PennyLane2 release notes <https://docs.pennylane.ai/en/latest/development/release_notes.html>`__.
 
+    Installing the open-beta version of PennyLane2 can be done in your Python environment with:
+
+    .. code-block:: bash
+
+        $ pip install --pre pennylane2
+
+    This automatically installs Catalyst and PennyLane-Lightning.
+
 <h3>New features since last release</h3>
 
-* The new `pennylane.core.Operator2` can now be lowered to MLIR with program capture for operators
-  without non-lowerable arguments. `Operator2` classes are now lowered to specialized operations
-  where applicable, unlocking compilation and execution for these cases. `qp.specs` and the
-  `ResourceAnalysis` pass now support the `quantum::OperatorOp` and `qref::OperatorOp` instructions.
+* Many PennyLane subroutines were fundamentally incompatible with Catalyst, necessitating a
+  re-architecture of quantum operators for extensible support. With this release, the new
+  `pennylane.core.Operator2` class accomplishes exactly this, making PennyLane operators fully
+  compatible with Catalyst.
   [(#2979)](https://github.com/PennyLaneAI/catalyst/pull/2979)
   [(#2969)](https://github.com/PennyLaneAI/catalyst/pull/2969)
   [(#2980)](https://github.com/PennyLaneAI/catalyst/pull/2980)
+  [(#2981)](https://github.com/PennyLaneAI/catalyst/pull/2981)
   [(#2990)](https://github.com/PennyLaneAI/catalyst/pull/2990)
   [(#2993)](https://github.com/PennyLaneAI/catalyst/pull/2993)
   [(#2998)](https://github.com/PennyLaneAI/catalyst/pull/2998)
-  [(#2981)](https://github.com/PennyLaneAI/catalyst/pull/2981)
-  [(#3109)](https://github.com/PennyLaneAI/catalyst/pull/3109)
   [(#3075)](https://github.com/PennyLaneAI/catalyst/pull/3075)
+  [(#3109)](https://github.com/PennyLaneAI/catalyst/pull/3109)
   [(#3162)](https://github.com/PennyLaneAI/catalyst/pull/3162)
   [(#3245)](https://github.com/PennyLaneAI/catalyst/pull/3245)
-
-* A simple runtime lowering for `quantum::OperatorOp` was added. The simple lowering ignores all
-  static data, work wires, and parameters forwarded to decomposition rules.
   [(#3430)](https://github.com/PennyLaneAI/catalyst/pull/3430)
 
-* The graph-based decomposition system has been greatly improved.
+  The frontend no longer decomposes or flattens `Operator2` instances. Each one is lowered to a
+  single generic `qref.operator` op, which `convert-to-value-semantics` turns into
+  `quantum.operator`. Mid-circuit measurements such as `qp.pauli_measure` are lowered the same way,
+  to `qref.measurement` and `quantum.measurement`. Each `Operator2` subclass assigns every
+  constructor argument to one of the categories below, and that category decides which field of the
+  op the argument is lowered to:
 
-  In previous versions, graph-based decomposition was occurring during the conversion from PennyLane
-  PLXPR to catalyst JAXPR in a JAX-based interpreter, namely `DecompRuleInterpreter`.
-  This `DecompRuleInterpreter` has been removed.
+  - `wire_argnames`: the wires the operator acts on. An operator can have several wire arguments,
+    such as target wires and work wires. They become qubit operands (`qubits(...)`); for a dynamic
+    number of wires they become a register with `indices(...)` tensors instead. The `qubit_map`
+    attribute maps each argument name to its operand positions.
+  - `dynamic_argnames`: scalars and arrays whose values need not be known at compile time, such as
+    angles or state coefficients. They become `params` SSA operands, and the `param_map` attribute
+    maps each argument name to its operand positions.
+  - `compilable_argnames`: static values that can be represented in MLIR, such as numbers, strings,
+    and lists, tuples or dictionaries of these. They are stored in the `static_data` dictionary
+    attribute, where passes can read them.
+  - `static_argnames`: static values that cannot be represented in MLIR, such as arbitrary Python
+    objects. They are hashed into the `UID` integer attribute.
+  - `hybrid_argnames`: pytrees with dynamic leaves, such as operators passed as arguments. The
+    pytree structure is hashed into the `UID`, and the dynamic leaves become `forward(...)`
+    operands.
+
+  For more details on creating operators in PennyLane2, consult :doc:`pennylane/developement/add_operators`.
+
+  For example, :class:`~pennylane2.SumOfSlatersPrep` has `coefficients` as a dynamic argument, `indices` as a
+  compilable argument, and five wire arguments (`wires`, `enumeration_wires`,
+  `identification_wires`, `qrom_work_wires` and `mcx_cache_wires`). :class:`~pennylane2.QSVT` takes other operators
+  as input, so its `UA` and `projectors` arguments are hybrid:
+
+  ```python
+  import numpy as np
+
+  coeffs = np.array([1, 1j, -1, 1]) / 2
+  indices = (0, 3, 5, 6)
+
+  @qp.qjit(capture=True)
+  @qp.qnode(qp.device("lightning.qubit", wires=7))
+  def circuit(x: float):
+      qp.SumOfSlatersPrep(
+          coeffs,
+          wires=[0, 1, 2],
+          indices=indices,
+          enumeration_wires=[3, 4],
+          qrom_work_wires=[5],
+          mcx_cache_wires=[6],
+      )
+
+      block_encoding = qp.Hadamard(wires=0)
+      projectors = [qp.PCPhase(x, dim=1, wires=0), qp.PCPhase(0.5, dim=1, wires=0)]
+      qp.QSVT(block_encoding, projectors)
+
+      qp.pauli_measure("XZ", wires=[0, 1])
+      return qp.expval(qp.Z(0))
+  ```
+
+  The lowered program, in reference semantics (`circuit.mlir`), is:
+
+  ```mlir
+  func.func public @circuit(%arg0: tensor<4xcomplex<f64>>, %arg1: tensor<f64>) -> tensor<f64> attributes {...} {
+    %cst = stablehlo.constant dense<5.000000e-01> : tensor<f64>
+    ...
+    %0 = qref.alloc( 7) : !qref.reg<7>
+    %1 = qref.get %0[ 0] : !qref.reg<7> -> !qref.bit
+    ...
+    %7 = qref.get %0[ 6] : !qref.reg<7> -> !qref.bit
+    qref.operator "SumOfSlatersPrep"(%arg0: tensor<4xcomplex<f64>>) qubits(%1, %2, %3, %4, %5, %6, %7)
+      static_data = {indices = [0, 3, 5, 6]}
+      param_map = {coefficients = [0]} qubit_map = {enumeration_wires = [3, 4], identification_wires = [], mcx_cache_wires = [6], qrom_work_wires = [5], wires = [0, 1, 2]}
+    %8 = qref.get %0[ 0] : !qref.reg<7> -> !qref.bit
+    %9 = qref.get %0[ 0] : !qref.reg<7> -> !qref.bit
+    %10 = qref.get %0[ 0] : !qref.reg<7> -> !qref.bit
+    qref.operator "QSVT"() qubits(%8, %9, %10)
+      UID(1122369414372265340) forward(%arg1: tensor<f64>, %cst: tensor<f64>)
+      qubit_map = {UA = [0], projectors = [1, 2]}
+    %11 = qref.get %0[ 0] : !qref.reg<7> -> !qref.bit
+    %12 = qref.get %0[ 1] : !qref.reg<7> -> !qref.bit
+    %13 = qref.measurement "PauliMeasure"() qubits(%11, %12) static_data = {pauli_word = "XZ", postselect = none} qubit_map = {wires = [0, 1]} : (i1)
+    ...
+  }
+  ```
+
+  These fields also make up the operator's `graphOpId`, which the graph-decomposition pass uses
+  to identify it (see the graph-decomposition entry below). Decomposition-rule
+  functions carry the `graphOpId` of the operator they decompose in their `target_gate`
+  attribute, and their gate counts in the `resources` attribute, keyed by `graphOpId`:
+
+  ```mlir
+  func.func private @__builtin_sparse_state_isometry(%arg0: !qref.reg<?>, %arg1: tensor<4xcomplex<f64>>, %arg2: tensor<7xi64>) attributes {
+    ...,
+  target_gate = "SumOfSlatersPrep{coefficients:[tensor<4xcomplex<f64>>]}{enumeration_wires:2,identification_wires:0,mcx_cache_wires:1,qrom_work_wires:1,wires:3}{indices = [0, 3, 5, 6]}"}
+  func.func private @__builtin_alternating_block_encodings(%arg0: !qref.reg<?>, %arg1: tensor<f64>, %arg2: tensor<f64>, %arg3: tensor<3xi64>) attributes {
+    ...,
+    resources = {operations = {"Hadamard{}{wires:1}{}" = 1 : i64, "PCPhase{phi:[f64]}{wires:1}{dim = 1 : i64}" = 2 : i64}},
+    target_gate = "QSVT{}{UA:1,projectors:2}{}[1122369414372265340]"}
+  ```
+
+* The graph-based decomposition system has been greatly improved, in part thanks to the operator
+  re-architecture in the previous changelog entry. In previous versions of Catalyst, graph-based
+  decomposition was occurring at trace-time with the `DecompRuleInterpreter` (a JAXPR-based
+  transformation). The `DecompRuleInterpreter` has been removed, and full support in the compiler is
+  now available.
   [(#3290)](https://github.com/PennyLaneAI/catalyst/pull/3290)
   [(#3408)](https://github.com/PennyLaneAI/catalyst/pull/3408)
 
-  In Catalyst v0.15, the high-performance `--graph-decomposition` MLIR pass was developed to mirror PennyLane's graph solving in Python.
-
-  This current Catalyst version migrates all graph-based decomposition logic out of `DecompRuleInterpreter` into `--graph-decomposition`:
-
-  - Added the `DecomposableGate` op interface to allow generic handling of operations in the `graph-decomposition` pass.
+  - Any gate or subroutine in a circuit can now be decomposed with graph-based decomposition. This
+    includes subroutines and gates with static data, like `qp.PauliRot`. This is enabled by a new
+    `DecomposableGate` op interface: any operation that implements it can be registered with and
+    decomposed by the graph-based system, and can use decomposition rules defined in Python in
+    PennyLane2.
     [(#2983)](https://github.com/PennyLaneAI/catalyst/pull/2983)
     [(#3022)](https://github.com/PennyLaneAI/catalyst/pull/3022)
     [(#3161)](https://github.com/PennyLaneAI/catalyst/pull/3161)
 
-    This allows arbitrary operations implementing the interface to be registered to and decomposed by the graph.
-    This also allows the use of python-decompositions for any operator pre-registered in the frontend graph.
-
-  - The graph solver now matches operators solely by `graphOpId`; the legacy `name`/`numWires` matching pathway has been removed.
+  - Decomposition rules are now matched to the exact variant of an operator they apply to, including
+    its number of wires and its static data, so the solver no longer picks a rule that only works
+    for a different variant (e.g., ``PauliRot`` instances with different Pauli words are treated
+    differently, as they should). The graph solver identifies operators solely by their `graphOpId`.
     [(#3039)](https://github.com/PennyLaneAI/catalyst/pull/3039)
     [(#3046)](https://github.com/PennyLaneAI/catalyst/pull/3046)
     [(#3052)](https://github.com/PennyLaneAI/catalyst/pull/3052)
@@ -57,10 +159,9 @@
     [(#3251)](https://github.com/PennyLaneAI/catalyst/pull/3251)
     [(#3481)](https://github.com/PennyLaneAI/catalyst/pull/3481)
 
-    The format of `graphOpID` is as follows:
-        op_name{dynamic_shape_dictionary}{wire_lens_dictionary}{static_data_dictionary}[UID]
+    The format of `graphOpId` is as follows: `op_name{dynamic_shape_dictionary}{wire_lens_dictionary}{static_data_dictionary}[UID]`
 
-    The types in the dynamic shape dictionary should be represented as a list of MLIR-style type annotations.
+    The types in the dynamic shape dictionary are written as MLIR-style type annotations.
     The UID is a hash computed from the shapes, dtypes and pytree structures of any data on the Python operator that cannot be lowered to MLIR directly.
 
     For example, an operator with class name `HybridOpArg`, taking in one float param
@@ -74,16 +175,31 @@
         PauliRot{angle:[f64]}{wires:2}{pauli_word = "XX"}
     will have different decomposition rules.
 
-  - The solver now uses Knuth's generalization of Dijkstra's algorithm for hypergraphs, which provides improved cycle handling.
+  - The decomposition that the solver picks is now guaranteed to have the lowest total cost under
+    the gate set weights you provide. Rules that form cycles (for example, a rule for `A` that
+    produces `B`, and a rule for `B` that produces `A`) are now handled properly instead of being
+    ignored, and solving is about 5-10% faster. The solver now uses Knuth's generalization of
+    Dijkstra's algorithm for hypergraphs. As a result, gate set weights must be non-negative
+    numbers; negative or `NaN` weights are not supported.
     [(#3334)](https://github.com/PennyLaneAI/catalyst/pull/3334)
 
-  - A decomposition rule function can arrive in a piece of MLIR in one of three ways:
-    1. As a precompiled rule shipped with the Catalyst package directly.
+  - Decomposition rules defined in PennyLane, including your own rules passed via `fixed_decomps`,
+    are now compiled and used by the compiler. A decomposition rule function can arrive in a piece
+    of MLIR in one of three ways:
+    1. As a precompiled rule shipped with the Catalyst package directly. This speeds up
+    compilation, since built-in rules don't need to be traced again for every program.
     Catalyst now generates this library from the abstract operator signatures in PennyLane's `signature_registry`.
     Every registered signature is lowered, as well as any operations/rules reachable from these signatures, or their adjoint/control variants.
     [(#3057)](https://github.com/PennyLaneAI/catalyst/pull/3057)
 
     2. When tracing a gate operation to JAXPR, all rules reachable from that gate are injected. Note that rules already available in the precompiled rule library will not get re-traced.
+    Along with this, several rules that previously failed now work: rules that call helper
+    functions (such as the rule for `qp.BasisState`), rules whose applicability depends on static
+    data (such as `mod` in `qp.OutMultiplier`), and rules for operators that take other operators
+    as input (such as `qp.GQSP`). `qp.BasisState` can now be decomposed like any other operator.
+    Rules with arguments that are not in alphabetical order (such as `qp.SemiAdder`) no longer
+    give wrong results. Rules in `fixed_decomps` are no longer dropped when another rule has the
+    same resources, and rules that cannot apply no longer raise spurious resource warnings.
     [(#3061)](https://github.com/PennyLaneAI/catalyst/pull/3061)
     [(#3160)](https://github.com/PennyLaneAI/catalyst/pull/3160)
     [(#3149)](https://github.com/PennyLaneAI/catalyst/pull/3149)
@@ -99,8 +215,10 @@
 
     This pathway of rule injection can be opted-out via a new keyword argument on `qp.qjit` named `collect_decomp_rules`.
     This kwarg controls whether or not to compile the decomposition rules during lower-time. Default value is `True`.
-    If ``False``, only the circuit itself will be compiled (aka standard legacy behavior).
+    If ``False``, only the circuit itself will be compiled (aka standard legacy behavior), which
+    reduces compilation time for programs that don't use decomposition.
     If `True`, all the decomposition rules reachable from all gates in the circuit will be compiled.
+    Arguments of `qp.decompose` such as `fixed_decomps` require `collect_decomp_rules=True`.
     If `capture=False`, or `capture="global"` and `qp.capture.enabled() == False`, this argument will be ignored.
 
     3. When the `--graph-decomposition` pass encounters a gate operation without an existing rule in the IR, it will compile rules from that gate with a newly launched Python subprocess on-demand.
@@ -109,15 +227,21 @@
 
     With pathways 2 and 3, gates with static data only known at compile time can now be decomposed using the decomposition rule defined in PennyLane.
     For example, this includes `quantum.paulirot`, with Pauli words being the static data.
-    Note that decomposition rules that dynamically allocate work wires are not lowered (even when
-    named in `fixed_decomps`), since `decompose-lowering` cannot handle them yet.
+    Note that decomposition rules that dynamically allocate work wires are skipped (even when
+    named in `fixed_decomps`), since `decompose-lowering` cannot handle them yet. The solver will
+    choose a different rule for these operators, and a `RuleLoweringWarning` is emitted.
 
-  - The `graph-decomposition` pass eliminated three redundant IR manipulations:
-    the cloning, removal, and re-insertion of user rules.
-    This optimization is particularly beneficial when the pass is executed multiple times within the compilation pipeline.
+  - Programs that apply graph-based decomposition several times, such as by stacking multiple
+    `qp.decompose` transforms, now compile faster. The `graph-decomposition` pass no longer clones,
+    removes and re-inserts user rules each time it runs.
     [(#2977)](https://github.com/PennyLaneAI/catalyst/pull/2977)
 
-  - A few improvements have been made to the `--decompose-lowering` pass.
+  - Applying decomposition rules is now much faster for large circuits, and works in more cases.
+    For example, an X-ray absorption spectroscopy (XAS) workflow with N=6 now compiles in under a
+    minute. Gates inside control flow (such as `qp.for_loop`) that act on qubits from outside the
+    loop can now be decomposed. Running with `ENABLE_DIAGNOSTICS=ON` now reports how long each
+    stage of graph-based decomposition takes. These changes come from the following improvements
+    to the `--decompose-lowering` pass:
     [(#2973)](https://github.com/PennyLaneAI/catalyst/pull/2973)
     [(#2836)](https://github.com/PennyLaneAI/catalyst/pull/2836)
     [(#2855)](https://github.com/PennyLaneAI/catalyst/pull/2855)
@@ -166,15 +290,19 @@
     before the control qubits. This is guaranteed by the conversion back to value semantics upon
     exiting `--decompose-lowering` pass.
 
-  - `RuleLoweringWarning` is silenced by default. To display these warnings, set
-    `CATALYST_SILENCE_RULE_LOWERING_WARNINGS=0`. This helps debug unexpected decompositions where
-    rules cannot be lowered and they are silently dropped from the graph-decomposition system instead
-    of raising an error.
+  - Compiling with graph-based decomposition no longer prints a `RuleLoweringWarning` for every
+    decomposition rule that cannot be lowered; these warnings are now silenced by default. If a
+    decomposition is not what you expect, set `CATALYST_SILENCE_RULE_LOWERING_WARNINGS=0` to show
+    them: rules that cannot be lowered are dropped from the graph-decomposition system without
+    raising an error, and these warnings say which ones.
     [(#3190)](https://github.com/PennyLaneAI/catalyst/pull/3190)
 
-  - The `graph-decomposition` pass replaces `alt-decomps` with `exclude-decomps`, mapping operators
-    to lists of rules to omit from the decomposition graph. Excluded rules are still lowered by
-    the frontend and remain available to subsequent passes.
+  - `qp.decompose` and `catalyst.passes.graph_decomposition` now take an `exclude_decomps`
+    argument instead of `alt_decomps`. Code that uses `alt_decomps` must be updated. Instead of
+    listing extra rules to add, `exclude_decomps` maps operator names to lists of rule names that
+    the solver must not choose, giving finer control over the result. Excluded rules are still
+    lowered by the frontend and remain available to subsequent passes. Under the hood, the
+    `graph-decomposition` pass replaces its `alt-decomps` option with `exclude-decomps`.
     [(#3450)](https://github.com/PennyLaneAI/catalyst/pull/3450)
 
 * The graph-based decomposition system now supports **adjoint operators** for `Operator2`.
