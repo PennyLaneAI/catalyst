@@ -541,6 +541,14 @@ def CustomOp : UnitaryGate_Op<"custom", [DifferentiableGate, NoMemoryEffect,
             return getParams();
         }
 
+        // Keep the SWAP explicit until reference conversions and modifiers are resolved.
+        bool isWirePermutation() {
+            return (*this)->hasAttr("catalyst.free_swap") && getGateName() == "SWAP" &&
+                   getParams().empty() && getInQubits().size() == 2 &&
+                   getOutQubits().size() == 2 && getInCtrlQubits().empty() &&
+                   getInCtrlValues().empty() && !(*this)->getParentOfType<CtrlOp>();
+        }
+
         bool isStatic() {
             for (mlir::Value param : getParams()) {
                 if (!param.getDefiningOp() || !param.getDefiningOp()->hasTrait<mlir::OpTrait::ConstantLike>()) {

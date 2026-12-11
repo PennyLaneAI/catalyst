@@ -44,6 +44,17 @@ def QuantumConversionPass : Pass<"convert-quantum-to-llvm"> {
     let dependentDialects = ["LLVM::LLVMDialect"];
 }
 
+def LowerSWAPsPass : Pass<"lower-swaps"> {
+    let summary = "Mark unconditional SWAP gates for qubit relabelling.";
+    let description = [{
+        Marks parameter-free, uncontrolled SWAP gates with catalyst.free_swap. The ordinary
+        gate representation is retained through reference conversions and modifier lowering.
+        At LLVM lowering, marked gates without quantum controls exchange qubit handles.
+    }];
+
+    let dependentDialects = ["catalyst::quantum::QuantumDialect"];
+}
+
 def ReferenceSemanticsConversionPass : Pass<"convert-to-reference-semantics"> {
     let summary = "Convert to reference semantics quantum dialect";
 
@@ -256,7 +267,13 @@ def GraphDecompositionPass : Pass<"graph-decomposition", "mlir::ModuleOp"> {
             /*CLI name*/"inline-rule-body",
             /*Type*/"bool",
             /*Default*/[{ false }],
-            /*Description*/"Whether to inline the rule body. Defaults to false.">
+            /*Description*/"Whether to inline the rule body. Defaults to false.">,
+        Option<
+            /*C++ name*/"preserveSwaps",
+            /*CLI name*/"preserve-swaps",
+            /*Type*/"bool",
+            /*Default*/[{ false }],
+            /*Description*/"Keep unconditional SWAP gates for zero-cost qubit relabelling.">
     ];
 
     let dependentDialects = [
