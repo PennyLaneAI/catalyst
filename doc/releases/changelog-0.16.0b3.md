@@ -8,8 +8,8 @@
 
 <h3>New features since last release</h3>
 
-* PennyLane now uses Catalyst and program capture by default. Features that were previously only
-  available with `capture=True` are now available by default.
+* PennyLane2 uses Catalyst and program capture (`capture=True`) by default! Features that were
+  previously only available with `capture=True` are now available by default.
   [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
 
   Prefer PennyLane APIs over the Catalyst-specific ones. For example:
