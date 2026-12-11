@@ -4144,6 +4144,7 @@ class TestNumericHamiltonianDecomposition:
         assert resources["Before MLIR Passes"].counts == {"Adjoint(TrotterCDF)": 1}
         assert resources["graph-decomposition"].counts == {
             "Adjoint(BasisRotation)": 44,
+            "GlobalPhase": 1,
             "IsingZZ": 66,
             "RZ": 40,
         }
