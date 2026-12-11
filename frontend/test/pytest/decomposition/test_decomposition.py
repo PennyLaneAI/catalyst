@@ -3502,6 +3502,22 @@ class TestCustomRuleApplication:
 
         assert circuit() == pytest.approx(0.0)
 
+    def test_on_demand_decomposition_preserves_tuple_static_data(self):
+        """On-demand decomposition deserializes MLIR ArrayAttr static_data as tuples so operators
+        with hashable tuple compilable_argnames (like PartialUnaryStatePreparation) reconstruct."""
+        indices = (0, 3, 7, 17, 25)
+        coefficients = np.arange(1, 6) / np.sqrt(55)
+
+        @qjit(collect_decomp_rules=False)
+        @qnode(qp.device("lightning.qubit", wires=7))
+        def circuit(values):
+            qp.PartialUnaryStatePreparation(values, range(5), indices, work_wires=(5, 6))
+            return qp.state()
+
+        expected = np.zeros(128)
+        expected[np.array(indices) << 2] = coefficients
+        assert np.allclose(circuit(coefficients), expected)
+
     def test_fixed_decomp_rule_ignoring_a_parameter(self):
         """Test a ``fixed_decomps`` rule whose body does not use the operator's parameter decomposes end
         to end without crashing."""
