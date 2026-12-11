@@ -14,8 +14,6 @@
 
 #define DEBUG_TYPE "lower-pbc-init-ops"
 
-#include "mlir/Dialect/Arith/IR/Arith.h"
-
 #include "PBC/IR/PBCOps.h"
 #include "PBC/Transforms/Patterns.h"
 #include "Quantum/IR/QuantumOps.h"
@@ -69,22 +67,6 @@ Value applyStatePreparationGates(Location loc, PatternRewriter &rewriter, Value 
     case LogicalInitKind::magic_conj: // |m̅⟩ = T†H|0⟩
         qubit = createGate(loc, rewriter, qubit, "Hadamard");
         return createGate(loc, rewriter, qubit, "T", /*adjoint=*/true);
-    case LogicalInitKind::catalyst_gamma3:
-    case LogicalInitKind::catalyst_b_plus:
-    case LogicalInitKind::catalyst_b_minus: { // RY(beta)|0⟩, real states
-        Value beta = arith::ConstantOp::create(
-            rewriter, loc, rewriter.getF64FloatAttr(catalystStateAngle(initState)));
-        auto gateOp = CustomOp::create(rewriter, loc,
-                                       /*out_qubits=*/TypeRange{qubit.getType()},
-                                       /*out_ctrl_qubits=*/TypeRange{},
-                                       /*params=*/ValueRange{beta},
-                                       /*in_qubits=*/ValueRange{qubit},
-                                       /*gate_name=*/"RY",
-                                       /*adjoint=*/false,
-                                       /*in_ctrl_qubits=*/ValueRange{},
-                                       /*in_ctrl_values=*/ValueRange{});
-        return gateOp.getOutQubits().front();
-    }
     }
     llvm_unreachable("Unknown LogicalInitKind");
 }

@@ -86,21 +86,23 @@
 * The `gridsynth` pass has two new methods, `method="catalysts"` and `method="single-catalyst"`,
   which roughly halve the T-count of `method="mixed-fallback"` with the catalytic protocols of
   [arXiv:2612.13839](https://arxiv.org/abs/2612.13839). Each qnode prepares a few catalyst states
-  once (three, or one with `"single-catalyst"`, which gives most of the reduction), and all
-  rotations reuse them, including rotations in subroutines and adjoint regions. The catalysts make
-  extra phase gates cheap, and the runtime compiles each rotation into a short protocol of measured
-  ancilla steps that meets `epsilon` on average over executions.
+  once (three, or one with `"single-catalyst"`), at the cost of about one `"mixed-fallback"`
+  rotation each, and all rotations reuse them, including rotations in subroutines and adjoint
+  regions. The catalysts make extra phase gates cheap, and the runtime compiles each rotation into
+  a short protocol of measured ancilla steps that meets `epsilon` on average over executions.
   [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
 
   ```python
   from catalyst.passes import gridsynth
 
-  def t_count(method):
+  def t_count(method, num_rotations):
       @qp.qjit(capture=True, target="mlir")
       @gridsynth(epsilon=1e-6, method=method)
       @qp.qnode(qp.device("null.qubit", wires=1))
       def circuit(x: float):
-          qp.RZ(x, 0)
+          for _ in range(num_rotations):
+              qp.RZ(x, 0)
           return qp.expval(qp.Z(0))
 
       ops = qp.analyze(circuit, level="user")(1.1).resources.quantum_operations
@@ -108,8 +110,9 @@
   ```
 
   ```pycon
-  >>> t_count("mixed-fallback"), t_count("single-catalyst"), t_count("catalysts")
-  (16, 7, 6)
+  >>> methods = ("mixed-fallback", "single-catalyst", "catalysts")
+  >>> [(t_count(m, 1), t_count(m, 100)) for m in methods]
+  [(16, 1524), (22, 667), (52, 643)]
   ```
 
 * You can now dynamically prepare magic T states inside captured Catalyst workflows using
@@ -1371,10 +1374,8 @@
 
 <h3>Internal changes ⚙️</h3>
 
-* `pbc.fabricate` supports the catalyst states `catalyst_gamma3`, `catalyst_b_plus` and
-  `catalyst_b_minus` of the catalytic `gridsynth` methods, which `lower-pbc-init-ops` prepares as
-  exact `RY` rotations. The `rt_rsdecomp` runtime library has new `rs_catalytic_*` functions that
-  compile and step through the catalytic protocols.
+* The `rt_rsdecomp` runtime library has new `rs_catalytic_*` functions that compile and step
+  through the protocols of the catalytic `gridsynth` methods.
   [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and

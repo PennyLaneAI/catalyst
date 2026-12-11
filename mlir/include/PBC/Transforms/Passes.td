@@ -207,7 +207,7 @@ def CollapseConditionalPPRPass : Pass<"pbc-ref-collapse-if-ppr"> {
 def LowerPBCInitOpsPass : Pass<"lower-pbc-init-ops"> {
     let summary = "Lower PBC initialization ops (prepare, fabricate) to quantum dialect op (set_basis_state).";
 
-    let dependentDialects = [ "catalyst::pbc::PBCDialect", "mlir::arith::ArithDialect"];
+    let dependentDialects = [ "catalyst::pbc::PBCDialect"];
 }
 
 def PBCConversionPass : Pass<"convert-pbc-to-llvm"> {

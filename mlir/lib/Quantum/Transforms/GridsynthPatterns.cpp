@@ -918,6 +918,20 @@ void applyCatalyticGate(OpBuilder &builder, Location loc, const CatalyticGate &g
 }
 
 /**
+ * @brief Measure a qubit reference in the Z basis, with a PPM in the PPR basis.
+ */
+Value measureZ(OpBuilder &builder, Location loc, Value qubit, bool pprBasis) {
+    Type i1Type = builder.getI1Type();
+    if (pprBasis) {
+        return pbc::RefPPMeasurementOp::create(builder, loc, i1Type,
+                                               builder.getStrArrayAttr(zPauli), UnitAttr(),
+                                               ValueRange{qubit})
+            .getMres();
+    }
+    return qref::MeasureOp::create(builder, loc, i1Type, qubit, IntegerAttr()).getMres();
+}
+
+/**
  * @brief Get or create the catalytic decomposition function in reference semantics,
  * (target, angle, catalysts...) -> ().
  *
@@ -1051,17 +1065,7 @@ func::FuncOp getOrCreateCatalyticFunc(ModuleOp module, PatternRewriter &builder,
         {
             OpBuilder::InsertionGuard ifGuard(builder);
             builder.setInsertionPointToStart(ifOp.thenBlock());
-            Value outcome;
-            if (pprBasis) {
-                outcome = pbc::RefPPMeasurementOp::create(builder, loc, i1Type,
-                                                          builder.getStrArrayAttr(zPauli),
-                                                          UnitAttr(), ValueRange{scratch})
-                              .getMres();
-            } else {
-                outcome =
-                    qref::MeasureOp::create(builder, loc, i1Type, scratch, IntegerAttr()).getMres();
-            }
-            scf::YieldOp::create(builder, loc, outcome);
+            scf::YieldOp::create(builder, loc, measureZ(builder, loc, scratch, pprBasis));
             builder.setInsertionPointToStart(ifOp.elseBlock());
             Value noOutcome = arith::ConstantOp::create(builder, loc, builder.getBoolAttr(false));
             scf::YieldOp::create(builder, loc, noOutcome);
@@ -1107,6 +1111,7 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
     PatternRewriter builder(ctx);
 
     // Functions with rotations, directly or through the functions they call.
+    SmallVector<qref::CustomOp> rotations;
     llvm::SetVector<func::FuncOp> withRotations;
     bool controlled = false;
     module.walk([&](qref::CustomOp op) {
@@ -1119,6 +1124,7 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
             controlled = true;
             return;
         }
+        rotations.push_back(op);
         withRotations.insert(op->getParentOfType<func::FuncOp>());
     });
     if (controlled) {
@@ -1143,12 +1149,13 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
     }
 
     const int cats = numCatalysts(method);
-    const pbc::LogicalInitKind kinds[3] = {pbc::LogicalInitKind::catalyst_gamma3,
-                                           pbc::LogicalInitKind::catalyst_b_plus,
-                                           pbc::LogicalInitKind::catalyst_b_minus};
+    // The catalysts RY(beta)|0>: Gamma_3 with the Bloch vector (sqrt(2), 0, 1) / sqrt(3), and B+-,
+    // the real eigenvectors of T H T^3 H T and T H T H T (`catalyst_state` in the runtime).
+    constexpr double catalystAngles[3] = {0.9553166181245093, -1.8557204534169591,
+                                          -2.611689863840867};
     Type bitType = qref::QubitType::get(ctx);
 
-    // The catalysts of each function: fabricated once in a qnode, arguments of a subroutine.
+    // The catalysts of each function: prepared once in a qnode, arguments of a subroutine.
     llvm::DenseMap<func::FuncOp, SmallVector<Value>> catalystsOf;
     for (func::FuncOp func : withRotations) {
         if (func.isExternal()) {
@@ -1165,9 +1172,20 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
                 }
             }
             for (int i = 0; i < cats; i++) {
-                catalysts.push_back(pbc::RefFabricateOp::create(builder, func.getLoc(),
-                                                                TypeRange{bitType}, kinds[i])
-                                        .getOutQubits()[0]);
+                // RY(beta)|0> = S H RZ(beta) H |0>. The gridsynth pass discretizes this RZ with
+                // mixed fallback synthesis, since the catalysts are not available yet.
+                Location loc = func.getLoc();
+                Value catalyst = qref::AllocQubitOp::create(builder, loc);
+                Value beta = arith::ConstantOp::create(builder, loc,
+                                                       builder.getF64FloatAttr(catalystAngles[i]));
+                for (auto [gate, params] :
+                     {std::pair{"Hadamard", ValueRange{}}, std::pair{"RZ", ValueRange{beta}},
+                      std::pair{"Hadamard", ValueRange{}}, std::pair{"S", ValueRange{}}}) {
+                    qref::CustomOp::create(builder, loc, params, ValueRange{catalyst}, gate,
+                                           /*adjoint=*/false, /*ctrl_qubits=*/ValueRange{},
+                                           /*ctrl_values=*/ValueRange{});
+                }
+                catalysts.push_back(catalyst);
             }
             // Released before the terminal measurements, which act on the device's qubits.
             Operation *release = entry.getTerminator();
@@ -1178,9 +1196,23 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
                     break;
                 }
             }
+            // The catalysts are prepared approximately, so they end up slightly entangled with the
+            // data. Measuring them before the release is the same as discarding them. B+- have a
+            // negative |1> amplitude, which outcome 1 leaves as a global phase -1 on the data.
             builder.setInsertionPoint(release);
-            for (Value catalyst : catalysts) {
-                qref::DeallocQubitOp::create(builder, func.getLoc(), catalyst);
+            Location loc = func.getLoc();
+            for (auto [catalyst, angle] : llvm::zip(catalysts, catalystAngles)) {
+                Value outcome = measureZ(builder, loc, catalyst, pprBasis);
+                if (angle < 0) {
+                    Value pi =
+                        arith::ConstantOp::create(builder, loc, builder.getF64FloatAttr(M_PI));
+                    Value zero =
+                        arith::ConstantOp::create(builder, loc, builder.getF64FloatAttr(0));
+                    Value phase = arith::SelectOp::create(builder, loc, outcome, pi, zero);
+                    qref::GlobalPhaseOp::create(builder, loc, phase, UnitAttr(), ValueRange{},
+                                                ValueRange{});
+                }
+                qref::DeallocQubitOp::create(builder, loc, catalyst);
             }
         } else {
             const unsigned first = func.getNumArguments();
@@ -1216,12 +1248,6 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
     // Replace the rotations by calls to the decomposition function.
     func::FuncOp decomposition =
         getOrCreateCatalyticFunc(module, builder, epsilon, pprBasis, method);
-    SmallVector<qref::CustomOp> rotations;
-    module.walk([&](qref::CustomOp op) {
-        if (isRotation(op) && op->getParentOfType<func::FuncOp>() != decomposition) {
-            rotations.push_back(op);
-        }
-    });
     for (qref::CustomOp op : rotations) {
         auto func = op->getParentOfType<func::FuncOp>();
         Location loc = op.getLoc();

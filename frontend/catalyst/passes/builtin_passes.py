@@ -906,13 +906,17 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
     .. note::
 
         With ``method="catalysts"`` or ``method="single-catalyst"``, each qnode prepares its
-        catalyst states once, as ``pbc.fabricate`` operations that simulators execute as exact
-        ``RY`` rotations, and every rotation reuses them, including rotations in subroutines. The
-        catalysts return to their state after every use, and their preparation cost is not
-        included in the T-count. Each rotation runs a protocol of a few steps, which apply gates to
-        the target, a temporary ancilla qubit and the catalysts, and may measure the ancilla and
-        continue with a correction. Resource estimates report the catalysts and the expected
-        ancilla allocations as additional wires.
+        catalyst states once, and every rotation reuses them, including rotations in subroutines.
+        The catalysts return to their state after every use. Each catalyst is prepared with one
+        ``RY`` rotation, discretized with ``"mixed-fallback"`` at the same ``epsilon``, so the
+        preparation costs about one ``"mixed-fallback"`` rotation per catalyst. Its error counts
+        once, like the error of one rotation, however many rotations reuse the catalyst. At
+        ``epsilon=1e-6``, ``"single-catalyst"`` is therefore cheaper than ``"mixed-fallback"``
+        from two rotations on, and ``"catalysts"`` from about five, while it only beats
+        ``"single-catalyst"`` from about 80 rotations on. Each rotation runs a protocol of a few
+        steps, which apply gates to the target, a temporary ancilla qubit and the catalysts, and
+        may measure the ancilla and continue with a correction. Resource estimates report the
+        catalysts and the expected ancilla allocations as additional wires.
 
         The runtime compiles the protocols from tables of short catalytic gate sequences, which it
         builds on first use in about a second, and in a few seconds for ``epsilon`` below
