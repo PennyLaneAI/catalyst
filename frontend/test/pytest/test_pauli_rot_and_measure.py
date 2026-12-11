@@ -214,7 +214,8 @@ def test_pauli_measure_to_ppr_pauli_word_error():
 
     with pytest.raises(
         ValueError,
-        match=r"Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed.",
+        match=r"(Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed"
+        r"|contains characters that are not allowed)",
     ):
         test_pauli_measure_to_ppr_pauli_word_error_workflow()
 
