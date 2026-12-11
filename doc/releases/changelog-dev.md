@@ -90,7 +90,7 @@
   rotations reuse them, including rotations in subroutines and adjoint regions. The catalysts make
   extra phase gates cheap, and the runtime compiles each rotation into a short protocol of measured
   ancilla steps that meets `epsilon` on average over executions.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
 
   ```python
   from catalyst.passes import gridsynth
@@ -1375,7 +1375,7 @@
   `catalyst_b_minus` of the catalytic `gridsynth` methods, which `lower-pbc-init-ops` prepares as
   exact `RY` rotations. The `rt_rsdecomp` runtime library has new `rs_catalytic_*` functions that
   compile and step through the catalytic protocols.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
   now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
