@@ -1048,9 +1048,6 @@
   `ValueError`.
   [(#3379)](https://github.com/PennyLaneAI/catalyst/pull/3379)
 
-<h3>Deprecations 👋</h3>
-
-
 <h3>Bug fixes 🐛</h3>
 
 * Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
@@ -1699,6 +1696,7 @@ Ali Asadi,
 Astral Cai,
 Joey Carter,
 Yushao Chen,
+Isaac De Vlugt,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
@@ -1715,6 +1713,7 @@ Rylan Malarchick,
 Mehrdad Malekmohammadi,
 Allen Mathew,
 River McCubbin,
+Anton Naim Ibrahim,
 Mudit Pandey,
 Rahul,
 Haider Sajjad,
