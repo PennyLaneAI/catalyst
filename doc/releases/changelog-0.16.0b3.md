@@ -73,7 +73,7 @@
     operands.
 
   For more details on creating operators in PennyLane2, consult
-  :doc:`pennylane/development/add_operators`.
+  :doc:`pennylane2:development/adding_operators`.
 
   For example, :class:`~pennylane2.SumOfSlatersPrep` has `coefficients` as a dynamic argument,
   `indices` as a compilable argument, and five wire arguments (`wires`, `enumeration_wires`,
