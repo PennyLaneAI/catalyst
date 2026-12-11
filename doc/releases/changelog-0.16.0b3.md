@@ -8,6 +8,21 @@
 
 <h3>New features since last release</h3>
 
+* PennyLane now uses Catalyst and program capture by default. Features that were previously only
+  available with `capture=True` are now available by default.
+  [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
+
+  Prefer PennyLane APIs over the Catalyst-specific ones. For example:
+  - use `qp.qjit` instead of `catalyst.qjit`
+  - use `qp.cond`, `qp.for_loop` and `qp.while_loop` instead of `catalyst.cond`,
+    `catalyst.for_loop` and `catalyst.while_loop`
+  - use `qp.adjoint` and `qp.ctrl` instead of `catalyst.adjoint` and `catalyst.ctrl`
+  - use `qp.measure` instead of `catalyst.measure`
+  - use `qp.transform(pass_name="some_pass")` instead of `catalyst.passes.some_pass`
+
+  The legacy Catalyst frontend is still available with `@qjit(capture=False)`, but it is no longer
+  actively developed or maintained, and may be removed in a future release.
+
 * The new `pennylane.core.Operator2` can now be lowered to MLIR with program capture for operators
   without non-lowerable arguments. `Operator2` classes are now lowered to specialized operations
   where applicable, unlocking compilation and execution for these cases. `qp.specs` and the
@@ -107,7 +122,7 @@
     [(#2769)](https://github.com/PennyLaneAI/catalyst/pull/2769)
     [(#3110)](https://github.com/PennyLaneAI/catalyst/pull/3110)
 
-    With pathways 2 and 3, gates with static data only known at compile time can now be decomposed using the decomposition rule defined in PennyLane.
+    Gates with static data only known at compile time can now be decomposed using the decomposition rule defined in PennyLane.
     For example, this includes `quantum.paulirot`, with Pauli words being the static data.
     Note that decomposition rules that dynamically allocate work wires are not lowered (even when
     named in `fixed_decomps`), since `decompose-lowering` cannot handle them yet.
@@ -934,9 +949,6 @@
 * Captured operators now use PennyLane's `Operator` class, formerly named `Operator2`, while
   the legacy operation class is named `LegacyOperator`.
   [(#3524)](https://github.com/PennyLaneAI/catalyst/pull/3524)
-
-* We now have `capture=True` as the default mode for Catalyst `qjit`.
-  [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
 
 * Decomposition to the device's gateset is now applied by default with `capture=True`.
   This may introduce performance slowdowns or failures with cases that are not yet supported by the
