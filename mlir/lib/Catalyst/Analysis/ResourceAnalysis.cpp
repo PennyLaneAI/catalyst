@@ -31,6 +31,7 @@
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/Operation.h"
+#include "mlir/IR/SymbolTable.h"
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
@@ -111,17 +112,12 @@ static std::pair<unsigned, StringRef> getOpCtrlWorkWires(quantum::DecomposableOp
     return {numWorkWires, CTRL_WORK_WIRE_TYPE_BORROWED};
 }
 
-/// Returns the function in a caller-before callee order so that
-/// when callees are analyzed, information on the modifiers on their callsites
-/// is available.
-static SmallVector<func::FuncOp>
-orderFuncsByCallGraph(ModuleOp moduleOp, llvm::StringMap<unsigned> &recursiveFunctionGroups) {
+/// Populate `recursiveFunctionGroups` for SCCs that are self- or mutually recursive.
+static void computeRecursiveFunctionGroups(ModuleOp moduleOp,
+                                           llvm::StringMap<unsigned> &recursiveFunctionGroups) {
     const CallGraph callGraph(moduleOp);
     unsigned recursiveGroup = 0;
 
-    // Flatten SCCs bottom-up (callee SCCs first), then reverse for caller-before-callee.
-    // Order within a cyclic SCC is arbitrary either way.
-    SmallVector<func::FuncOp> ordered;
     for (auto sccIt = llvm::scc_begin(&callGraph); !sccIt.isAtEnd(); ++sccIt) {
         SmallVector<func::FuncOp> sccFuncs;
         bool hasSelfRecursiveCall = false;
@@ -159,11 +155,50 @@ orderFuncsByCallGraph(ModuleOp moduleOp, llvm::StringMap<unsigned> &recursiveFun
                 << "ResourceAnalysis encountered recursive call to '" << sccFuncs.front().getName()
                 << "'. Recursive calls are not flattened, so resource counts may be incomplete.";
         }
-        ordered.append(sccFuncs.begin(), sccFuncs.end());
     }
+}
 
-    std::reverse(ordered.begin(), ordered.end());
-    return ordered;
+/// Entry: `llvm.emit_c_interface`, else `quantum.kernel_entry_point`, else first public def.
+static func::FuncOp findEntryFunc(ModuleOp moduleOp) {
+    func::FuncOp emitCInterface;
+    func::FuncOp kernelEntry;
+    func::FuncOp firstPublic;
+
+    moduleOp.walk([&](func::FuncOp funcOp) {
+        if (funcOp.isDeclaration()) {
+            return;
+        }
+        if (!emitCInterface && funcOp->hasAttr("llvm.emit_c_interface")) {
+            emitCInterface = funcOp;
+        }
+        if (!kernelEntry && funcOp->hasAttr("quantum.kernel_entry_point")) {
+            kernelEntry = funcOp;
+        }
+        if (!firstPublic && !funcOp.isPrivate()) {
+            firstPublic = funcOp;
+        }
+    });
+
+    if (emitCInterface) {
+        return emitCInterface;
+    }
+    if (kernelEntry) {
+        return kernelEntry;
+    }
+    return firstPublic;
+}
+
+static void countEntryArgQubits(func::FuncOp funcOp, ResourceResult &result) {
+    for (auto argType : funcOp.getArgumentTypes()) {
+        if (isa<quantum::QubitType, qref::QubitType>(argType)) {
+            result.numArgQubits += 1;
+        }
+        if (auto qregType = dyn_cast<qref::QuregType>(argType)) {
+            if (qregType.isStatic()) {
+                result.numArgQubits += qregType.getSize().getInt();
+            }
+        }
+    }
 }
 
 //===----------------------------------------------------------------------===//
@@ -193,82 +228,17 @@ ResourceAnalysis::ResourceAnalysis(ModuleOp moduleOp,
 
     LLVM_DEBUG(dbgs() << "ResourceAnalysis: analyzing operation " << moduleOp->getName() << "\n");
 
-    // Declaration-only functions (e.g. runtime library functions) have no resources of
-    // their own, but get an empty entry so that calls to them can be resolved.
-    moduleOp.walk([&](func::FuncOp funcOp) {
-        if (funcOp.isDeclaration()) {
-            funcResults.try_emplace(funcOp.getName(), makeEmptyResult());
-        }
-    });
+    computeRecursiveFunctionGroups(moduleOp, recursiveFunctionGroups);
 
-    SmallVector<func::FuncOp> definedFuncOps =
-        orderFuncsByCallGraph(moduleOp, recursiveFunctionGroups);
-
-    // Reserve every user function with an empty result
-    // Add the original context so resource counts are always done for original function
-    for (auto funcOp : definedFuncOps) {
-        ResourceResult &result = funcResults[funcOp.getName()];
-        result = makeEmptyResult();
-        result.modifierContexts[{false, 0}] = funcOp.getName().str();
+    func::FuncOp entryFuncOp = findEntryFunc(moduleOp);
+    if (!entryFuncOp) {
+        return;
     }
 
-    // An entry function is tagged with `llvm.emit_c_interface`.
-    StringRef entryFunc;
-    for (auto funcOp : definedFuncOps) {
-        if (funcOp->hasAttr("llvm.emit_c_interface")) {
-            entryFunc = funcOp.getName();
-            break;
-        }
-    }
-
-    // Inside a quantum kernel (nested module), the entry function is tagged with
-    // `quantum.kernel_entry_point`.
-    if (entryFunc.empty()) {
-        for (auto funcOp : definedFuncOps) {
-            if (funcOp->hasAttr("quantum.kernel_entry_point")) {
-                entryFunc = funcOp.getName();
-                break;
-            }
-        }
-    }
-
-    // Fallback: use the first public definition as entry function, since passes may insert
-    // private helpers (e.g. gridsynth decomposition functions) at the start of the module.
-    if (entryFunc.empty()) {
-        for (auto funcOp : definedFuncOps) {
-            if (!funcOp.isPrivate()) {
-                entryFunc = funcOp.getName();
-                break;
-            }
-        }
-    }
-
-    entryFuncName = entryFunc.str();
-
-    for (auto funcOp : definedFuncOps) {
-        ResourceResult &result = funcResults[funcOp.getName()];
-        result.isQnode = funcOp->hasAttrOfType<UnitAttr>("quantum.node");
-
-        // Modifier contexts for this function were registered by earlier callers.
-        for (const auto &[ctx, modCtxName] : result.modifierContexts) {
-            for (auto &region : funcOp->getRegions()) {
-                analyzeRegion(region, funcResults[modCtxName], ctx.first, ctx.second);
-            }
-        }
-
-        if (funcOp.getName() == entryFunc) {
-            for (auto argType : funcOp.getArgumentTypes()) {
-                if (isa<quantum::QubitType, qref::QubitType>(argType)) {
-                    result.numArgQubits += 1;
-                }
-                if (auto qregType = dyn_cast<qref::QuregType>(argType)) {
-                    if (qregType.isStatic()) {
-                        result.numArgQubits += qregType.getSize().getInt();
-                    }
-                }
-            }
-        }
-    }
+    entryFuncName = entryFuncOp.getName().str();
+    std::string entrySlot =
+        analyzeFunc(entryFuncOp, /*isAdjoint=*/false, /*numControlQubits=*/0);
+    countEntryArgQubits(entryFuncOp, funcResults[entrySlot]);
 }
 
 ResourceAnalysis::ResourceAnalysis(func::FuncOp funcOp,
@@ -283,11 +253,6 @@ ResourceAnalysis::ResourceAnalysis(func::FuncOp funcOp,
         extensionAnalyses.push_back(std::move(extension));
     }
 
-    ResourceResult &result = funcResults[funcOp.getName()];
-    result = makeEmptyResult();
-    result.modifierContexts[{false, 0}] = funcOp.getName().str();
-    result.isQnode = funcOp->hasAttrOfType<UnitAttr>("quantum.node");
-
     // Single-function analysis has no module call graph, but must still stop
     // self-recursive modifier contexts from growing without bound.
     funcOp.walk([&](func::CallOp callOp) {
@@ -301,13 +266,8 @@ ResourceAnalysis::ResourceAnalysis(func::FuncOp funcOp,
             << "'. Recursive calls are not flattened, so resource counts may be incomplete.";
     }
 
-    // TODO: Additional handling for entrypoint functions
-
-    for (const auto &[ctx, modCtxName] : result.modifierContexts) {
-        for (auto &region : funcOp->getRegions()) {
-            analyzeRegion(region, funcResults[modCtxName], ctx.first, ctx.second);
-        }
-    }
+    entryFuncName = funcOp.getName().str();
+    analyzeFunc(funcOp, /*isAdjoint=*/false, /*numControlQubits=*/0);
 }
 
 std::string ResourceAnalysis::makeUniqueSyntheticName(StringRef prefix, int64_t &counter) {
@@ -323,8 +283,9 @@ std::string ResourceAnalysis::makeUniqueSyntheticName(StringRef prefix, int64_t 
 }
 
 std::string ResourceAnalysis::modifierContextFuncName(StringRef funcName, bool isAdjoint,
-                                                      unsigned numControlQubits) {
-    if (!isAdjoint && numControlQubits == 0) {
+                                                      unsigned numControlQubits,
+                                                      unsigned numWorkWires, bool isBorrowed) {
+    if (!isAdjoint && numControlQubits == 0 && numWorkWires == 0) {
         return funcName.str();
     }
 
@@ -333,10 +294,51 @@ std::string ResourceAnalysis::modifierContextFuncName(StringRef funcName, bool i
         name += std::to_string(numControlQubits);
         name += "C_";
     }
+    if (numWorkWires > 0) {
+        name += std::to_string(numWorkWires);
+        name += isBorrowed ? "Wb_" : "Wz_";
+    }
     if (isAdjoint) {
         name += "A_";
     }
     name += funcName;
+    return name;
+}
+
+std::string ResourceAnalysis::analyzeFunc(func::FuncOp funcOp, bool isAdjoint,
+                                          unsigned numControlQubits, unsigned numWorkWires,
+                                          bool isBorrowed) {
+    // Declarations (e.g. runtime libs) have no body: lazy-seed an empty slot and return.
+    // Modifiers do not matter — there is nothing to re-analyze under them.
+    if (funcOp.isDeclaration()) {
+        funcResults.try_emplace(funcOp.getName(), makeEmptyResult());
+        return funcOp.getName().str();
+    }
+
+    auto key =
+        std::tuple{funcOp.getName().str(), isAdjoint, numControlQubits, numWorkWires, isBorrowed};
+    if (auto it = modifierAnalysisNames.find(key); it != modifierAnalysisNames.end()) {
+        return it->second; // memo hit
+    }
+
+    std::string name = modifierContextFuncName(funcOp.getName(), isAdjoint, numControlQubits,
+                                               numWorkWires, isBorrowed);
+    if (funcResults.contains(name)) {
+        // Slot already taken (e.g. user function named `1C_foo`); uniquify.
+        name = makeUniqueSyntheticName(name, modifierContextCounter);
+    }
+
+    // Add to memoization map since we have a name now
+    modifierAnalysisNames.try_emplace(key, name);
+
+    ResourceResult &result = funcResults[name];
+    result = makeEmptyResult();
+    result.isQnode = funcOp->hasAttrOfType<UnitAttr>("quantum.node");
+
+    for (auto &region : funcOp->getRegions()) {
+        analyzeRegion(region, result, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
+    }
+
     return name;
 }
 
@@ -567,7 +569,7 @@ void ResourceAnalysis::analyzeRegion(Region &region, ResourceResult &result, boo
                 });
 
             if (needsCollection) {
-                collectOperation(&op, result, isAdjoint, numControlQubits);
+                collectOperation(&op, result, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
                 if (collectDetailedOperations) {
                     result.collectDetailedOperations = true;
                     collectDetailedOperation(&op, result, isAdjoint, numControlQubits, numWorkWires,
@@ -597,7 +599,8 @@ void ResourceAnalysis::analyzeRegion(Region &region, ResourceResult &result, boo
  * @param numWorkWires The number of work wires from enclosing ctrl regions.
  */
 void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, bool isAdjoint,
-                                        unsigned numControlQubits, unsigned numWorkWires) {
+                                        unsigned numControlQubits, unsigned numWorkWires,
+                                        bool isBorrowed) {
     // Collect extensions for the operation
     assert(result.extensions.size() == extensionAnalyses.size() &&
            "extension data/collector size mismatch");
@@ -654,54 +657,35 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
 
     // Function calls
     if (auto callOp = dyn_cast<func::CallOp>(op)) {
-        std::string modCtxName = callOp.getCallee().str();
+        StringRef calleeName = callOp.getCallee();
 
         // Calls within a recursive component remain visible in the counts, but
         // neither propagate modifiers nor expand callee resources. In particular,
         // a controlled self-call must not create 1C_foo, 2C_foo, ... indefinitely.
         if (auto caller = callOp->getParentOfType<func::FuncOp>()) {
             auto callerGroup = recursiveFunctionGroups.find(caller.getName());
-            auto calleeGroup = recursiveFunctionGroups.find(callOp.getCallee());
+            auto calleeGroup = recursiveFunctionGroups.find(calleeName);
             if (callerGroup != recursiveFunctionGroups.end() &&
                 calleeGroup != recursiveFunctionGroups.end() &&
                 callerGroup->second == calleeGroup->second) {
-                result.functionCalls[modCtxName] += 1;
-                result.unexpandedFunctionCalls.insert(modCtxName);
+                result.functionCalls[calleeName] += 1;
+                result.unexpandedFunctionCalls.insert(calleeName);
                 return;
             }
         }
 
-        // No modifiers: just count the function call
-        if (!isAdjoint && numControlQubits == 0) {
-            result.functionCalls[modCtxName] += 1;
+        auto callee =
+            SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(callOp, callOp.getCalleeAttr());
+        if (!callee) {
+            // Dangling callee name: no FuncOp for analyzeFunc to use.
+            funcResults.try_emplace(calleeName, makeEmptyResult());
+            result.functionCalls[calleeName] += 1;
             return;
         }
 
-        // With modifiers: count the function call under the modifier context name, and register the
-        // modifier context
-        if (auto calleeIt = funcResults.find(callOp.getCallee()); calleeIt != funcResults.end()) {
-            ResourceResult &calleeResult = calleeIt->second;
-            auto ctx = std::pair{isAdjoint, numControlQubits};
-
-            if (auto it = calleeResult.modifierContexts.find(ctx);
-                it != calleeResult.modifierContexts.end()) { // modifier context already exists
-                modCtxName = it->second;
-            } else { // modifier context does not exist, create a new one
-                std::string baseName =
-                    modifierContextFuncName(callOp.getCallee(), isAdjoint, numControlQubits);
-                if (!funcResults.contains(baseName)) { // No need to uniquify the name
-                    modCtxName = baseName;
-                } else { // Need to uniquify the name
-                    modCtxName = makeUniqueSyntheticName(baseName, modifierContextCounter);
-                }
-
-                calleeResult.modifierContexts.try_emplace(ctx, modCtxName);
-                funcResults.try_emplace(modCtxName, makeEmptyResult());
-            }
-
-            result.functionCalls[modCtxName] += 1;
-        }
-
+        std::string name =
+            analyzeFunc(callee, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
+        result.functionCalls[name] += 1;
         return;
     }
 

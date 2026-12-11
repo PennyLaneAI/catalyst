@@ -14,6 +14,9 @@
 
 #pragma once
 
+#include <map>
+#include <tuple>
+
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -34,10 +37,13 @@ class ResourceAnalysis {
     // Callable that constructs a ResourceAnalysisExtension collector for this run.
     using ExtensionProvider = std::function<std::unique_ptr<ResourceAnalysisExtension>()>;
 
-    // walk all func::FuncOps within the operation.
+    // DFS to obtain resource counts for module from entry func.
     explicit ResourceAnalysis(ModuleOp moduleOp,
                               ArrayRef<ExtensionProvider> extensionProviders = {},
                               bool collectDetailedOperations = false);
+
+    // DFS from a funcOp to obtain resource counts for the funcOp.
+    // Note: Does not detect mutual recursion.
     explicit ResourceAnalysis(func::FuncOp funcOp,
                               ArrayRef<ExtensionProvider> extensionProviders = {},
                               bool collectDetailedOperations = false);
@@ -87,6 +93,14 @@ class ResourceAnalysis {
     // if multiple modifier functions have name conflicts with module functions. Fix if possible.
     int64_t modifierContextCounter = 0;
 
+    // (bareFuncName, isAdjoint, numControlQubits, numWorkWires, isBorrowed) → slot name
+    // after uniquify. Needed so memoization still works when a synthetic name collides
+    // with an existing symbol.
+
+    // The slotname in turn corresponds to a ResourceResult in funcResults.
+    std::map<std::tuple<std::string, bool, unsigned, unsigned, bool>, std::string>
+        modifierAnalysisNames;
+
     // Collect the extension analyses logic
     llvm::SmallVector<std::unique_ptr<ResourceAnalysisExtension>> extensionAnalyses;
 
@@ -96,10 +110,16 @@ class ResourceAnalysis {
     // `prefix` + counter; advance counter until the name is free in `funcResults`
     std::string makeUniqueSyntheticName(llvm::StringRef prefix, int64_t &counter);
 
-    // Deterministic name for analyzing `funcName` under a modifier context:
-    // `foo`, `A_foo`, `2C_foo`, `2C_A_foo`.
+    // Deterministic name for analyzing `funcName` under a modifier context, e.g.
+    // `foo`, `A_foo`, `2C_foo`, `1C_2Wz_foo`, `1C_2Wb_A_foo`.
     std::string modifierContextFuncName(llvm::StringRef funcName, bool isAdjoint,
-                                        unsigned numControlQubits);
+                                        unsigned numControlQubits, unsigned numWorkWires = 0,
+                                        bool isBorrowed = false);
+
+    // Analyze `funcOp` under the given modifiers into a memoized funcResults slot.
+    // Returns the slot name (or a uniquified variant on collision).
+    std::string analyzeFunc(func::FuncOp funcOp, bool isAdjoint, unsigned numControlQubits,
+                            unsigned numWorkWires = 0, bool isBorrowed = false);
 
     // analyze a region and accumulate results
     void analyzeRegion(Region &region, ResourceResult &result, bool isAdjoint,
@@ -127,7 +147,8 @@ class ResourceAnalysis {
 
     // categorize and count a single operation
     void collectOperation(Operation *op, ResourceResult &result, bool isAdjoint,
-                          unsigned numControlQubits, unsigned numWorkWires = 0);
+                          unsigned numControlQubits, unsigned numWorkWires = 0,
+                          bool isBorrowed = false);
     void collectDetailedOperation(Operation *op, ResourceResult &result, bool isAdjoint,
                                   unsigned numControlQubits, unsigned numWorkWires = 0,
                                   bool isBorrowed = false) const;
