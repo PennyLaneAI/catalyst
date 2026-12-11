@@ -1,4 +1,4 @@
-# Release 0.16.0b3 (pre-release)
+# Release 0.16.0 (development release)
 
 .. note::
 
