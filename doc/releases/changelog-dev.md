@@ -91,7 +91,7 @@
   regions. The catalysts make extra phase gates cheap, and the runtime compiles each rotation into
   a short protocol of measured ancilla steps that meets `epsilon` on average over executions.
   [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3595)](https://github.com/PennyLaneAI/catalyst/pull/3595)
 
   ```python
   from catalyst.passes import gridsynth
