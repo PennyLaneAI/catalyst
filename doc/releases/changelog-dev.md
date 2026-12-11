@@ -920,6 +920,9 @@
 * Add `post-device-pipeline` to the `transform-sequence` when `qp.qjit(capture=True)`
   [(#3312)](https://github.com/PennyLaneAI/catalyst/pull/3312)
 
+* A `debug.instrumentation` session now shows time taken during link stage
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Breaking changes 💔</h3>
 
 * Catalyst no longer installs PennyLane or Lightning automatically. Use a compatible PennyLane
@@ -1340,6 +1343,9 @@
   after a session ends.
   [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
+* Fixed a bug where `instrument` decorator always assumed that it wraps a QJIT function.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
@@ -1667,6 +1673,15 @@
 
 * Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
   syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
+* Separated the linking stage from `QJIT.compile()`, giving the linking stage its own function `QJIT.link()`.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed linking step from `compiler.run_from_ir()` and created a new function `compiler.link()` to house the linker.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed `self.compile_options.link` flag since compiling and linking are done separately now. Also added a QJIT attribute to store the output path of the compile stage.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
 <h3>Documentation 📝</h3>
 

@@ -486,7 +486,7 @@ class Compiler:
     # pylint: disable=too-many-branches
     @debug_logger
     def run_from_ir(self, ir: str, module_name: str, workspace: Directory):
-        """Compile a shared object from a textual IR (MLIR or LLVM).
+        """Compile an IR or object file from a textual IR (MLIR or LLVM). Linking is done seperately.
 
         Args:
             ir (str): Textual IR to be compiled
@@ -494,15 +494,12 @@ class Compiler:
             workspace (Directory): directory that holds output files and/or debug dumps.
 
         Returns:
-            str: Absolute path to shared library (or IR / object file depending on compile options).
+            str: Absolute path to the output IR / object file depending on compile options).
         """
         assert isinstance(
             workspace, Directory
         ), f"Compiler expects a Directory type, got {type(workspace)}."
         assert workspace.is_dir(), f"Compiler expects an existing directory, got {workspace}."
-
-        if self.options.link:
-            assert self.options.compiler_tool in ("all", "llc"), "linking requires an object file"
 
         if self.options.verbose:
             print(f"[LIB] Running compiler driver in {workspace}", file=self.options.logfile)
@@ -539,9 +536,21 @@ class Compiler:
                     f"catalyst failed with error code {e.returncode}: {e.stderr}"
                 ) from e
 
-        if self.options.link:
-            output_filename = LinkerDriver.run(output_filename, options=self.options)
+        return str(pathlib.Path(output_filename).absolute())
 
+    @debug_logger
+    def link(self, file_path: str):
+        """Link an IR/object file into a shared library.
+
+        Args:
+            file_path (str): path to the IR/object file to link
+
+        Returns:
+            str: Absolute path to the shared library.
+        """
+
+        assert self.options.compiler_tool in ("all", "llc"), "linking requires an object file"
+        output_filename = LinkerDriver.run(file_path, options=self.options)
         return str(pathlib.Path(output_filename).absolute())
 
     def has_xdsl_passes_in_transform_modules(self, mlir_module):
@@ -686,7 +695,7 @@ class Compiler:
 
     @debug_logger
     def run(self, mlir_module, *args, **kwargs):
-        """Compile an MLIR module to a shared object.
+        """Compile an MLIR module to an IR or object file. Linking is done seperately.
 
         .. note::
 
@@ -697,7 +706,7 @@ class Compiler:
             mlir_module: The MLIR module to be compiled
 
         Returns:
-            str: Absolute path to shared library (or IR / object file depending on compile options).
+            str: Absolute path to output IR / object file depending on compile options.
         """
         using_python_compiler = self.is_using_python_compiler(mlir_module)
         workspace = args[0] if args else kwargs.get("workspace")
