@@ -1625,7 +1625,7 @@
   rounding, which was then rejected by the ``catalyst.estimated_probability`` verifier.
   [(#3328)](https://github.com/PennyLaneAI/catalyst/pull/3328)
 
-* :func:`~pennylane2.analyze` no longer fails on programs compiled with the `gridsynth` pass, and no
+* `ResourceAnalysis` no longer fails on programs compiled with the `gridsynth` pass, and no
   longer counts an extra wire per decomposed rotation. The pass also reports an error for controlled
   `RZ` and `PhaseShift` gates instead of crashing.
   [(#3308)](https://github.com/PennyLaneAI/catalyst/pull/3308)
