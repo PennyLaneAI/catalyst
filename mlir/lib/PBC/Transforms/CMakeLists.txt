@@ -11,6 +11,8 @@ file(GLOB SRC
     commute_ppr.cpp
     MergePPRIntoPPM.cpp
     merge_ppr_into_ppm.cpp
+    PushSingleQubitCliffords.cpp
+    push_single_qubit_cliffords.cpp
     decompose_non_clifford_ppr.cpp
     DecomposeNonCliffordPPR.cpp
     decompose_clifford_ppr.cpp

@@ -108,6 +108,46 @@ def MergePPRIntoPPMPass : Pass<"merge-ppr-ppm"> {
     let options = [MaxPauliSizeOption];
 }
 
+def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
+    let summary = "Move single-qubit Clifford PPRs towards the end of the circuit.";
+    let description = [{
+        Pushes each unconditional single-qubit Clifford PPR `C`, i.e. a `pbc.ppr` on one qubit
+        with a rotation of π/2 (a Pauli) or π/4, past the next operation `G` on its qubit, by
+        applying `G C = C (C^† G C)`. Since `C^† P C` is again a signed Pauli for every Pauli
+        `P`, `C` passes every PPR, arbitrary-angle PPR, PPM and multiplexed PPM unchanged. Only the
+        Pauli letter of `G` on the qubit of `C` changes, and a negative sign flips the rotation
+        angle of a PPR or the sign of a PPM. In particular, the supports of all operations are
+        preserved and `C` remains a single-qubit Clifford.
+
+        `C` also passes `scf.for`, `scf.while`, `scf.if` and `scf.index_switch` operations that
+        thread its qubit as a value. The operations on the qubit inside the regions are
+        conjugated, which is valid for any number of loop iterations.
+
+        Single-qubit Cliffords `D` left at the end of the body `V` of an `scf.for` loop with a
+        static trip count `n` are moved out of the loop as `D^n` if `D` commutes with the
+        operations of `V` on its qubit, since then `(D V)^n = D^n V^n`. Otherwise they stay at the
+        end of the body, as loops are never unrolled.
+
+        Adjacent single-qubit Clifford PPRs on the same qubit are fused into the shortest
+        equivalent sequence of at most two PPRs, if that is shorter, with a `quantum.gphase`
+        for the global phase.
+
+        A Clifford stops at an operation it cannot pass, such as a gate that is not a PBC
+        operation, or the end of the block. If its qubit is then only read by terminal
+        measurement processes or discarded, the Clifford is removed: Pauli observables `P` in
+        expectation values and variances are replaced by `C^† P C`, negating expectation values
+        if needed, and computational basis probabilities, samples and counts are unchanged if `C`
+        is diagonal. Discarding means deallocating the qubit, or inserting it into a register
+        that is only deallocated.
+    }];
+
+    let dependentDialects = [
+        "catalyst::pbc::PBCDialect",
+        "catalyst::quantum::QuantumDialect",
+        "arith::ArithDialect",
+    ];
+}
+
 def DecomposeNonCliffordPPRPass : Pass<"decompose-non-clifford-ppr"> {
     let summary = "Decompose non-Clifford PPRotation operations to set of Pauli Product Measurement operations.";
 
