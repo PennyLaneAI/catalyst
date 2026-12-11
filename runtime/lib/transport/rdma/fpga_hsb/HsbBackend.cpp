@@ -21,8 +21,16 @@
 //   pacer=off|hw        hw: the PL pacer issues every round (HsbControllerSession.hpp)
 //   pacer_freq, pacer_cnt, pacer_depth, pacer_span, pacer_seed, pacer_trace, pacer_trace_out,
 //   pacer_table         as the hwhs backend's keys of the same name
+//   stream=0|1          1: run_paced() streams HSB's data_gen instead (StreamCfg)
+//   stream_seconds=<s>  run_paced() stops the stream after this long; 0 (default): it returns at
+//                       once and the stream runs until stop()
+//   stream_gbps=<g>     what the source offers (default 0: as fast as it goes)
+//   stream_pages=<n>    128 B pages per packet (default 8)
+//   stream_pattern=counter|prbs
+//                       what data_gen sends: a 16-bit counter (default) or PRBS values
 
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -39,6 +47,21 @@ namespace cp = catalyst::transport::common::configparser;
 std::uint64_t number(const std::string &config, const char *key, std::uint64_t dflt) {
     const auto v = cp::find(config, key);
     return v ? cp::parse_u64(*v, key) : dflt;
+}
+
+// `key` as a real number, `dflt` when absent.
+double real(const std::string &config, const char *key, double dflt) {
+    const auto v = cp::find(config, key);
+    if (!v) {
+        return dflt;
+    }
+    const std::string text{*v};
+    char *end = nullptr;
+    const double d = std::strtod(text.c_str(), &end);
+    if (text.empty() || *end != '\0') {
+        throw std::runtime_error(std::string(key) + ": '" + text + "' is not a number");
+    }
+    return d;
 }
 
 catalyst::transport::ControllerSession *make_hsb_controller(const std::string &config) {
@@ -60,10 +83,21 @@ catalyst::transport::ControllerSession *make_hsb_controller(const std::string &c
     pacer.trace_out = std::string{cp::find(config, "pacer_trace_out").value_or("")};
     pacer.table_path = std::string{cp::find(config, "pacer_table").value_or("")};
 
+    catalyst::transport::hsb::StreamCfg stream;
+    stream.enable = number(config, "stream", 0) != 0;
+    stream.seconds = real(config, "stream_seconds", 0.0);
+    stream.gbps = real(config, "stream_gbps", 0.0);
+    stream.pages = static_cast<std::uint32_t>(number(config, "stream_pages", 8));
+    const std::string pattern{cp::find(config, "stream_pattern").value_or("counter")};
+    if (pattern != "counter" && pattern != "prbs") {
+        throw std::runtime_error("unknown stream_pattern '" + pattern + "' (want counter|prbs)");
+    }
+    stream.prbs = pattern == "prbs";
+
     const auto mode = catalyst::transport::common::frame::geometry_from_config(config).mode;
     return new catalyst::transport::hsb::HsbControllerSession(
         number(config, "reply_to_us", 1'000'000), pacer, mode,
-        number(config, "frame_payload", catalyst::transport::common::PAYLOAD_DATA_BYTES));
+        number(config, "frame_payload", catalyst::transport::common::PAYLOAD_DATA_BYTES), stream);
 }
 
 } // namespace

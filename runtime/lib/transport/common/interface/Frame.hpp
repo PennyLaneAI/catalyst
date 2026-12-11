@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string_view>
 
 #include "ConfigParser.hpp"
@@ -127,7 +128,8 @@ constexpr std::size_t capacity(Mode mode, std::size_t bytes) {
 struct RingGeometry {
     Mode mode = Mode::BL16;
     std::uint32_t slots = 256;                  // a power of two; config key frame_slots
-    std::uint32_t stride = sizeof(PayloadSlot); // a power of two, >= 64
+    std::uint32_t stride = sizeof(PayloadSlot); // a power of two, >= 64; a stream's frame size
+    bool stream = false; // a one-way stream: each slot takes a whole frame of raw bytes, no reply
 
     FRAME_HOST_DEVICE constexpr std::size_t region_bytes() const {
         return std::size_t{slots} * stride;
@@ -188,6 +190,26 @@ inline RingGeometry geometry_from_config(std::string_view config) {
     }
     TP_CHECK(!signaled(ring.mode) || ring.slots <= IMM_SLOTS,
              "config: a CUQR ring has at most %u slots, not %u", IMM_SLOTS, ring.slots);
+    return ring;
+}
+
+/// The ring a one-way stream asks for with `stream=<frame bytes>`, a multiple of 64 up to 1 GiB:
+/// one frame per slot, in `frame_slots` slots (256 by default), with no frame layout and no reply.
+/// Empty when the config does not ask for a stream. A link that takes streams calls this.
+inline std::optional<RingGeometry> stream_from_config(std::string_view config) {
+    const auto bytes = configparser::find(config, "stream");
+    if (!bytes) {
+        return std::nullopt;
+    }
+    const std::uint64_t n = configparser::parse_u64(*bytes, "stream");
+    TP_CHECK(n != 0 && n % MIN_STRIDE == 0 && n <= (std::uint64_t{1} << 30),
+             "config: 'stream' is the frame size, a multiple of %zu B up to 1 GiB, not %llu",
+             MIN_STRIDE, static_cast<unsigned long long>(n));
+    TP_CHECK(!configparser::find(config, "frame"),
+             "config: a stream's frames have no layout, so 'frame' does not apply");
+    RingGeometry ring = geometry_from_config(config);
+    ring.stride = static_cast<std::uint32_t>(n);
+    ring.stream = true;
     return ring;
 }
 
