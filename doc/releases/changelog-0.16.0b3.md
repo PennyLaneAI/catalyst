@@ -336,7 +336,7 @@
   ```
 
 * You can now dynamically prepare magic T states inside captured Catalyst workflows using
-  ``qp.allocate(state="magic-T")`` and ``qp.allocate(state="magic-T-adj")``, which makes it
+  ``qp.allocate(1, state="magic-T")`` and ``qp.allocate(1, state="magic-T-adj")``, which makes it
   easier to compile FTQC-style routines that need T-state ancillas on the fly (for example
   TemporaryAND) with ``qjit(capture=True)``.
   [(#3029)](https://github.com/PennyLaneAI/catalyst/pull/3029)
@@ -345,7 +345,7 @@
   @qjit(capture=True)
   @qnode(dev)
   def circuit():
-      qb = qp.allocate(state="magic-T")
+      qb = qp.allocate(1, state="magic-T")
       # ... use qb in your circuit ...
       qp.deallocate(qb)
   ```
@@ -530,6 +530,7 @@
               ctrl_len=0
               op=Hadamard
               params_len=0
+              pcphase_dim=None
               qubits_len=1
             ] c
             e:AbstractQbit() = qextract b 1:i64[]
@@ -538,6 +539,7 @@
               ctrl_len=0
               op=Hadamard
               params_len=0
+              pcphase_dim=None
               qubits_len=1
             ]
   ...
