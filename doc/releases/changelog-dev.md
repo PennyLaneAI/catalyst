@@ -40,6 +40,29 @@
   [(#3532)](https://github.com/PennyLaneAI/catalyst/pull/3532)
   [(#3533)](https://github.com/PennyLaneAI/catalyst/pull/3533)
 
+* Mid-circuit feed-forward can now be handed to the device as data, with
+  `mcm_method="device"` under `qjit(capture=True)`, on a device that lists `"device"` among its
+  qjit `supported_mcm_methods`. The program runs once for all shots.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
+
+  - The new `delegate-feedforward` pass makes measurements return `!quantum.res` result handles,
+    turns conditions on them into `quantum.predicated` regions and `quantum.result.*` ops, and
+    marks the program with `quantum.delegate`.
+  - The program checks at load that the device provides the new "Delegated" extension table
+    (`DeviceExtensions.h`).
+  - `null.qubit` provides it.
+
+* PBC decompositions can record the rotation each gadget implements, and the compiler can check it.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
+
+  - `ppr_to_ppm` and `ppm_compilation` take `emit_gadgets=True`, which wraps each decomposed
+    rotation in a `pbc.gadget` region.
+  - The new `verify_pbc_gadgets` pass runs each gadget on a Choi state, along every measurement
+    outcome. It marks the gadget `verified` or `mismatch`, and with `strict=True` it fails on a
+    mismatch.
+  - Gadgets reach a device with the new "Gadget" extension as brackets that carry the source
+    rotation and the verdict.
+
 * A new coprocessor function called `catalyst_onnx_coprocessor` has been added, which runs an
   ONNX model on the CPU or a GPU through onnxruntime, and is built with the transport runtime.
   PennyLane's
@@ -222,6 +245,12 @@
   [(#3303)](https://github.com/PennyLaneAI/catalyst/pull/3303)
 
 <h3>Improvements 🛠</h3>
+
+* Postselection on a Pauli product measurement, such as `qp.pauli_measure(postselect=1)`, now
+  reaches the device instead of failing to compile. `to-ppr` and `merge-ppr-ppm` keep it on
+  `pbc.ppm`, and `__catalyst__qis__PauliMeasure` takes it as a new argument. A device with the
+  "Delegated" extension table applies it; on any other device, the measurement fails at run time.
+  [(#3464)](https://github.com/PennyLaneAI/catalyst/pull/3464)
 
 * When `qjit` is directly applied to a `QNode`, its `static_argnums` and `static_argnames` are now
   propagated to the `QNode` as `static_argnums`.

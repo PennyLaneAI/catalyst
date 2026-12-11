@@ -573,7 +573,7 @@ func.func @measure(%q : !quantum.bit) -> !quantum.bit {
 
 // -----
 
-// CHECK-DAG: llvm.func @__catalyst__qis__PauliMeasure(!llvm.ptr, i1 {llvm.zeroext}, !llvm.ptr, i1 {llvm.zeroext}, i1 {llvm.zeroext}, i64, ...) -> !llvm.ptr
+// CHECK-DAG: llvm.func @__catalyst__qis__PauliMeasure(!llvm.ptr, i1 {llvm.zeroext}, !llvm.ptr, i1 {llvm.zeroext}, i1 {llvm.zeroext}, i32, i64, ...) -> !llvm.ptr
 // CHECK-DAG: llvm.mlir.global internal constant @pauli_word_IXYZ("IXYZ\00")
 
 // CHECK-LABEL: llvm.func @pauli_measurement
@@ -584,8 +584,9 @@ func.func @pauli_measurement(%q0: !quantum.bit, %q1: !quantum.bit,
   // CHECK: [[WORD:%.+]] = llvm.getelementptr inbounds
   // CHECK: [[FALSE:%.+]] = llvm.mlir.constant(false) : i1
   // CHECK: [[TRUE:%.+]] = llvm.mlir.constant(true) : i1
+  // CHECK: [[NOPOST:%.+]] = llvm.mlir.constant(-1 : i32) : i32
   // CHECK: [[COUNT:%.+]] = llvm.mlir.constant(4 : i64) : i64
-  // CHECK: [[PTR:%.+]] = llvm.call @__catalyst__qis__PauliMeasure([[WORD]], [[FALSE]], [[WORD]], [[FALSE]], [[TRUE]], [[COUNT]], %arg0, %arg1, %arg2, %arg3)
+  // CHECK: [[PTR:%.+]] = llvm.call @__catalyst__qis__PauliMeasure([[WORD]], [[FALSE]], [[WORD]], [[FALSE]], [[TRUE]], [[NOPOST]], [[COUNT]], %arg0, %arg1, %arg2, %arg3)
   // CHECK: [[M:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
   %m, %out:4 = quantum.measurement "PauliMeasure"() qubits(%q0, %q1, %q2, %q3)
       static_data = {pauli_word = "IXYZ", postselect = none}
@@ -601,7 +602,7 @@ func.func @pauli_measurement(%q0: !quantum.bit, %q1: !quantum.bit,
 
 // -----
 
-// CHECK-DAG: llvm.func @__catalyst__qis__PauliMeasure(!llvm.ptr, i1 {llvm.zeroext}, !llvm.ptr, i1 {llvm.zeroext}, i1 {llvm.zeroext}, i64, ...) -> !llvm.ptr
+// CHECK-DAG: llvm.func @__catalyst__qis__PauliMeasure(!llvm.ptr, i1 {llvm.zeroext}, !llvm.ptr, i1 {llvm.zeroext}, i1 {llvm.zeroext}, i32, i64, ...) -> !llvm.ptr
 // CHECK-DAG: llvm.mlir.global internal constant @pauli_word_Z("Z\00")
 
 // CHECK-LABEL: llvm.func @discarded_measurement_result
@@ -625,10 +626,21 @@ func.func @other_measurement(%q: !quantum.bit) -> (i1, !quantum.bit) {
 
 // -----
 
+// CHECK-LABEL: llvm.func @postselection
 func.func @postselection(%q: !quantum.bit) -> (i1, !quantum.bit) {
-  // expected-error @+1 {{failed to legalize operation 'quantum.measurement'}}
+  // CHECK: [[POST:%.+]] = llvm.mlir.constant(0 : i32) : i32
+  // CHECK: llvm.call @__catalyst__qis__PauliMeasure({{.*}}, [[POST]], {{%.+}}, %arg0)
   %m, %out = quantum.measurement "PauliMeasure"() qubits(%q)
       static_data = {pauli_word = "Z", postselect = 0 : i64} : (i1, !quantum.bit)
+  return %m, %out : i1, !quantum.bit
+}
+
+// -----
+
+func.func @invalid_postselection(%q: !quantum.bit) -> (i1, !quantum.bit) {
+  // expected-error @+1 {{failed to legalize operation 'quantum.measurement'}}
+  %m, %out = quantum.measurement "PauliMeasure"() qubits(%q)
+      static_data = {pauli_word = "Z", postselect = 2 : i64} : (i1, !quantum.bit)
   return %m, %out : i1, !quantum.bit
 }
 
