@@ -23,7 +23,9 @@
 #include <tuple>
 #include <vector>
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -34,17 +36,21 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Types.h"
 #include "mlir/IR/Value.h"
 
 #include "Catalyst/IR/CatalystDialect.h"
 #include "Catalyst/Utils/EnsureFunctionDeclaration.h"
 #include "PBC/IR/PBCOps.h"
+#include "QRef/IR/QRefOps.h"
 #include "Quantum/IR/QuantumOps.h"
 #include "Quantum/Transforms/Patterns.h"
 
 using namespace mlir;
 using namespace catalyst::quantum;
+namespace pbc = catalyst::pbc;
+namespace qref = catalyst::qref;
 
 namespace {
 
@@ -808,6 +814,278 @@ struct DecomposePPRArbitraryOpPattern
     }
 };
 
+// --- Catalytic synthesis
+// --------------------------------------------------------------------------
+
+// Gates of catalytic protocols, the runtime's `GATES` in
+// runtime/lib/RSDecompRuntime/CatalyticLibrary.hpp, in order. Qubit indices: 0 the target, 1 the
+// scratch qubit, 2 to 4 the catalysts Gamma_3, B+ and B-. Protocols with Gamma_3 only use the
+// first 18 gates.
+struct CatalyticGate {
+    StringRef name;
+    bool adjoint;
+    int q0;
+    int q1; // target of a CY, -1 otherwise
+};
+constexpr CatalyticGate catalyticGates[] = {
+    {"T", false, 0, -1},        {"T", true, 0, -1},         {"S", false, 0, -1},
+    {"S", true, 0, -1},         {"PauliZ", false, 0, -1},   {"Hadamard", false, 1, -1},
+    {"S", false, 1, -1},        {"S", true, 1, -1},         {"T", false, 1, -1},
+    {"T", true, 1, -1},         {"PauliX", false, 1, -1},   {"PauliZ", false, 1, -1},
+    {"CY", false, 0, 1},        {"CY", false, 0, 2},        {"CY", false, 1, 2},
+    {"Hadamard", false, 2, -1}, {"T", false, 2, -1},        {"T", true, 2, -1},
+    {"CY", false, 0, 3},        {"CY", false, 0, 4},        {"CY", false, 1, 3},
+    {"CY", false, 1, 4},        {"Hadamard", false, 3, -1}, {"S", false, 3, -1},
+    {"S", true, 3, -1},         {"T", false, 3, -1},        {"T", true, 3, -1},
+    {"Hadamard", false, 4, -1}, {"S", false, 4, -1},        {"S", true, 4, -1},
+    {"T", false, 4, -1},        {"T", true, 4, -1},
+};
+constexpr int64_t catalyticTCases[] = {0, 1, 8, 9, 16, 17, 25, 26, 30, 31};
+
+/**
+ * @brief Statistics of the protocols returned by the runtime, used as resource-analysis hints.
+ *
+ * Fitted over 40 uniformly random angles per epsilon, for epsilon in [1e-10, 1e-3]. `step` holds
+ * the gates per protocol step: the linear fits of the T and other gates per rotation, divided by
+ * the expected number of steps per rotation, `steps`. `measuredShare` is the share of the steps
+ * that measure the scratch qubit.
+ */
+struct CatalyticStatistics {
+    SequenceStatistics step;
+    double steps;
+    double measuredShare;
+};
+constexpr double singleCatalystCaseFrequencies[] = {0.0292, 0.0038, 0.0093, 0.0000, 0.0097, 0.3106,
+                                                    0.1980, 0.0655, 0.4224, 0.0206, 0.0043, 0.0741,
+                                                    0.0889, 0.0194, 0.1403, 0.0799, 0.2464, 0.2776};
+constexpr double catalystsCaseFrequencies[] = {
+    0.0306, 0.0037, 0.0162, 0.0000, 0.0129, 0.2595, 0.1683, 0.0529, 0.3194, 0.0123, 0.0030,
+    0.0714, 0.0917, 0.0186, 0.0824, 0.0505, 0.1603, 0.1549, 0.0042, 0.0065, 0.0246, 0.0263,
+    0.0401, 0.0144, 0.0113, 0.0860, 0.0662, 0.0411, 0.0022, 0.0020, 0.0721, 0.0944};
+static_assert(std::size(singleCatalystCaseFrequencies) == 18);
+static_assert(std::size(catalystsCaseFrequencies) == std::size(catalyticGates));
+constexpr CatalyticStatistics singleCatalystStatistics{
+    {0.2392, -0.2555, 0.6518, 2.0305, singleCatalystCaseFrequencies}, 1.4409, 0.7156};
+constexpr CatalyticStatistics catalystsStatistics{
+    {0.2298, -0.1443, 0.6778, 0.3983, catalystsCaseFrequencies}, 1.3462, 0.6892};
+
+int numCatalysts(GridsynthMethod method) { return method == GridsynthMethod::Catalysts ? 3 : 1; }
+
+/**
+ * @brief Apply one catalytic gate to qubit references, as a custom gate or as PPRs.
+ *
+ * The PPR forms differ from the gates by global phases, which the runtime includes in the phase
+ * it returns for the PPR basis.
+ */
+void applyCatalyticGate(OpBuilder &builder, Location loc, const CatalyticGate &gate,
+                        ArrayRef<Value> qubits, bool pprBasis) {
+    Value q0 = qubits[gate.q0];
+    if (!pprBasis) {
+        SmallVector<Value> targets = {q0};
+        if (gate.q1 >= 0) {
+            targets.push_back(qubits[gate.q1]);
+        }
+        qref::CustomOp::create(builder, loc, /*params=*/ValueRange{}, targets, gate.name,
+                               gate.adjoint, /*ctrl_qubits=*/ValueRange{},
+                               /*ctrl_values=*/ValueRange{});
+        return;
+    }
+    auto ppr = [&](ArrayRef<StringRef> pauli, int8_t kind, ValueRange targets) {
+        auto kindAttr = builder.getIntegerAttr(builder.getIntegerType(8, /*isSigned=*/true), kind);
+        pbc::RefPPRotationOp::create(builder, loc, builder.getStrArrayAttr(pauli), kindAttr,
+                                     targets, Value());
+    };
+    const int8_t sign = gate.adjoint ? -1 : 1;
+    if (gate.name == "T") {
+        ppr(zPauli, 8 * sign, q0);
+    } else if (gate.name == "S") {
+        ppr(zPauli, 4 * sign, q0);
+    } else if (gate.name == "PauliZ") {
+        ppr(zPauli, 2, q0);
+    } else if (gate.name == "PauliX") {
+        ppr(xPauli, 2, q0);
+    } else if (gate.name == "Hadamard") {
+        ppr(zPauli, 4, q0);
+        ppr(xPauli, 4, q0);
+        ppr(zPauli, 4, q0);
+    } else {
+        // CY = (Z ⊗ Y)π/4 · (Z ⊗ 1)−π/4 · (1 ⊗ Y)−π/4, as in `applyCY`.
+        Value q1 = qubits[gate.q1];
+        ppr(zyPauli, 4, ValueRange{q0, q1});
+        ppr(zPauli, -4, q0);
+        ppr(yPauli, -4, q1);
+    }
+}
+
+/**
+ * @brief Get or create the catalytic decomposition function in reference semantics,
+ * (target, angle, catalysts...) -> ().
+ *
+ * It runs the protocol the runtime compiles for RZ(angle): starting at node 0, each iteration
+ * draws a sample selecting one of the node's steps, applies its gates to the target, a fresh
+ * scratch qubit and the catalysts, measures the scratch if the step does, and continues with the
+ * node of the outcome until the runtime returns -1. The global phases of the steps are applied at
+ * the end.
+ */
+func::FuncOp getOrCreateCatalyticFunc(ModuleOp module, PatternRewriter &builder, double epsilon,
+                                      bool pprBasis, GridsynthMethod method) {
+    std::string funcName = method == GridsynthMethod::Catalysts
+                               ? "__catalyst_decompose_RZ_catalysts"
+                               : "__catalyst_decompose_RZ_single_catalyst";
+    if (pprBasis) {
+        funcName += "_ppr_basis";
+    }
+    if (auto func = module.lookupSymbol<func::FuncOp>(funcName)) {
+        return func;
+    }
+    Type bitType = qref::QubitType::get(builder.getContext());
+    Type f64Type = builder.getF64Type();
+    Type i64Type = builder.getI64Type();
+    Type i1Type = builder.getI1Type();
+    Type indexType = builder.getIndexType();
+    const int cats = numCatalysts(method);
+
+    SmallVector<Type> argTypes = {bitType, f64Type};
+    argTypes.append(cats, bitType);
+    OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointToStart(module.getBody());
+    Location loc = module.getLoc();
+    auto func = func::FuncOp::create(builder, loc, funcName, builder.getFunctionType(argTypes, {}));
+    func.setPrivate();
+    Block *entry = func.addEntryBlock();
+    builder.setInsertionPointToStart(entry);
+
+    // The runtime functions of runtime/lib/RSDecompRuntime/CatalyticSynth.hpp.
+    auto declare = [&](StringRef name, ArrayRef<Type> inputs, ArrayRef<Type> results) {
+        return catalyst::ensureFunctionDeclaration<func::FuncOp>(
+            builder, func, name, builder.getFunctionType(inputs, results));
+    };
+    auto memrefType = MemRefType::get({ShapedType::kDynamic}, indexType);
+    SmallVector<Type> stepArgs = {f64Type, f64Type, i64Type, i64Type, f64Type};
+    auto getSize = declare("rs_catalytic_get_size", stepArgs, {indexType});
+    SmallVector<Type> gatesArgs = {memrefType};
+    gatesArgs.append(stepArgs.begin(), stepArgs.end());
+    auto getGates = declare("rs_catalytic_get_gates", gatesArgs, {});
+    auto getPhase = declare("rs_catalytic_get_phase",
+                            {f64Type, f64Type, i64Type, i1Type, i64Type, f64Type}, {f64Type});
+    auto measures = declare("rs_catalytic_measures", stepArgs, {i64Type});
+    SmallVector<Type> nextArgs(stepArgs);
+    nextArgs.push_back(i1Type);
+    auto next = declare("rs_catalytic_next", nextArgs, {i64Type});
+    auto random = declare("__catalyst__rt__random_double", {}, {f64Type});
+
+    Value target = entry->getArgument(0);
+    Value angle = entry->getArgument(1);
+    SmallVector<Value> catalysts(entry->getArguments().drop_front(2));
+    Value epsVal = arith::ConstantOp::create(builder, loc, builder.getF64FloatAttr(epsilon));
+    Value variant = arith::ConstantOp::create(builder, loc, builder.getI64IntegerAttr(cats));
+    Value pprVal = arith::ConstantOp::create(builder, loc, builder.getBoolAttr(pprBasis));
+    Value zeroI64 = arith::ConstantOp::create(builder, loc, builder.getI64IntegerAttr(0));
+    Value zeroF64 = arith::ConstantOp::create(builder, loc, builder.getF64FloatAttr(0.0));
+
+    const CatalyticStatistics &stats =
+        method == GridsynthMethod::Catalysts ? catalystsStatistics : singleCatalystStatistics;
+    auto whileOp = scf::WhileOp::create(builder, loc, TypeRange{i64Type, f64Type},
+                                        ValueRange{zeroI64, zeroF64});
+    whileOp->setAttr(catalyst::EstimatedIterationsAttrName, builder.getF64FloatAttr(stats.steps));
+    {
+        Block *before =
+            builder.createBlock(&whileOp.getBefore(), {}, {i64Type, f64Type}, {loc, loc});
+        builder.setInsertionPointToStart(before);
+        Value running = arith::CmpIOp::create(builder, loc, arith::CmpIPredicate::sge,
+                                              before->getArgument(0), zeroI64);
+        scf::ConditionOp::create(builder, loc, running, before->getArguments());
+    }
+    {
+        Block *after = builder.createBlock(&whileOp.getAfter(), {}, {i64Type, f64Type}, {loc, loc});
+        builder.setInsertionPointToStart(after);
+        Value node = after->getArgument(0);
+        Value phase = after->getArgument(1);
+        Value sample = func::CallOp::create(builder, loc, random, ValueRange{})->getResult(0);
+        SmallVector<Value> args = {angle, epsVal, variant, node, sample};
+        Value numGates = func::CallOp::create(builder, loc, getSize, args)->getResult(0);
+        Value gates = memref::AllocOp::create(builder, loc, memrefType, numGates);
+        SmallVector<Value> gatesCallArgs = {gates};
+        gatesCallArgs.append(args.begin(), args.end());
+        func::CallOp::create(builder, loc, getGates, gatesCallArgs);
+        Value stepPhase =
+            func::CallOp::create(builder, loc, getPhase,
+                                 ValueRange{angle, epsVal, variant, pprVal, node, sample})
+                ->getResult(0);
+
+        Value scratch = qref::AllocQubitOp::create(builder, loc);
+        SmallVector<Value> qubits = {target, scratch};
+        qubits.append(catalysts.begin(), catalysts.end());
+
+        Value c0 = arith::ConstantIndexOp::create(builder, loc, 0);
+        Value c1 = arith::ConstantIndexOp::create(builder, loc, 1);
+        auto forOp = scf::ForOp::create(builder, loc, c0, numGates, c1);
+        {
+            OpBuilder::InsertionGuard loopGuard(builder);
+            builder.setInsertionPointToStart(forOp.getBody());
+            Value gate =
+                memref::LoadOp::create(builder, loc, gates, ValueRange{forOp.getInductionVar()});
+            const auto numCases = static_cast<int64_t>(stats.step.caseFrequencies.size());
+            auto switchOp = scf::IndexSwitchOp::create(
+                builder, loc, TypeRange{}, gate,
+                builder.getDenseI64ArrayAttr(llvm::to_vector(llvm::seq<int64_t>(0, numCases))),
+                numCases);
+            for (int64_t i = 0; i < numCases; i++) {
+                builder.createBlock(&switchOp.getCaseRegions()[i]);
+                applyCatalyticGate(builder, loc, catalyticGates[i], qubits, pprBasis);
+                scf::YieldOp::create(builder, loc);
+            }
+            builder.createBlock(&switchOp.getDefaultRegion());
+            scf::YieldOp::create(builder, loc);
+            setResourceHints(builder, forOp, switchOp, stats.step, catalyticTCases, epsilon);
+        }
+        memref::DeallocOp::create(builder, loc, gates);
+
+        Value measuresVal = func::CallOp::create(builder, loc, measures, args)->getResult(0);
+        Value doMeasure =
+            arith::CmpIOp::create(builder, loc, arith::CmpIPredicate::ne, measuresVal, zeroI64);
+        auto ifOp = scf::IfOp::create(builder, loc, TypeRange{i1Type}, doMeasure,
+                                      /*addThenBlock=*/true, /*addElseBlock=*/true);
+        ifOp->setAttr(catalyst::EstimatedProbabilityAttrName,
+                      builder.getF64FloatAttr(stats.measuredShare));
+        {
+            OpBuilder::InsertionGuard ifGuard(builder);
+            builder.setInsertionPointToStart(ifOp.thenBlock());
+            Value outcome;
+            if (pprBasis) {
+                outcome = pbc::RefPPMeasurementOp::create(builder, loc, i1Type,
+                                                          builder.getStrArrayAttr(zPauli),
+                                                          UnitAttr(), ValueRange{scratch})
+                              .getMres();
+            } else {
+                outcome =
+                    qref::MeasureOp::create(builder, loc, i1Type, scratch, IntegerAttr()).getMres();
+            }
+            scf::YieldOp::create(builder, loc, outcome);
+            builder.setInsertionPointToStart(ifOp.elseBlock());
+            Value noOutcome = arith::ConstantOp::create(builder, loc, builder.getBoolAttr(false));
+            scf::YieldOp::create(builder, loc, noOutcome);
+        }
+        // A measured scratch is disentangled, so it is released without a reset.
+        qref::DeallocQubitOp::create(builder, loc, scratch);
+
+        SmallVector<Value> nextCallArgs(args);
+        nextCallArgs.push_back(ifOp.getResult(0));
+        Value nextNode = func::CallOp::create(builder, loc, next, nextCallArgs)->getResult(0);
+        Value newPhase = arith::AddFOp::create(builder, loc, phase, stepPhase);
+        scf::YieldOp::create(builder, loc, ValueRange{nextNode, newPhase});
+    }
+    builder.setInsertionPointAfter(whileOp);
+    qref::GlobalPhaseOp::create(builder, loc, whileOp.getResult(1), UnitAttr(), ValueRange{},
+                                ValueRange{});
+    func::ReturnOp::create(builder, loc);
+    return func;
+}
+
+bool isRotation(qref::CustomOp op) {
+    return op.getGateName() == "RZ" || op.getGateName() == "PhaseShift";
+}
+
 } // anonymous namespace
 
 namespace catalyst {
@@ -817,6 +1095,155 @@ void populateGridsynthPatterns(RewritePatternSet &patterns, double epsilon, bool
                                GridsynthMethod method) {
     patterns.add<DecomposeCustomOpPattern>(patterns.getContext(), epsilon, pprBasis, method);
     patterns.add<DecomposePPRArbitraryOpPattern>(patterns.getContext(), epsilon, pprBasis, method);
+}
+
+bool isCatalyticGridsynthMethod(GridsynthMethod method) {
+    return method == GridsynthMethod::Catalysts || method == GridsynthMethod::SingleCatalyst;
+}
+
+LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprBasis,
+                                      GridsynthMethod method) {
+    MLIRContext *ctx = module.getContext();
+    PatternRewriter builder(ctx);
+
+    // Functions with rotations, directly or through the functions they call.
+    llvm::SetVector<func::FuncOp> withRotations;
+    bool controlled = false;
+    module.walk([&](qref::CustomOp op) {
+        if (!isRotation(op)) {
+            return;
+        }
+        if (!op.getCtrlQubits().empty()) {
+            op.emitError("Unsupported controlled gate for gridsynth. Only single-qubit RZ and "
+                         "PhaseShift gates can be discretized.");
+            controlled = true;
+            return;
+        }
+        withRotations.insert(op->getParentOfType<func::FuncOp>());
+    });
+    if (controlled) {
+        return failure();
+    }
+    if (withRotations.empty()) {
+        return success();
+    }
+    SymbolTableCollection symbolTables;
+    for (bool changed = true; changed;) {
+        changed = false;
+        module.walk([&](func::CallOp call) {
+            auto callee =
+                symbolTables.lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr());
+            auto caller = call->getParentOfType<func::FuncOp>();
+            if (callee && caller && withRotations.contains(callee) &&
+                !withRotations.contains(caller)) {
+                withRotations.insert(caller);
+                changed = true;
+            }
+        });
+    }
+
+    const int cats = numCatalysts(method);
+    const pbc::LogicalInitKind kinds[3] = {pbc::LogicalInitKind::catalyst_gamma3,
+                                           pbc::LogicalInitKind::catalyst_b_plus,
+                                           pbc::LogicalInitKind::catalyst_b_minus};
+    Type bitType = qref::QubitType::get(ctx);
+
+    // The catalysts of each function: fabricated once in a qnode, arguments of a subroutine.
+    llvm::DenseMap<func::FuncOp, SmallVector<Value>> catalystsOf;
+    for (func::FuncOp func : withRotations) {
+        if (func.isExternal()) {
+            continue;
+        }
+        Block &entry = func.getBody().front();
+        SmallVector<Value> catalysts;
+        if (func->hasAttr("quantum.node")) {
+            // After the device is initialized, and released before the device is.
+            builder.setInsertionPointToStart(&entry);
+            for (Operation &op : entry) {
+                if (isa<DeviceInitOp>(op)) {
+                    builder.setInsertionPointAfter(&op);
+                }
+            }
+            for (int i = 0; i < cats; i++) {
+                catalysts.push_back(pbc::RefFabricateOp::create(builder, func.getLoc(),
+                                                                TypeRange{bitType}, kinds[i])
+                                        .getOutQubits()[0]);
+            }
+            // Released before the terminal measurements, which act on the device's qubits.
+            Operation *release = entry.getTerminator();
+            for (Operation &op : entry) {
+                if (isa<qref::ComputationalBasisOp, qref::NamedObsOp, qref::HermitianOp,
+                        TerminalMeasurement, DeviceReleaseOp>(op)) {
+                    release = &op;
+                    break;
+                }
+            }
+            builder.setInsertionPoint(release);
+            for (Value catalyst : catalysts) {
+                qref::DeallocQubitOp::create(builder, func.getLoc(), catalyst);
+            }
+        } else {
+            const unsigned first = func.getNumArguments();
+            for (int i = 0; i < cats; i++) {
+                if (failed(func.insertArgument(first + i, bitType, {}, func.getLoc()))) {
+                    return failure();
+                }
+                catalysts.push_back(func.getArgument(first + i));
+            }
+        }
+        catalystsOf[func] = std::move(catalysts);
+    }
+
+    // Pass the catalysts to the subroutines that need them.
+    SmallVector<func::CallOp> calls;
+    module.walk([&](func::CallOp call) { calls.push_back(call); });
+    for (func::CallOp call : calls) {
+        auto callee =
+            symbolTables.lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr());
+        if (!callee || !withRotations.contains(callee) || callee->hasAttr("quantum.node") ||
+            callee.isExternal()) {
+            continue;
+        }
+        auto caller = call->getParentOfType<func::FuncOp>();
+        SmallVector<Value> operands(call.getOperands());
+        llvm::append_range(operands, catalystsOf[caller]);
+        builder.setInsertionPoint(call);
+        auto newCall = func::CallOp::create(builder, call.getLoc(), callee, operands);
+        call->replaceAllUsesWith(newCall.getResults());
+        call->erase();
+    }
+
+    // Replace the rotations by calls to the decomposition function.
+    func::FuncOp decomposition =
+        getOrCreateCatalyticFunc(module, builder, epsilon, pprBasis, method);
+    SmallVector<qref::CustomOp> rotations;
+    module.walk([&](qref::CustomOp op) {
+        if (isRotation(op) && op->getParentOfType<func::FuncOp>() != decomposition) {
+            rotations.push_back(op);
+        }
+    });
+    for (qref::CustomOp op : rotations) {
+        auto func = op->getParentOfType<func::FuncOp>();
+        Location loc = op.getLoc();
+        builder.setInsertionPoint(op);
+        Value angle = op.getParams()[0];
+        // RZ(theta)^dagger = RZ(-theta) and PhaseShift(phi)^dagger = PhaseShift(-phi).
+        if (op.getAdjoint()) {
+            angle = arith::NegFOp::create(builder, loc, angle);
+        }
+        SmallVector<Value> operands = {op.getQubits()[0], angle};
+        llvm::append_range(operands, catalystsOf[func]);
+        func::CallOp::create(builder, loc, decomposition, operands);
+        if (op.getGateName() == "PhaseShift") {
+            // PhaseShift(phi) = RZ(phi) * GlobalPhase(-phi/2)
+            Value half = arith::ConstantOp::create(builder, loc, builder.getF64FloatAttr(-0.5));
+            Value phase = arith::MulFOp::create(builder, loc, angle, half);
+            qref::GlobalPhaseOp::create(builder, loc, phase, UnitAttr(), ValueRange{},
+                                        ValueRange{});
+        }
+        op.erase();
+    }
+    return success();
 }
 
 } // namespace quantum

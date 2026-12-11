@@ -38,6 +38,11 @@ void populateAdjointLoweringPatterns(mlir::RewritePatternSet &);
 void populateCtrlLoweringPatterns(mlir::RewritePatternSet &);
 void populateGridsynthPatterns(mlir::RewritePatternSet &patterns, double epsilon, bool pprBasis,
                                GridsynthMethod method);
+// Discretize the RZ and PhaseShift gates of a module in reference semantics with catalytic
+// synthesis, allocating the catalysts once per qnode and passing them to subroutines.
+mlir::LogicalResult applyCatalyticGridsynth(mlir::ModuleOp module, double epsilon, bool pprBasis,
+                                            GridsynthMethod method);
+bool isCatalyticGridsynthMethod(GridsynthMethod method);
 void populateQIRConversionPatterns(mlir::TypeConverter &, mlir::RewritePatternSet &, bool);
 void populateCancelInversesPatterns(mlir::RewritePatternSet &);
 void populateMergeRotationsPatterns(mlir::RewritePatternSet &);

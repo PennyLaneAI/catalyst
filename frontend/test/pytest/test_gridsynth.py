@@ -160,7 +160,9 @@ def test_gridsynth_specs(ppr_basis):
     assert 2.5 * np.log2(1 / eps) < t_per_rotation < 3.5 * np.log2(1 / eps)
 
 
-@pytest.mark.parametrize("method", ["deterministic", "mixed", "mixed-fallback"])
+@pytest.mark.parametrize(
+    "method", ["deterministic", "mixed", "mixed-fallback", "catalysts", "single-catalyst"]
+)
 @pytest.mark.parametrize("ppr_basis", [False, True])
 # Within the epsilon ranges that the resource hints are fitted on.
 @pytest.mark.parametrize("eps", [1e-4, 1e-6])
@@ -184,12 +186,19 @@ def test_gridsynth_analyze_matches_runtime(eps, ppr_basis, method):
     estimated = qp.analyze(circuit, level=1)(angles).resources
     executed = qp.track(circuit, level="device")(angles)[1].resources
 
-    estimated_t = estimated.quantum_operations["PPR-pi/8-w1" if ppr_basis else "T"]
+    def t_count(ops, names):
+        return sum(ops.get(name, 0) for name in names)
+
     # The device reports the PPR exp(-i pi/8 P) as PauliRot(pi/4).
-    executed_t = executed.quantum_operations["PauliRot-pi/4-w1" if ppr_basis else "T"]
-    # Device-level measurements return 0, so mixed-fallback's fallbacks, which add about 3% to the
-    # estimate, never execute.
-    rel = 0.08 if method == "mixed-fallback" else 0.05
+    estimated_t = t_count(
+        estimated.quantum_operations, ["PPR-pi/8-w1"] if ppr_basis else ["T", "Adjoint(T)"]
+    )
+    executed_t = t_count(
+        executed.quantum_operations, ["PauliRot-pi/4-w1"] if ppr_basis else ["T", "Adjoint(T)"]
+    )
+    # Device-level measurements return 0, so the fallbacks and corrections after failed ancilla
+    # measurements, which add a few percent to the estimate, never execute.
+    rel = 0.05 if method in ("deterministic", "mixed") else 0.08
     assert estimated_t == pytest.approx(executed_t, rel=rel)
 
 
@@ -366,11 +375,13 @@ def test_mixed_gridsynth_samples_per_shot(method, mcm_method):
 
 def test_invalid_method():
     """Test that an unknown synthesis method raises an error."""
-    with pytest.raises(ValueError, match="method must be 'deterministic', 'mixed' or"):
+    with pytest.raises(ValueError, match="method must be one of"):
         gridsynth(method="rus")
 
 
-@pytest.mark.parametrize("method", ["deterministic", "mixed", "mixed-fallback"])
+@pytest.mark.parametrize(
+    "method", ["deterministic", "mixed", "mixed-fallback", "catalysts", "single-catalyst"]
+)
 @pytest.mark.parametrize("epsilon", [float("nan"), float("inf"), 0.0, -1e-4])
 def test_invalid_epsilon(epsilon, method):
     """Test that a non-positive or non-finite epsilon raises an error before compilation, instead
@@ -471,3 +482,108 @@ def test_error_for_unsupported_epsilon(method):
     qjitted_circuit = qp.qjit(gridsynth(circuit, epsilon=1e-16, method=method), capture=True)
     with pytest.raises(RuntimeError, match="the smallest supported epsilon is 1e-15"):
         qjitted_circuit(0.5)
+
+
+@pytest.mark.parametrize("method, num_catalysts", [("catalysts", 3), ("single-catalyst", 1)])
+@pytest.mark.parametrize("ppr_basis", [False, True])
+def test_catalytic_gridsynth_specs(method, num_catalysts, ppr_basis):
+    """Test that specs counts the catalysts once per qnode, and roughly half the T gates of the
+    mixed fallback method per rotation."""
+
+    def analyze(method):
+        @qp.qjit(capture=True, target="mlir")
+        @gridsynth(epsilon=1e-6, ppr_basis=ppr_basis, method=method)
+        @qp.qnode(qp.device("null.qubit", wires=2))
+        def circuit(x: float):
+            qp.RZ(x, 0)
+            qp.RZ(x, 1)
+            return qp.expval(qp.Z(0))
+
+        return qp.analyze(circuit, level=1)(0.5).resources
+
+    resources = analyze(method)
+    ops = resources.quantum_operations
+    assert ops["pbc.fabricate"] == num_catalysts
+
+    def t_count(ops):
+        if ppr_basis:
+            return ops["PPR-pi/8-w1"]
+        return ops.get("T", 0) + ops.get("Adjoint(T)", 0)
+
+    assert t_count(ops) < 0.6 * t_count(analyze("mixed-fallback").quantum_operations)
+    # Every scratch allocation of the expected protocol steps counts as a wire, as for the mixed
+    # fallback method, on top of the two wires and the catalysts.
+    assert resources.num_wires > 2 + num_catalysts
+
+
+@pytest.mark.parametrize("method", ["catalysts", "single-catalyst"])
+@pytest.mark.parametrize("ppr_basis", [False, True])
+@pytest.mark.xfail(reason="catalytic methods introduce quantum.measure", strict=False)
+def test_catalytic_gridsynth_average_state(method, ppr_basis):
+    """Test that the state averaged over executions, which sample their protocol branches, is
+    close to the exact state, with rotations in a loop, a subroutine and an adjoint region. The
+    catalysts are shared by all rotations. A wrong global phase of a branch would show as an error
+    of the order of its probability in the averaged amplitudes."""
+    eps = 1e-3
+    runs = 300
+    dev = qp.device("lightning.qubit", wires=2)
+
+    def subroutine(x):
+        qp.RZ(x, 1)
+        qp.CNOT([1, 0])
+
+    @qp.qnode(dev)
+    def circuit(x: float):
+        qp.Hadamard(0)
+        qp.Hadamard(1)
+        for i in range(2):
+            qp.RZ(x * (i + 1), 0)
+        subroutine(0.5 * x)
+        qp.adjoint(qp.PhaseShift(x, 1))
+        return qp.state()
+
+    expected = circuit(1.1)
+    catalytic_circuit = gridsynth(circuit, epsilon=eps, ppr_basis=ppr_basis, method=method)
+    qjitted_circuit = qp.qjit(catalytic_circuit, capture=True)
+    average = np.mean([qjitted_circuit(1.1) for _ in range(runs)], axis=0)
+    # Each rotation has diamond-norm error at most 2 eps; single branches deviate by about
+    # sqrt(eps), so the average is accurate to about sqrt(eps / runs).
+    assert np.linalg.norm(average - expected) < 0.02
+
+
+def test_catalytic_gridsynth_ctrl_error():
+    """Test that rotations inside control regions raise an error with the catalytic methods."""
+    dev = qp.device("lightning.qubit", wires=2)
+
+    def rotation(x):
+        qp.RZ(x, 0)
+
+    @qp.qnode(dev)
+    def circuit(x: float):
+        qp.ctrl(rotation, control=1)(x)
+        return qp.state()
+
+    with pytest.raises(CompileError, match="Unsupported controlled gate for gridsynth"):
+        qp.qjit(
+            gridsynth(circuit, epsilon=1e-6, method="catalysts"),
+            capture=True,
+            collect_decomp_rules=False,
+            skip_preprocess=True,
+        )(0.7)
+
+
+@pytest.mark.parametrize("method", ["catalysts", "single-catalyst"])
+def test_catalytic_gridsynth_below_supported_epsilon(method):
+    """Test that the catalytic methods use the mixed fallback method below an epsilon of 1e-12."""
+
+    def analyze(method):
+        @qp.qjit(capture=True, target="mlir")
+        @gridsynth(epsilon=1e-13, method=method)
+        @qp.qnode(qp.device("null.qubit", wires=1))
+        def circuit(x: float):
+            qp.RZ(x, 0)
+            return qp.expval(qp.Z(0))
+
+        return qp.analyze(circuit, level=1)(0.5).resources.quantum_operations
+
+    assert analyze(method) == analyze("mixed-fallback")

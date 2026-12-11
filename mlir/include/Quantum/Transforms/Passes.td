@@ -23,6 +23,8 @@ def GridsynthMethod : I32EnumAttr<"GridsynthMethod", "Synthesis method of the gr
         I32EnumAttrCase<"Deterministic", 0, "deterministic">,
         I32EnumAttrCase<"Mixed", 1, "mixed">,
         I32EnumAttrCase<"MixedFallback", 2, "mixed-fallback">,
+        I32EnumAttrCase<"Catalysts", 3, "catalysts">,
+        I32EnumAttrCase<"SingleCatalyst", 4, "single-catalyst">,
     ]> {
     let cppNamespace = "catalyst::quantum";
     let genSpecializedAttr = 0;
@@ -164,6 +166,16 @@ def GridsynthPass : Pass<"gridsynth"> {
         With `method=mixed-fallback`, each rotation allocates an ancilla qubit, measures it and
         releases it, and applies the fallback sequence inside an `scf.if` on the measurement
         result.
+
+        With `method=catalysts` and `method=single-catalyst`, rotations use the catalytic mixed
+        fallback protocols of arXiv:2612.13839. Each qnode fabricates the catalyst states once
+        (`pbc.fabricate`: Gamma_3, B+ and B-, or Gamma_3 only) and passes them to every rotation,
+        including those in subroutines, which gain catalyst arguments. Each rotation runs an
+        `scf.while` loop over the steps of its protocol, which the runtime compiles at execution
+        time: a step applies gates to the target, a scratch qubit and the catalysts, and may
+        measure the scratch. Modifier regions are lowered first, and the module is converted to
+        reference semantics and back to thread the catalysts. Below an epsilon of 1e-12, these
+        methods use the `mixed-fallback` lowering.
     }];
 
     let options = [Option<
@@ -183,20 +195,33 @@ def GridsynthPass : Pass<"gridsynth"> {
         /*CLI name=*/"method",
         /*Type=*/"::catalyst::quantum::GridsynthMethod",
         /*Default=*/"::catalyst::quantum::GridsynthMethod::Deterministic",
-        /*Description=*/desc="Synthesis method. 'mixed' and 'mixed-fallback' are cheaper but match the accuracy of 'deterministic' only on average over samples.",
+        /*Description=*/desc="Synthesis method. All but 'deterministic' are cheaper but match the accuracy of 'deterministic' only on average over samples.",
         /*Additional flags=*/additionalFlags=[{::llvm::cl::values(
             clEnumValN(::catalyst::quantum::GridsynthMethod::Deterministic, "deterministic",
                        "A single Ross-Selinger sequence per rotation."),
             clEnumValN(::catalyst::quantum::GridsynthMethod::Mixed, "mixed",
                        "A probabilistic mixture of Ross-Selinger sequences for under- and over-rotations."),
             clEnumValN(::catalyst::quantum::GridsynthMethod::MixedFallback, "mixed-fallback",
-                       "A probabilistic mixture of projective rotations on an ancilla, with a mixed fallback on failure.")
+                       "A probabilistic mixture of projective rotations on an ancilla, with a mixed fallback on failure."),
+            clEnumValN(::catalyst::quantum::GridsynthMethod::Catalysts, "catalysts",
+                       "Catalytic mixed fallback with the Gamma_3, B+ and B- catalysts (arXiv:2612.13839)."),
+            clEnumValN(::catalyst::quantum::GridsynthMethod::SingleCatalyst, "single-catalyst",
+                       "Catalytic mixed fallback with the Gamma_3 catalyst (arXiv:2612.13839).")
         )}]>,];
 
         let dependentDialects = [
         "memref::MemRefDialect",
         "scf::SCFDialect",
+        "arith::ArithDialect",
+        "func::FuncDialect",
         "catalyst::pbc::PBCDialect",
+        "catalyst::qref::QRefDialect",
+        // Nested pipeline of the catalytic methods: modifiers lowering and semantics conversions.
+        "catalyst::CatalystDialect",
+        "index::IndexDialect",
+        "tensor::TensorDialect",
+        "complex::ComplexDialect",
+        "math::MathDialect",
     ];
 }
 
