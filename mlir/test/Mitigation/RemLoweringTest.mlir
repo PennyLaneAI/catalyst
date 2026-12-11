@@ -16,10 +16,10 @@
 
 // ===================================================================
 // runCalibration(true) on a ProbsMP callee: the pass must keep the
-// original func.call, then emit two cloned quantum.device / quantum.alloc /
-// quantum.compbasis / quantum.probs blocks. The all-ones clone is
-// distinguished from the all-zeroes one by per-qubit PauliX gates inserted
-// before the compbasis observation.
+// original func.call, then call two qnode functions with cloned
+// quantum.device / quantum.alloc / quantum.compbasis / quantum.probs blocks.
+// The all-ones clone is distinguished from the all-zeroes one by per-qubit
+// PauliX gates inserted before the compbasis observation.
 // ===================================================================
 
 func.func @probsCircuit() -> tensor<4xf64> attributes {qnode} {
@@ -46,21 +46,29 @@ func.func @remProbsCalibrate() -> (tensor<4xf64>, tensor<4xf64>, tensor<4xf64>) 
 }
 
 // CHECK-LABEL: func.func @remProbsCalibrate
-// CHECK:       call @probsCircuit() : () -> tensor<4xf64>
+// CHECK:       [[CIRCUIT_RES:%.+]] = call @probsCircuit() : () -> tensor<4xf64>
+// CHECK-NEXT:  [[ZEROS_RES:%.+]] = call @probsCircuit.rem_zeros() : () -> tensor<4xf64>
+// CHECK-NEXT:  [[ONES_RES:%.+]] = call @probsCircuit.rem_ones() : () -> tensor<4xf64>
+// CHECK-NEXT:  return [[CIRCUIT_RES]], [[ZEROS_RES]], [[ONES_RES]]
+// CHECK-LABEL: func.func @probsCircuit.rem_zeros() -> tensor<4xf64> attributes {qnode}
 // CHECK:       quantum.device shots({{.*}}) ["rtd_lightning.so", "LightningQubit", "{}"]
 // CHECK:       quantum.alloc(%{{.*}}) : !quantum.reg
+// CHECK-NOT:   quantum.custom
 // CHECK:       quantum.compbasis
-// CHECK:       quantum.probs {{.*}} : tensor<4xf64>
+// CHECK:       [[ZEROS:%.+]] = quantum.probs {{.*}} : tensor<4xf64>
 // CHECK:       quantum.device_release
+// CHECK:       return [[ZEROS]] : tensor<4xf64>
+// CHECK-LABEL: func.func @probsCircuit.rem_ones() -> tensor<4xf64> attributes {qnode}
 // CHECK:       quantum.device shots({{.*}}) ["rtd_lightning.so", "LightningQubit", "{}"]
 // CHECK:       quantum.alloc(%{{.*}}) : !quantum.reg
 // CHECK:       quantum.custom "PauliX"
 // CHECK:       quantum.custom "PauliX"
 // CHECK:       [[ONES_REG:%.+]] = quantum.insert
 // CHECK:       quantum.compbasis
-// CHECK:       quantum.probs {{.*}} : tensor<4xf64>
+// CHECK:       [[ONES:%.+]] = quantum.probs {{.*}} : tensor<4xf64>
 // CHECK:       quantum.dealloc [[ONES_REG]]
 // CHECK:       quantum.device_release
+// CHECK:       return [[ONES]] : tensor<4xf64>
 
 // -----
 
@@ -95,9 +103,16 @@ func.func @remCountsCalibrate() -> (tensor<4xf64>, tensor<4xi64>, tensor<4xi64>,
 
 // CHECK-LABEL: func.func @remCountsCalibrate
 // CHECK:       call @countsCircuit() : () -> (tensor<4xf64>, tensor<4xi64>)
-// CHECK:       quantum.counts {{.*}} : tensor<4xf64>, tensor<4xi64>
+// CHECK-NEXT:  call @countsCircuit.rem_zeros() : () -> tensor<4xi64>
+// CHECK-NEXT:  call @countsCircuit.rem_ones() : () -> tensor<4xi64>
+// CHECK-LABEL: func.func @countsCircuit.rem_zeros() -> tensor<4xi64> attributes {qnode}
+// CHECK-NOT:   quantum.custom
+// CHECK:       %{{.+}}, [[ZEROS:%.+]] = quantum.counts {{.*}} : tensor<4xf64>, tensor<4xi64>
+// CHECK:       return [[ZEROS]] : tensor<4xi64>
+// CHECK-LABEL: func.func @countsCircuit.rem_ones() -> tensor<4xi64> attributes {qnode}
 // CHECK:       quantum.custom "PauliX"
-// CHECK:       quantum.counts {{.*}} : tensor<4xf64>, tensor<4xi64>
+// CHECK:       %{{.+}}, [[ONES:%.+]] = quantum.counts {{.*}} : tensor<4xf64>, tensor<4xi64>
+// CHECK:       return [[ONES]] : tensor<4xi64>
 
 // -----
 
@@ -132,7 +147,12 @@ func.func @remSampleCalibrate() -> (tensor<200x2xf64>, tensor<200x2xf64>, tensor
 
 // CHECK-LABEL: func.func @remSampleCalibrate
 // CHECK:       call @sampleCircuit() : () -> tensor<200x2xf64>
+// CHECK-NEXT:  call @sampleCircuit.rem_zeros() : () -> tensor<200x2xf64>
+// CHECK-NEXT:  call @sampleCircuit.rem_ones() : () -> tensor<200x2xf64>
+// CHECK-LABEL: func.func @sampleCircuit.rem_zeros() -> tensor<200x2xf64> attributes {qnode}
+// CHECK-NOT:   quantum.custom
 // CHECK:       quantum.sample {{.*}} : tensor<200x2xf64>
+// CHECK-LABEL: func.func @sampleCircuit.rem_ones() -> tensor<200x2xf64> attributes {qnode}
 // CHECK:       quantum.custom "PauliX"
 // CHECK:       quantum.sample {{.*}} : tensor<200x2xf64>
 
@@ -169,11 +189,50 @@ func.func @remSubsetSampleCalibrate() -> (tensor<200x1xi64>, tensor<200x2xf64>, 
 
 // CHECK-LABEL: func.func @remSubsetSampleCalibrate
 // CHECK:       call @subsetSampleCircuit() : () -> tensor<200x1xi64>
+// CHECK-NEXT:  call @subsetSampleCircuit.rem_zeros() : () -> tensor<200x2xf64>
+// CHECK-NEXT:  call @subsetSampleCircuit.rem_ones() : () -> tensor<200x2xf64>
+// CHECK-LABEL: func.func @subsetSampleCircuit.rem_zeros() -> tensor<200x2xf64> attributes {qnode}
 // CHECK:       [[REG:%.+]] = quantum.alloc(%{{.*}}) : !quantum.reg
 // CHECK-NEXT:  [[OBS:%.+]] = quantum.compbasis qreg [[REG]]
 // CHECK-NEXT:  [[SAMPLES:%.+]] = quantum.sample [[OBS]] : tensor<200x2xf64>
 // CHECK-NEXT:  quantum.dealloc [[REG]]
-// CHECK:       return {{.*}}[[SAMPLES]],
+// CHECK-NEXT:  quantum.device_release
+// CHECK-NEXT:  return [[SAMPLES]] : tensor<200x2xf64>
+
+// -----
+
+// ===================================================================
+// Two rem ops on the same callee share its calibration circuits, which
+// take over the callee's attributes.
+// ===================================================================
+
+func.func @sharedCircuit() -> tensor<4xf64> attributes {diff_method = "parameter-shift", llvm.linkage = #llvm.linkage<internal>, qnode} {
+    %shots = arith.constant 0 : i64
+    quantum.device shots(%shots) ["rtd_lightning.so", "LightningQubit", "{}"]
+    %r = quantum.alloc(2) : !quantum.reg
+    %obs = quantum.compbasis qreg %r : !quantum.obs
+    %probs = quantum.probs %obs : tensor<4xf64>
+    quantum.dealloc %r : !quantum.reg
+    quantum.device_release
+    func.return %probs : tensor<4xf64>
+}
+
+func.func @remSharedCalibration() -> (tensor<4xf64>, tensor<4xf64>) {
+    %a:3 = mitigation.rem @sharedCircuit() runCalibration(true) {resultSegmentSizes = array<i32: 1, 1, 1>} : () -> (tensor<4xf64>, tensor<4xf64>, tensor<4xf64>)
+    %b:3 = mitigation.rem @sharedCircuit() runCalibration(true) {resultSegmentSizes = array<i32: 1, 1, 1>} : () -> (tensor<4xf64>, tensor<4xf64>, tensor<4xf64>)
+    func.return %a#1, %b#2 : tensor<4xf64>, tensor<4xf64>
+}
+
+// CHECK-LABEL: func.func @remSharedCalibration
+// CHECK:       call @sharedCircuit()
+// CHECK-NEXT:  call @sharedCircuit.rem_zeros()
+// CHECK-NEXT:  call @sharedCircuit.rem_ones()
+// CHECK-NEXT:  call @sharedCircuit()
+// CHECK-NEXT:  call @sharedCircuit.rem_zeros()
+// CHECK-NEXT:  call @sharedCircuit.rem_ones()
+// CHECK-LABEL: func.func @sharedCircuit.rem_zeros() -> tensor<4xf64> attributes {diff_method = "parameter-shift", llvm.linkage = #llvm.linkage<internal>, qnode}
+// CHECK-LABEL: func.func @sharedCircuit.rem_ones() -> tensor<4xf64> attributes {diff_method = "parameter-shift", llvm.linkage = #llvm.linkage<internal>, qnode}
+// CHECK-NOT:   func.func @sharedCircuit.rem_
 
 // -----
 
@@ -205,6 +264,8 @@ func.func @remProbsPassthrough() -> tensor<4xf64> {
 
 // CHECK-LABEL: func.func @remProbsPassthrough
 // CHECK:       call @passthroughCircuit() : () -> tensor<4xf64>
+// CHECK-NOT:   call
+// CHECK-NOT:   @passthroughCircuit.rem_
 // CHECK-NOT:   arith.constant dense<0.000000e+00>
 // CHECK-NOT:   quantum.compbasis
 // CHECK-NOT:   quantum.custom "PauliX"
