@@ -44,6 +44,7 @@ from catalyst.jax_primitives import (
     device_init_p,
     device_release_p,
     quantum_kernel_p,
+    rem_p,
 )
 from catalyst.utils.patching import Patcher
 
@@ -272,6 +273,22 @@ class WorkflowInterpreter(PlxprInterpreter):
         self.plugin_paths = plugin_paths if plugin_paths is not None else []
 
         super().__init__()
+
+
+@WorkflowInterpreter.register_primitive(rem_p)
+def handle_rem(self, *args, run_calibration, jaxpr: ClosedJaxpr, fn: Callable):
+    """Convert the captured REM target, a single qnode primitive, to Catalyst primitives.
+
+    The converted jaxpr calls the QNode directly (``quantum_kernel_p``), without a function
+    boundary around it, because the REM lowering uses the QNode itself as the callee.
+    """
+    interpreter = copy(self)
+
+    def target(*inner_args):
+        return interpreter.eval(jaxpr.jaxpr, jaxpr.consts, *inner_args)
+
+    converted_jaxpr = jax.make_jaxpr(target)(*args)
+    return rem_p.bind(*args, run_calibration=run_calibration, jaxpr=converted_jaxpr, fn=fn)
 
 
 # pylint: disable=unused-argument, too-many-arguments
