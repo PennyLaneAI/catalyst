@@ -33,3 +33,18 @@
 #include "QRef/IR/QRefTypes.h"
 #define GET_OP_CLASSES
 #include "PBC/IR/PBCOps.h.inc"
+
+namespace catalyst {
+namespace pbc {
+
+/// Whether a state is a magic or catalyst state, which can only be fabricated.
+bool isNonStabilizerState(LogicalInitKind initState);
+
+/// Whether a state is a catalyst state of arXiv:2612.13839.
+bool isCatalystState(LogicalInitKind initState);
+
+/// The angle beta with RY(beta)|0⟩ equal to a catalyst state.
+double catalystStateAngle(LogicalInitKind initState);
+
+} // namespace pbc
+} // namespace catalyst

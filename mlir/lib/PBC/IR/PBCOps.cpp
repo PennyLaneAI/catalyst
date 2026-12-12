@@ -14,6 +14,9 @@
 
 #include "PBC/IR/PBCOps.h"
 
+#include <cassert>
+#include <cmath>
+
 #include "llvm/ADT/TypeSwitch.h" // needed for enums
 #include "llvm/Support/LogicalResult.h"
 #include "llvm/Support/MathExtras.h"
@@ -127,9 +130,35 @@ LogicalResult PPMeasurementOp::verify() { return verifyPPMOp(*this); }
 
 LogicalResult SelectPPMeasurementOp::verify() { return verifySelectPPMOp(*this); }
 
+bool catalyst::pbc::isCatalystState(LogicalInitKind initState) {
+    return initState == LogicalInitKind::catalyst_gamma3 ||
+           initState == LogicalInitKind::catalyst_b_plus ||
+           initState == LogicalInitKind::catalyst_b_minus;
+}
+
+bool catalyst::pbc::isNonStabilizerState(LogicalInitKind initState) {
+    return initState == LogicalInitKind::magic || initState == LogicalInitKind::magic_conj ||
+           isCatalystState(initState);
+}
+
+double catalyst::pbc::catalystStateAngle(LogicalInitKind initState) {
+    double c0, c1;
+    if (initState == LogicalInitKind::catalyst_gamma3) {
+        const double s3 = std::sqrt(3.0);
+        c0 = std::sqrt((s3 + 1) / (2 * s3));
+        c1 = std::sqrt((s3 - 1) / (2 * s3));
+    } else {
+        assert(isCatalystState(initState) && "not a catalyst state");
+        const double sign = initState == LogicalInitKind::catalyst_b_plus ? 1.0 : -1.0;
+        const double r = std::sqrt(7 + sign * 4 * std::sqrt(2.0));
+        c0 = std::sqrt((r - 1) / (2 * r));
+        c1 = -std::sqrt((r + 1) / (2 * r));
+    }
+    return 2 * std::atan2(c1, c0);
+}
+
 LogicalResult PrepareStateOp::verify() {
-    auto initState = getInitState();
-    if (initState == LogicalInitKind::magic || initState == LogicalInitKind::magic_conj) {
+    if (isNonStabilizerState(getInitState())) {
         return emitOpError(
             "Magic state cannot be prepared by this operation, use `FabricateOp` instead.");
     }
@@ -162,8 +191,7 @@ LogicalResult RefFabricateOp::verify() {
 }
 
 LogicalResult RefPrepareStateOp::verify() {
-    auto initState = getInitState();
-    if (initState == LogicalInitKind::magic || initState == LogicalInitKind::magic_conj) {
+    if (isNonStabilizerState(getInitState())) {
         return emitOpError(
             "Magic state cannot be prepared by this operation, use `RefFabricateOp` instead.");
     }
@@ -344,6 +372,12 @@ std::string getDetailedStateName(LogicalInitKind initState) {
         return "|M)";
     case LogicalInitKind::magic_conj:
         return "|M†)";
+    case LogicalInitKind::catalyst_gamma3:
+        return "|Γ3)";
+    case LogicalInitKind::catalyst_b_plus:
+        return "|B+)";
+    case LogicalInitKind::catalyst_b_minus:
+        return "|B-)";
     }
     return "";
 }
