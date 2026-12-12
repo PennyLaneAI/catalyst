@@ -63,9 +63,10 @@ std::uint64_t now_ns() {
 } // namespace
 
 HsbControllerSession::HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer,
-                                           common::frame::Mode mode, std::size_t max_payload)
+                                           common::frame::Mode mode, std::size_t max_payload,
+                                           StreamCfg stream)
     : reply_to_us_(reply_to_us), pacer_(std::move(pacer)), mode_(mode), max_payload_(max_payload),
-      replies_(std::size_t{kRingLen} * HWHS_SLOT_BYTES, 0) {
+      stream_(stream), replies_(std::size_t{kRingLen} * HWHS_SLOT_BYTES, 0) {
     TP_CHECK(mode == common::frame::Mode::BL16 || mode == common::frame::Mode::CUQR,
              "hsb: HSB carries BL16 and CUQR frames, not BLV");
     const std::size_t cap = cuqr() ? wire::CUQR_MAX_PAYLOAD : common::PAYLOAD_DATA_BYTES;
@@ -79,6 +80,13 @@ HsbControllerSession::HsbControllerSession(std::uint64_t reply_to_us, PacerCfg p
         TP_CHECK(pacer_.cnt != 0, "hsb: pacer_cnt must be non-zero");
         TP_CHECK((pacer_.span & (pacer_.span + 1u)) == 0,
                  "hsb: pacer_span must be 2^N-1 (all ones), e.g. 0xFFFFF");
+    }
+    if (stream_.enable) {
+        TP_CHECK(!pacer_.enable, "hsb: stream=1 and pacer=hw both drive sensor-RX 0; pick one");
+        TP_CHECK(stream_.seconds >= 0, "hsb: stream_seconds must not be negative");
+        TP_CHECK(stream_.gbps >= 0, "hsb: stream_gbps must not be negative");
+        TP_CHECK(stream_.pages != 0 && stream_.pages <= MAX_PACKET_PAGES,
+                 "hsb: stream_pages %u, want 1 to %u", stream_.pages, MAX_PACKET_PAGES);
     }
     rtt_samples_.reserve(kRttSamplesReserve);
 }
@@ -111,11 +119,18 @@ PeerRef HsbControllerSession::exchange_keys(const MemRegion & /*local*/) {
              "hsb: the coprocessor does not speak the HSB wire (magic 0x%08x version %u): give "
              "it peer=hsb",
              host_.magic, host_.version);
-    // Each request goes by write with immediate or by plain WRITE, as the coprocessor asks.
-    const auto mode = cuqr() ? common::frame::Mode::CUQR : common::frame::Mode::BL16;
-    TP_CHECK(host_.frame == static_cast<std::uint32_t>(mode),
-             "hsb: the coprocessor's frame differs from this controller's frame=%s",
-             cuqr() ? "cuqr" : "bl16");
+    if (stream_.enable) {
+        // Each slot takes one frame, and its write with immediate tells the coprocessor which.
+        TP_CHECK(host_.imm != 0,
+                 "hsb: stream=1 needs a coprocessor that takes writes with immediate: give it "
+                 "stream=<frame bytes>");
+    } else {
+        // Each request goes by write with immediate or by plain WRITE, as the coprocessor asks.
+        const auto mode = cuqr() ? common::frame::Mode::CUQR : common::frame::Mode::BL16;
+        TP_CHECK(host_.frame == static_cast<std::uint32_t>(mode),
+                 "hsb: the coprocessor's frame differs from this controller's frame=%s",
+                 cuqr() ? "cuqr" : "bl16");
+    }
     const std::uint32_t seq_off = dev_->rd(HWHS_SEQ_OFF);
     TP_CHECK(seq_off == offsetof(common::Payload, seq_num),
              "hsb: the engine stamps its seq at byte %u, but the frames carry it at %zu", seq_off,
@@ -127,9 +142,10 @@ PeerRef HsbControllerSession::exchange_keys(const MemRegion & /*local*/) {
     fo.ip = HSB_DEFAULT_IP; // host port 0 after reset
     std::memcpy(fo.mac, HsbDevice::HSB_MAC0, sizeof(fo.mac));
     fo.qpn = wire::FPGA_RX_QPN;
-    fo.frame_bytes = wire::FRAME_BYTES;
-    fo.reply_bytes =
-        cuqr() ? static_cast<std::uint32_t>(header_bytes() + max_payload_) : wire::REPLY_BYTES;
+    fo.frame_bytes = stream_.enable ? host_.ring_pitch : wire::FRAME_BYTES;
+    fo.reply_bytes = stream_.enable ? 0
+                     : cuqr()       ? static_cast<std::uint32_t>(header_bytes() + max_payload_)
+                                    : wire::REPLY_BYTES;
     fo.seq_off = seq_off; // BL16's seq_num, CUQR's request_id
     common::send_exact(oob_.get(), &fo, sizeof(fo));
 
@@ -155,7 +171,8 @@ void HsbControllerSession::establish_channel(const ChannelDesc &desc, const MemR
     dp.ring_slots = host_.ring_slots;
     dp.host_ip = host_.ip;
     std::memcpy(dp.host_mac, host_.mac, sizeof(dp.host_mac));
-    dp.frame_bytes = wire::FRAME_BYTES;
+    dp.frame_bytes = stream_.enable ? host_.ring_pitch : wire::FRAME_BYTES;
+    dp.packet_pages = stream_.enable ? stream_.pages : 8;
     dp.imm = host_.imm != 0;
     dev_->hsb_configure(dp);
 
@@ -174,6 +191,10 @@ void HsbControllerSession::commit_work_item(std::uint32_t work_item_idx, std::ui
                                             std::uint64_t out_bytes) {
     TP_CHECK(dev_.has_value(), "hsb: commit_work_item before connect()");
     TP_CHECK(work_item_idx == 0, "hsb: only a single work item (idx 0) is supported");
+    if (stream_.enable) {
+        armed_ = true; // a stream sends no rounds, so their sizes do not matter
+        return;
+    }
     const std::size_t cap = cuqr() ? max_payload_ : common::PAYLOAD_DATA_BYTES;
     TP_CHECK(in_bytes != 0 && in_bytes <= cap, "hsb: in_bytes %llu, want 1..%zu",
              static_cast<unsigned long long>(in_bytes), cap);
@@ -219,6 +240,7 @@ void *HsbControllerSession::reply_slot() {
 
 int HsbControllerSession::kick(std::uint32_t work_item_idx) {
     TP_CHECK(!pacer_.enable, "hsb: kick: pacer=hw issues its own rounds, use run_paced()");
+    TP_CHECK(!stream_.enable, "hsb: kick: stream=1 sends no rounds, use run_paced()");
     TP_CHECK(work_item_idx == 0, "hsb: only a single work item (idx 0) is supported");
     TP_CHECK(armed_, "hsb: kick before commit_work_item()");
     TP_CHECK(submitted_ == collected_,
@@ -247,6 +269,9 @@ int HsbControllerSession::kick(std::uint32_t work_item_idx) {
 
 // The pacer issues every round from its table; the trace is the only record of them.
 int HsbControllerSession::run_paced() {
+    if (stream_.enable) {
+        return run_stream();
+    }
     TP_CHECK(pacer_.enable, "hsb: run_paced needs pacer=hw");
     TP_CHECK(armed_, "hsb: run_paced before commit_work_item()");
     TP_CHECK(!pacer_armed_, "hsb: run_paced: one run per commit_work_item()");
@@ -272,6 +297,47 @@ int HsbControllerSession::run_paced() {
             return kErrStuck;
         }
         ::usleep(200); // nothing here is latency-critical
+    }
+}
+
+// data_gen takes sensor-RX 0 and streams until stop(), or for stream_.seconds when that is set.
+// HSB cuts the stream into frames of the coprocessor's slot size. The frame in progress when
+// data_gen stops never completes.
+int HsbControllerSession::run_stream() {
+    TP_CHECK(armed_, "hsb: run_paced before commit_work_item()");
+    TP_CHECK(!streaming_, "hsb: the stream is already running");
+    char until[32] = "until stop()";
+    if (stream_.seconds > 0) {
+        std::snprintf(until, sizeof(until), "for %.1f s", stream_.seconds);
+    }
+    // data_gen offers rate / 65536 beats of 64 B per hif cycle.
+    const double beat_gbps = 512.0 * dev_->clk_hz() / 1e9;
+    const double r = stream_.gbps > 0 ? stream_.gbps / beat_gbps * 65536.0 : 65535.0;
+    const auto rate = static_cast<std::uint32_t>(std::clamp(r, 1.0, 65535.0));
+    std::fprintf(stderr,
+                 "[hsb stream] %u-byte frames into %u slots, %u-byte packets, data_gen (%s) at "
+                 "%.1f Gb/s %s\n",
+                 host_.ring_pitch, host_.ring_slots, stream_.pages * HSB_PAGE_SIZE,
+                 stream_.prbs ? "prbs" : "counter", rate * beat_gbps / 65536.0, until);
+    dev_->data_gen_start(rate, stream_.prbs);
+    streaming_ = true;
+    if (stream_.seconds <= 0) {
+        return kOk; // data_gen keeps sending; stop() ends it
+    }
+    const auto ns = static_cast<std::uint64_t>(stream_.seconds * 1e9);
+    const timespec ts{.tv_sec = static_cast<time_t>(ns / 1'000'000'000ULL),
+                      .tv_nsec = static_cast<long>(ns % 1'000'000'000ULL)};
+    ::nanosleep(&ts, nullptr);
+    stream_stop();
+    dev_->hsb_stop();
+    std::fprintf(stderr, "[hsb stream] done\n");
+    return kOk;
+}
+
+void HsbControllerSession::stream_stop() noexcept {
+    if (streaming_) {
+        streaming_ = false;
+        dev_->data_gen_stop();
     }
 }
 
@@ -485,6 +551,7 @@ void HsbControllerSession::stop() {
     stopped_ = true;
     report_rtt();
     if (dev_) {
+        stream_stop();
         if (pacer_.enable && armed_) {
             pacer_report();
             pacer_dump_trace();

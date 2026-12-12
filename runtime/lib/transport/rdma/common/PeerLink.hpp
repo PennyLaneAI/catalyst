@@ -25,6 +25,10 @@
  *
  * The peer writes each request into a ring of frames that the session owns. The links are final,
  * so call one through its concrete type on the critical path to skip the virtual call.
+ *
+ * With `stream=<frame bytes>` (frame::stream_from_config) the peer streams instead: it fills one
+ * slot per frame, nothing goes back, and the session takes each frame with next_frame(). A link
+ * that cannot stream is refused by make_coprocessor_link.
  */
 
 #pragma once
@@ -71,6 +75,10 @@ class PeerLink {
     virtual void idle() = 0;
     /// Teardown: wait for outstanding sends to complete.
     virtual void drain() = 0;
+
+    /// A stream: whether the peer has finished another frame, and if so the `slot` it fills and
+    /// its `number`, counted from the first frame received, so a gap is a frame lost on the way.
+    virtual bool next_frame(std::uint32_t &slot, std::uint64_t &number);
 
   protected:
     PeerLink(Peer peer, std::string dev, int gid_idx, frame::RingGeometry ring)

@@ -27,6 +27,11 @@
  * - Reply: the coprocessor sends reply_bytes back as an inline UC SEND to FPGA_RX_QPN, echoing the
  *   request's seq, which is how the controller matches it: a Payload, or a CUQR reply.
  * - Immediates: a coprocessor config with `hsb_imm=1` asks for signaled CUQR.
+ * - Stream: a coprocessor config with `stream=<frame bytes>` (frame::stream_from_config) asks for a
+ *   one-way stream instead. HSB writes frame n into slot n mod frame_slots, a slot of the frame's
+ *   size, as UC WRITEs whose last is a write with immediate, imm = {psn[19:0], slot[11:0]}. The
+ *   controller, with `stream=1`, answers with FpgaInfo::frame_bytes the slot size and reply_bytes
+ *   0, and no reply is ever sent.
  * - Session setup: the coprocessor listens on its out-of-band port; once the controller has
  *   connected, the coprocessor sends HostInfo, the controller answers with FpgaInfo, the
  *   coprocessor moves its QP to RTS and sends Ready. The coprocessor names its frame
@@ -114,6 +119,14 @@ inline bool signal_cuqr_from_config(std::string_view config) {
 /// after a lost one lands where the coprocessor polls. A CUQR frame signaled by immediate gets
 /// frame_slots slots (256 unless set), as the immediate names the slot.
 inline frame::RingGeometry ring_from_config(std::string_view config) {
+    if (const auto stream = frame::stream_from_config(config)) {
+        // HSB writes whole 128 B pages, and the immediate names the slot, so up to 4096 of them.
+        TP_CHECK(stream->stride % SLOT_BYTES == 0 && stream->slots <= frame::IMM_SLOTS,
+                 "peer=hsb: a stream takes frames of a multiple of %u B in at most %u slots, not "
+                 "%u B in %u",
+                 SLOT_BYTES, frame::IMM_SLOTS, stream->stride, stream->slots);
+        return *stream;
+    }
     frame::RingGeometry ring = frame::geometry_from_config(config);
     TP_CHECK(ring.mode == frame::Mode::BL16 || ring.mode == frame::Mode::CUQR,
              "peer=hsb: HSB carries BL16 and CUQR frames, not BLV");

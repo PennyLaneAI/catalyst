@@ -183,6 +183,32 @@ TEST_CASE("an HSB ring has one slot for polled frames, and one per request for s
                       Catch::Matchers::ContainsSubstring("not BLV"));
 }
 
+TEST_CASE("a stream's config asks for one slot per frame, with no layout") {
+    namespace frame = catalyst::transport::common::frame;
+    namespace hsb = catalyst::transport::common::hsb;
+    CHECK_FALSE(frame::stream_from_config("dev=mlx5_0;gid=3"));
+    CHECK_FALSE(frame::geometry_from_config("stream=65536").stream);
+    const auto ring = frame::stream_from_config("dev=mlx5_0;stream=65536;frame_slots=8");
+    REQUIRE(ring);
+    CHECK(ring->stream);
+    CHECK(ring->stride == 65536);
+    CHECK(ring->slots == 8);
+    CHECK(frame::stream_from_config("stream=192")->slots == 256);
+    for (const char *bad : {"stream=0", "stream=100", "stream=2147483648"}) {
+        CHECK_THROWS_WITH(frame::stream_from_config(bad),
+                          Catch::Matchers::ContainsSubstring("a multiple of 64 B up to 1 GiB"));
+    }
+    CHECK_THROWS_WITH(frame::stream_from_config("stream=65536;frame=cuqr"),
+                      Catch::Matchers::ContainsSubstring("have no layout"));
+
+    // HSB writes whole 128 B pages, and its immediate names at most 4096 slots.
+    CHECK(hsb::ring_from_config("peer=hsb;stream=16384").stream);
+    CHECK_THROWS_WITH(hsb::ring_from_config("peer=hsb;stream=192"),
+                      Catch::Matchers::ContainsSubstring("a multiple of 128 B"));
+    CHECK_THROWS_WITH(hsb::ring_from_config("peer=hsb;stream=16384;frame_slots=8192"),
+                      Catch::Matchers::ContainsSubstring("at most 4096 slots"));
+}
+
 TEST_CASE("a BLV frame carries its payload, length and fn_id, and completes last") {
     namespace frame = catalyst::transport::common::frame;
     const auto ring = frame::geometry_for(frame::Mode::BLV, 64);

@@ -40,9 +40,13 @@ struct DataPlane {
     std::uint32_t ring_slots;
     std::uint32_t host_ip; // host byte order
     std::uint8_t host_mac[6];
-    std::uint32_t frame_bytes; // per request
-    bool imm;                  // write with immediate, as the coprocessor asked; else plain WRITE
+    std::uint32_t frame_bytes;      // per request, or per streamed frame
+    std::uint32_t packet_pages = 8; // 128 B pages per packet, 1 to MAX_PACKET_PAGES
+    bool imm; // write with immediate, as the coprocessor asked; else plain WRITE
 };
+
+/// The largest packet HSB sends at HOST_MTU 1500.
+inline constexpr std::uint32_t MAX_PACKET_PAGES = 11;
 
 class HsbDevice {
   public:
@@ -87,6 +91,12 @@ class HsbDevice {
     void hsb_configure(const DataPlane &dp);
     /// Stop HSB sending (VP mask off). Best effort, for teardown.
     void hsb_stop() noexcept;
+    /// Feed sensor-RX 0 from HSB's data_gen in place of the engine at `rate` / 65536 beats per hif
+    /// cycle (1..65535): a continuous 16-bit counter, or with `prbs` a pseudo-random value per
+    /// 64 B beat (HSB_DG_MODE_PRBS). The engine's requests wait meanwhile.
+    void data_gen_start(std::uint32_t rate, bool prbs = false);
+    /// Give sensor-RX 0 back to the engine. Best effort, for teardown.
+    void data_gen_stop() noexcept;
 
     /// 64 B to or from a device window, as eight 64-bit accesses (device memory takes no
     /// unaligned or wider accesses, which memcpy may use).

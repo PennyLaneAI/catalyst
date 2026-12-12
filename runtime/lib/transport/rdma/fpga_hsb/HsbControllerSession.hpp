@@ -28,6 +28,9 @@
  *   pacer:   (`pacer=hw`) transport_demo, the PL pacer, issues every round from a table;
  *            run_paced() starts it and waits for the run to end, and stop() writes the RTT
  *            trace, the only record of the rounds, to `pacer_trace_out`.
+ *   stream:  (`stream=1`) no rounds: run_paced() lets HSB's data_gen stream frames into the
+ *            coprocessor's ring and returns; the stream runs until stop(). With
+ *            `stream_seconds`, run_paced() stops it after that long (StreamCfg).
  *
  * Requests and replies are BL16 frames, or with `frame=cuqr` CUQR frames of up to 40 B. HSB writes
  * each request as a plain WRITE or with immediate, as the coprocessor asks (HostInfo::imm).
@@ -60,13 +63,23 @@ struct PacerCfg {
     std::string table_path;    // a byte image of the table; empty = slot i holds i + 1
 };
 
+/// A one-way stream (`stream=1`): HSB's data_gen in place of the engine, one frame per slot of the
+/// coprocessor's ring, each frame ending in a write with immediate. Nothing comes back.
+struct StreamCfg {
+    bool enable = false;
+    double seconds = 0.0;    // > 0: run_paced() streams this long; 0: until stop()
+    double gbps = 0.0;       // what the source offers; 0 = as fast as HSB and the link go
+    std::uint32_t pages = 8; // 128 B pages per packet
+    bool prbs = false;       // pseudo-random values instead of a counter
+};
+
 class HsbControllerSession final : public ControllerSession {
   public:
     /// @param mode BL16 or CUQR frames.
     /// @param max_payload The largest request or reply payload, at most 8 B for BL16 and 40 B for
     ///                    CUQR; a CUQR coprocessor is asked for replies of this size.
     HsbControllerSession(std::uint64_t reply_to_us, PacerCfg pacer, common::frame::Mode mode,
-                         std::size_t max_payload);
+                         std::size_t max_payload, StreamCfg stream = {});
     ~HsbControllerSession() override;
 
     HsbControllerSession(const HsbControllerSession &) = delete;
@@ -90,10 +103,11 @@ class HsbControllerSession final : public ControllerSession {
     void write_data_slot(const void *src, std::uint64_t bytes, std::uint32_t decoder_id) override;
     void *reply_slot() override;
     int kick(std::uint32_t work_item_idx = 0) override;
-    bool self_paced() const override { return pacer_.enable; }
+    bool self_paced() const override { return pacer_.enable || stream_.enable; }
     int run_paced() override;
 
   private:
+    int run_stream();
     void pacer_program();
     void pacer_arm();
     void pacer_report() const;
@@ -108,6 +122,9 @@ class HsbControllerSession final : public ControllerSession {
     PacerCfg pacer_;
     common::frame::Mode mode_;
     std::size_t max_payload_;
+    StreamCfg stream_;
+    bool streaming_ = false; // data_gen holds sensor-RX 0
+    void stream_stop() noexcept;
 
     std::optional<HsbDevice> dev_;
     common::FdGuard oob_;

@@ -31,11 +31,11 @@ void HsbLink::connect(const ConnectInfo &info) {
     ctx_ = std::make_shared<Context>(dev_name_);
     pd_ = std::make_shared<ProtectionDomain>(ctx_);
     cq_ = std::make_shared<CompletionQueue>(ctx_, 2 * MAX_SEND);
-    // A signaled request takes a receive; a polled one is a plain WRITE.
+    // A signaled request or a stream's frame takes a receive; a polled request is a plain WRITE.
     recv_cq_ =
-        signaled_ ? std::make_shared<CompletionQueue>(ctx_, static_cast<int>(receives())) : cq_;
+        takes_imm() ? std::make_shared<CompletionQueue>(ctx_, static_cast<int>(receives())) : cq_;
     qp_ = std::make_shared<QueuePair>(pd_, cq_, recv_cq_, MAX_SEND, /*max_inline=*/hsb::FRAME_BYTES,
-                                      QpType::UC, signaled_ ? receives() : 4);
+                                      QpType::UC, takes_imm() ? receives() : 4);
     qp_->to_init(port_);
     active_mtu_ = static_cast<std::uint32_t>(ctx_->port_attr(port_).active_mtu);
     // HSB speaks RoCE v2 over IPv4 and is told the GID's address and netdev MAC to send to.
@@ -57,7 +57,7 @@ PeerRef HsbLink::exchange(const MemRegion &local) {
     std::memcpy(hi.mac, local_.mac, sizeof(local_.mac));
     // A polled frame comes by plain WRITE; a signaled one by write with immediate, which names
     // its slot.
-    hi.imm = signaled_ ? 1 : 0;
+    hi.imm = takes_imm() ? 1 : 0;
     hi.frame = static_cast<std::uint32_t>(ring_.mode);
     send_exact(oob_.get(), &hi, sizeof(hi));
     recv_exact(oob_.get(), &fpga_, sizeof(fpga_));
@@ -65,6 +65,18 @@ PeerRef HsbLink::exchange(const MemRegion &local) {
     TP_CHECK(fpga_.magic == hsb::HS_MAGIC && fpga_.version == hsb::HS_VERSION,
              "hsb: bad handshake from the controller (magic 0x%08x version %u)", fpga_.magic,
              fpga_.version);
+    if (ring_.stream) {
+        // A stream controller fills one slot per frame and expects nothing back.
+        TP_CHECK(fpga_.reply_bytes == 0 && fpga_.frame_bytes == ring_.stride,
+                 "hsb: this coprocessor takes a stream of %u-byte frames, but the controller "
+                 "sends %u-byte frames and expects %u-byte replies (give the controller stream=1)",
+                 ring_.stride, fpga_.frame_bytes, fpga_.reply_bytes);
+        return PeerRef{};
+    }
+    TP_CHECK(fpga_.reply_bytes != 0,
+             "hsb: the controller streams frames and expects no reply; give this coprocessor "
+             "stream=%u",
+             fpga_.frame_bytes);
     // The controller's requests and replies must be whole frames of this layout, with the seq
     // where the layout keeps it.
     const std::size_t min = frame::min_bytes(ring_.mode);
@@ -83,7 +95,7 @@ void HsbLink::establish(const MemRegion & /*local*/, const PeerRef & /*peer*/) {
     const ibv_gid dgid = ipv4_mapped_gid(fpga_.ip);
     qp_->to_rtr(fpga_.qpn, /*dest_psn=*/0, dgid.raw, gid_idx_, port_, active_mtu_);
     // Posted before HSB may write.
-    if (signaled_) {
+    if (takes_imm()) {
         for (std::uint32_t i = 0; i < receives(); ++i) {
             post_recv();
         }
@@ -121,6 +133,11 @@ template <frame::Mode M> void HsbLink::post(std::uint32_t seq) {
 }
 
 bool HsbLink::arrived(std::uint32_t &slot) {
+    std::uint32_t psn = 0;
+    return arrived(slot, psn);
+}
+
+bool HsbLink::arrived(std::uint32_t &slot, std::uint32_t &psn) {
     ibv_wc wc{};
     const int n = ibv_poll_cq(recv_cq_->get(), 1, &wc);
     if (n == 0) {
@@ -129,8 +146,27 @@ bool HsbLink::arrived(std::uint32_t &slot) {
     TP_CHECK(n > 0, "hsb: ibv_poll_cq (receive) rc=%d", n);
     TP_CHECK(wc.status == IBV_WC_SUCCESS && wc.opcode == IBV_WC_RECV_RDMA_WITH_IMM,
              "hsb: receive completion %s, opcode %d", ibv_wc_status_str(wc.status), wc.opcode);
-    slot = frame::imm_slot(ntohl(wc.imm_data)) & (ring_.slots - 1);
+    const std::uint32_t imm = ntohl(wc.imm_data);
+    slot = frame::imm_slot(imm) & (ring_.slots - 1);
+    psn = imm >> 12;
     post_recv();
+    return true;
+}
+
+bool HsbLink::next_frame(std::uint32_t &slot, std::uint64_t &number) {
+    std::uint32_t psn = 0;
+    if (!arrived(slot, psn)) {
+        return false;
+    }
+    if (frames_ != 0) {
+        // The immediate holds 20 PSN bits, so a gap of 2^20 packets or more counts short.
+        const std::uint32_t step = (psn - psn_) & 0xFFFFFu;
+        psn_per_frame_ = psn_per_frame_ != 0 ? psn_per_frame_ : step;
+        number_ += psn_per_frame_ != 0 && step > psn_per_frame_ ? step / psn_per_frame_ : 1;
+    }
+    psn_ = psn;
+    ++frames_;
+    number = number_;
     return true;
 }
 

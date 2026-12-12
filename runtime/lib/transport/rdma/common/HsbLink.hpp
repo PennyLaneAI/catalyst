@@ -18,7 +18,8 @@
  * handshake, and the reply as an inline SEND to FPGA_RX_QPN. HSB writes each request into a ring at
  * IOVA 0. A polled frame (BL16, or CUQR without immediates) comes as a plain WRITE into one slot. A
  * signaled CUQR frame comes as a write with immediate, which takes one of the receives the link
- * keeps posted.
+ * keeps posted. So does each frame of a one-way stream (`stream=<frame bytes>`), which gets no
+ * reply.
  */
 
 #pragma once
@@ -44,6 +45,9 @@ class HsbLink final : public PeerLink {
     // A signaled link keeps at least this many receives posted: UC drops a write with immediate
     // that finds none.
     static constexpr std::uint32_t MIN_RECEIVES = 64;
+    // A stream keeps many more, so a reader that falls behind loses frames to the ring wrapping
+    // rather than to the NIC holding the port up for want of a receive.
+    static constexpr std::uint32_t STREAM_RECEIVES = 16384;
 
     /// `ring` and `signal_cuqr` from hsb::ring_from_config and hsb::signal_cuqr_from_config.
     HsbLink(std::string dev, int gid_idx, frame::RingGeometry ring, bool signal_cuqr);
@@ -81,6 +85,11 @@ class HsbLink final : public PeerLink {
     /// For a signaled frame: whether a request has arrived, and if so its `slot`, which the
     /// immediate names. Takes one receive completion and reposts its receive.
     bool arrived(std::uint32_t &slot);
+    /// arrived(), also giving the PSN of the packet that carried the immediate (20 bits).
+    bool arrived(std::uint32_t &slot, std::uint32_t &psn);
+    /// A stream's next frame. Its number comes from the PSN of its last packet: the PSN steps by
+    /// the packets per frame, seen between the first two frames, so a bigger step skipped frames.
+    bool next_frame(std::uint32_t &slot, std::uint64_t &number) override;
 
     /// The queue pair, for a session whose GPU posts the replies on it.
     ibv_qp *verbs_qp() const { return qp_->get(); }
@@ -90,9 +99,13 @@ class HsbLink final : public PeerLink {
     bool retire_send();
 
   private:
+    /// Whether HSB ends each frame with a write with immediate: a signaled request or a stream.
+    bool takes_imm() const { return signaled_ || ring_.stream; }
     void reap_send();
     void post_recv();
-    std::uint32_t receives() const { return std::max(ring_.slots, MIN_RECEIVES); }
+    std::uint32_t receives() const {
+        return std::max(ring_.slots, ring_.stream ? STREAM_RECEIVES : MIN_RECEIVES);
+    }
 
     bool signaled_;
     std::uint8_t port_ = 1;
@@ -106,6 +119,12 @@ class HsbLink final : public PeerLink {
     alignas(Payload) std::uint8_t send_frame_[hsb::FRAME_BYTES] = {}; // the reply, one beat at most
     std::uint64_t sent_ = 0;
     unsigned inflight_ = 0; // sends posted and not yet known complete
+
+    // A stream's frames so far, the PSN of the latest, and the packets per frame (0 until known).
+    std::uint64_t frames_ = 0;
+    std::uint64_t number_ = 0;
+    std::uint32_t psn_ = 0;
+    std::uint32_t psn_per_frame_ = 0;
 };
 
 } // namespace catalyst::transport::common

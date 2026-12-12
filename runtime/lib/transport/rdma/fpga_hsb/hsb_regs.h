@@ -56,6 +56,17 @@
 #define HSB_ROCE_UDP_PORT         4791u
 #define HSB_PAGE_SIZE             128u
 
+/* ---- sensor-RX s's data generator (HSB's data_gen) -------------------------- */
+#define HSB_DATA_GEN(s)           (HSB_SIF(s) + 0x100u)
+#define HSB_DG_ENA                0x04u        /* [0] on, in place of the sensor; [1] continuous */
+#define HSB_DG_MODE               0x08u        /* 0 PRBS, 1 counter */
+#define HSB_DG_RATE               0x10u        /* [15:0] beats per hif cycle, in 1/65536 */
+#define HSB_DG_SEED               0x24u        /* PRBS seed, taken when ON rises; 0 gives a constant */
+#define HSB_DG_ON                 (1u << 0)
+#define HSB_DG_CONTINUOUS         (1u << 1)    /* no tlast: frames end at DP_BUFFER_LENGTH */
+#define HSB_DG_MODE_PRBS          0u           /* a PRBS-31 value v per 64 B beat, words v, v+1, ... */
+#define HSB_DG_MODE_COUNTER       1u           /* 16-bit words 0, 1, 2, ... */
+
 /* ---- sensor-TX 0 (the reply path) ------------------------------------------ */
 #define HSB_STX0                  0x01200000u  /* sensor-TX 0 (NVIDIA's RFSoC init_reg) */
 #define HSB_STX_CTRL              0x00u        /* [0] output enable, [2] latch thresholds on 0->1 */

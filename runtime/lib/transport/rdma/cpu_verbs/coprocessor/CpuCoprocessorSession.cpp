@@ -15,6 +15,8 @@
 #include "CpuCoprocessorSession.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -146,6 +148,9 @@ void CpuCoprocessorSession::stop() {
 // The loop is compiled once per link and frame mode, and calls the final link directly.
 void CpuCoprocessorSession::run(std::stop_token st) {
     pin_thread(pin_cpu_, pin_realtime_);
+    if (ring_.stream) {
+        return serve_stream(*link_, st);
+    }
     switch (link_->peer()) {
     case Peer::CATALYST: // BL16, BLV and CUQR
         CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
@@ -247,6 +252,51 @@ void CpuCoprocessorSession::serve(Link &link, std::stop_token st) {
         }
     }
     link.drain();
+}
+
+// Each frame fills one slot. The link says which, and numbers the frames, so a jump in the number
+// is a frame lost on the way.
+void CpuCoprocessorSession::serve_stream(PeerLink &link, std::stop_token st) {
+    using clock = std::chrono::steady_clock;
+    const std::size_t bytes = ring_.stride;
+    std::uint64_t frames = 0;
+    std::uint64_t lost = 0;
+    std::uint64_t expect = 0;
+    clock::time_point first{};
+    clock::time_point last{};
+    for (std::uint64_t spin = 0;; ++spin) {
+        std::uint32_t slot = 0;
+        std::uint64_t number = 0;
+        if (link.next_frame(slot, number)) {
+            lost += number - expect;
+            expect = number + 1;
+            const std::uint8_t *frame = ring_buf_ + std::size_t{slot} * ring_.stride;
+            if (coproc_fn_ != nullptr &&
+                coproc_fn_(frame, bytes, static_cast<std::uint32_t>(number), nullptr, 0,
+                           coproc_ctx_) == COPROCESSOR_FN_ERROR) {
+                TP_FAIL("cpu_verbs: the coprocessor function failed on stream frame %llu",
+                        static_cast<unsigned long long>(number));
+            }
+            last = clock::now();
+            if (frames == 0) {
+                first = last;
+            }
+            ++frames;
+            completed_.fetch_add(1, std::memory_order_release);
+            continue;
+        }
+        cpu_relax();
+        if ((spin & CQ_STOP_CHECK_MASK) == 0 && st.stop_requested()) {
+            break;
+        }
+    }
+    const double secs = std::chrono::duration<double>(last - first).count();
+    std::fprintf(
+        stderr, "[cpu_verbs stream] %llu frames of %zu B in %.3f s (%.2f Gb/s), %llu lost\n",
+        static_cast<unsigned long long>(frames), bytes, secs,
+        secs > 0 ? static_cast<double>(frames - 1) * static_cast<double>(bytes) * 8 / secs / 1e9
+                 : 0.0,
+        static_cast<unsigned long long>(lost));
 }
 
 } // namespace catalyst::transport::cpu_verbs

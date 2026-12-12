@@ -35,6 +35,11 @@ namespace catalyst::transport::cpu_verbs {
 // built-in echo. Each message's decoder_id is handed to the function, which may
 // serve several codes and dispatch on it, or ignore it if it serves only one.
 // The link connects the session to its controller (PeerLink.hpp).
+//
+// Facing a stream (`stream=<frame bytes>`, PeerLink.hpp), the session returns nothing: it hands
+// each frame to the function whole, with fn_id the frame's number counted from the first one
+// received, so a jump in fn_id is a lost frame, and with no reply buffer (out null, out_cap 0).
+// Without a function it only counts the frames.
 class CpuCoprocessorSession final : public CoprocessorSession {
   public:
     /// Facing a catalyst controller over RC, with `ring` the frames both ends agree on.
@@ -70,6 +75,7 @@ class CpuCoprocessorSession final : public CoprocessorSession {
     // The engine loop; runs on engine_.
     void run(std::stop_token st);
     template <common::frame::Mode M, class Link> void serve(Link &link, std::stop_token st);
+    void serve_stream(common::PeerLink &link, std::stop_token st);
     template <common::frame::Mode M, class Link>
     bool next_request(Link &link, std::uint64_t &slot, std::uint32_t &expect,
                       common::frame::FrameView &r);

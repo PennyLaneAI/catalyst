@@ -51,6 +51,8 @@ GpuCoprocessorSession::GpuCoprocessorSession(int gpu_device, std::unique_ptr<Pee
                  static_cast<const HsbLink &>(*link_).signaled(),
              "gpu_verbs: the host relays each CUQR request from HSB to the kernel, so its config "
              "needs hsb_imm=1");
+    TP_CHECK(!ring_.stream,
+             "gpu_verbs: a stream (stream=<frame bytes>) is taken by cpu_verbs only");
 }
 
 int GpuCoprocessorSession::connect(const ConnectInfo &info) {
