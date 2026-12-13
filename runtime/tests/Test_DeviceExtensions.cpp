@@ -17,11 +17,13 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/matchers/catch_matchers_string.hpp"
 
 #include "RuntimeCAPI.h"
+#include "Types.h"
 
 #include "stubs/stub_extension_device.h"
 
@@ -45,6 +47,33 @@ struct StubDevice {
 
 auto require(const char *name, int32_t min_version) -> const void * {
     return __catalyst__rt__device_require((int8_t *)name, min_version);
+}
+
+auto allocateWire() -> QubitIdType {
+    QirArray *reg = __catalyst__rt__qubit_allocate_array(1);
+    return (*reinterpret_cast<std::vector<QubitIdType> *>(reg))[0];
+}
+
+/// Without a usable Delegated table, the runtime applies the sign of a Pauli measurement itself,
+/// and has no way to postselect it.
+void checkHostSidePauliMeasure(QubitIdType wire) {
+    CHECK(*__catalyst__qis__PauliMeasure("Z", true, nullptr, false, true, -1, 1, wire) == true);
+    CHECK(*__catalyst__qis__PauliMeasure("Z", false, nullptr, false, true, -1, 1, wire) == false);
+    REQUIRE_THROWS_WITH(__catalyst__qis__PauliMeasure("Z", false, nullptr, false, true, 0, 1, wire),
+                        ContainsSubstring("Postselection on a Pauli measurement is unsupported"));
+}
+
+/// Without tables, Delegated entry points fail naming the table, and gadget brackets are no-ops.
+void checkEntryPointsWithoutTables() {
+    REQUIRE_THROWS_WITH(__catalyst__qis__BeginDelegatedProgram(CATALYST_POSTSELECT_FILL_SHOTS),
+                        ContainsSubstring("needs the device extension Delegated >= 1"));
+    REQUIRE_THROWS_WITH(__catalyst__qis__ResultConstant(true),
+                        ContainsSubstring("needs the device extension Delegated >= 1"));
+
+    QubitIdType wire = allocateWire();
+    checkHostSidePauliMeasure(wire);
+    REQUIRE_NOTHROW(__catalyst__qis__BeginGadget("Z", 0.5, CATALYST_GADGET_VERIFIED, 1, wire));
+    REQUIRE_NOTHROW(__catalyst__qis__EndGadget());
 }
 
 } // namespace
@@ -98,5 +127,35 @@ TEST_CASE("Test invalid device extension requirements", "[DeviceExtensions]") {
 
     __catalyst__rt__initialize(nullptr);
     REQUIRE_THROWS_WITH(require("Stub", 1), ContainsSubstring("without an active device"));
+    __catalyst__rt__finalize();
+}
+
+TEST_CASE("Test the Delegated and Gadget entry points on an ABI 0 device", "[DeviceExtensions]") {
+    StubDevice device("StubLegacyDevice", "");
+    checkEntryPointsWithoutTables();
+}
+
+TEST_CASE("Test the Delegated and Gadget entry points on an ABI 1 device without tables",
+          "[DeviceExtensions]") {
+    StubDevice device("StubExtensionDevice", "none");
+    checkEntryPointsWithoutTables();
+}
+
+TEST_CASE("Test a Delegated table without pauli_measure keeps the host-side sign",
+          "[DeviceExtensions]") {
+    StubDevice device("StubExtensionDevice", "delegated");
+
+    REQUIRE(require("Delegated", 1) != nullptr);
+    CHECK(*__catalyst__qis__ResultConstant(true) == false); // The stub's table answers.
+    checkHostSidePauliMeasure(allocateWire());
+}
+
+TEST_CASE("Test the Delegated and Gadget entry points without an active device",
+          "[DeviceExtensions]") {
+    __catalyst__rt__initialize(nullptr);
+    REQUIRE_THROWS_WITH(__catalyst__qis__ResultConstant(true),
+                        ContainsSubstring("without an active device"));
+    REQUIRE_THROWS_WITH(__catalyst__qis__EndGadget(),
+                        ContainsSubstring("without an active device"));
     __catalyst__rt__finalize();
 }

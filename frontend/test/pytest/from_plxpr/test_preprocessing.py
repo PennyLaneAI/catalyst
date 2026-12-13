@@ -184,7 +184,8 @@ class TestMCMPreprocessing:
         ):
             _ = interpreter()
 
-    @pytest.mark.parametrize("mcm_method", ["deferred", "device"])
+    # null.qubit supports "device"; test_delegated_feedforward.py covers a device that does not.
+    @pytest.mark.parametrize("mcm_method", ["deferred"])
     def test_unusupported_mcm_method_error(self, mcm_method):
         """Test that an error is raised if an unsupported mcm_method is used."""
 

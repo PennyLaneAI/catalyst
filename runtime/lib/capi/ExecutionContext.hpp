@@ -286,20 +286,33 @@ class RTDevice {
     }
 
     /**
-     * @brief The device's extension table `name`, at version `min_version` or later.
-     *
-     * Fails, naming the table, the version and the device, when the device does not provide it,
-     * so that a program that needs a feature stops before it runs on a device without it.
+     * @brief The device's extension table `name`, at version `min_version` or later, or null.
      *
      * Only a library built against device ABI 1 or later is asked: an older library has no
      * `QueryInterface` slot in its vtable. The table's own version is checked too, so that the
      * caller can rely on every field up to `min_version`.
      */
-    auto requireInterface(const std::string &name, uint32_t min_version) -> const void * {
+    [[nodiscard]] auto queryInterface(const std::string &name, uint32_t min_version) -> const
+        void * {
         const auto &device = getQuantumDevicePtr();
-        const void *table = (device && rtd_abi_version >= 1)
-                                ? device->QueryInterface(name.c_str(), min_version)
-                                : nullptr;
+        if (!device || rtd_abi_version < 1) {
+            return nullptr;
+        }
+        const void *table = device->QueryInterface(name.c_str(), min_version);
+        RT_FAIL_IF(table && static_cast<const CatalystDeviceTableHeader *>(table)->abi_version <
+                                min_version,
+                   "The device returned an extension table older than requested");
+        return table;
+    }
+
+    /**
+     * @brief The device's extension table `name`, at version `min_version` or later.
+     *
+     * Fails, naming the table, the version and the device, when the device does not provide it,
+     * so that a program that needs a feature stops before it runs on a device without it.
+     */
+    auto requireInterface(const std::string &name, uint32_t min_version) -> const void * {
+        const void *table = queryInterface(name, min_version);
         if (!table) {
             const std::string message = "The program needs the device extension " + name +
                                         " >= " + std::to_string(min_version) + ", and device " +
@@ -307,8 +320,6 @@ class RTDevice {
                                         std::to_string(rtd_abi_version) + ") does not provide it.";
             RT_FAIL(message.c_str());
         }
-        RT_FAIL_IF(static_cast<const CatalystDeviceTableHeader *>(table)->abi_version < min_version,
-                   "The device returned an extension table older than requested");
         return table;
     }
 

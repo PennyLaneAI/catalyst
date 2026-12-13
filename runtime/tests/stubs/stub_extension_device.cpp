@@ -16,7 +16,8 @@
 // - StubLegacyDevice has a factory but no `<Name>DeviceAbiVersion`, like a library built
 //   before device ABI 1, and fails if it is ever queried for a table.
 // - StubExtensionDevice is ABI 1. Its kwargs choose what it offers: "none" (no tables),
-//   "stale" (a table older than requested), or "table" (the "Stub" table, version 1).
+//   "stale" (a table older than requested), "table" (the "Stub" table, version 1), or
+//   "delegated" (a "Delegated" table whose optional `pauli_measure` is null).
 
 #include "stub_extension_device.h"
 
@@ -68,18 +69,24 @@ struct StubExtensionDevice final : StubDevice {
     std::string mode;
     int32_t answer{STUB_EXTENSION_ANSWER};
     StubExtensionTable table{};
+    CatalystDelegatedTable delegated{};
 
     explicit StubExtensionDevice(const std::string &kwargs) {
-        for (const char *m : {"none", "stale", "table"}) {
+        for (const char *m : {"none", "stale", "table", "delegated"}) {
             if (kwargs.find(m) != std::string::npos) {
                 mode = m;
             }
         }
         table.header = {.abi_version = mode == "stale" ? 0u : 1u, .reserved = 0, .self = this};
         table.answer = [](void *self) { return static_cast<StubExtensionDevice *>(self)->answer; };
+        delegated.header = {.abi_version = 1, .reserved = 0, .self = this};
+        delegated.result_constant = [](void *, bool) { return falseResult(); };
     }
 
     auto QueryInterface(const char *name, uint32_t min_version) -> const void * override {
+        if (mode == "delegated") {
+            return std::string(name) == "Delegated" ? &delegated : nullptr;
+        }
         if (mode == "none" || std::string(name) != "Stub") {
             return nullptr;
         }
