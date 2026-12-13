@@ -2,6 +2,14 @@
 
 <h3>New features since last release</h3>
 
+* Device libraries now carry a device ABI version, so a device can offer optional features without
+  changing the `QuantumDevice` vtable. `GENERATE_DEVICE_FACTORY` also emits
+  `<Name>DeviceAbiVersion`, the new optional `QuantumDevice::QueryInterface` returns a versioned C
+  function table by name (`DeviceExtensions.h`), and `__catalyst__rt__device_require` returns the
+  active device's table, or fails naming the table, the version and the device. Existing device
+  libraries load and run unchanged.
+  [(#3527)](https://github.com/PennyLaneAI/catalyst/pull/3527)
+
 * The new `CompileOptions(estimate_decomps=True)` setting prepares reachable decomposition rules for
   resource estimation using their registered resource counts, without tracing or compiling
   their implementations. `qp.estimate` can use these rules even when their implementations

@@ -71,6 +71,11 @@ constructor are the same:
 
     GENERATE_DEVICE_FACTORY(CustomDevice, CustomDevice);
 
+The macro also defines ``<DeviceIdentifier>DeviceAbiVersion``, which tells the runtime the device
+ABI the library was built against. A library without it still loads, as device ABI 0, but cannot
+offer optional extension tables through ``QuantumDevice::QueryInterface``
+(see ``runtime/include/DeviceExtensions.h``).
+
 The entry point function acts as a factory method for the device class.
 Note that a plugin library may also provide several factory methods in case it packages
 multiple devices into the same library. However, it is important that the device identifier

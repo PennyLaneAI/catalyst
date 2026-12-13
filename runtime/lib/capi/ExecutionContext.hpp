@@ -27,6 +27,7 @@
 #include <unordered_set>
 
 #include "DataView.hpp"
+#include "DeviceExtensions.h"
 #include "Exception.hpp"
 #include "QuantumDevice.hpp"
 
@@ -161,6 +162,12 @@ class SharedLibraryManager final {
         RT_FAIL_IF(!sym, dlerror());
         return sym;
     }
+
+    /// The symbol, or null when the library does not define it.
+    void *findSymbol(const std::string &symbol) {
+        dlerror();
+        return dlsym(_handler, symbol.c_str());
+    }
 };
 
 /**
@@ -196,6 +203,9 @@ class RTDevice {
 
     std::unique_ptr<SharedLibraryManager> rtd_dylib{nullptr};
     std::unique_ptr<QuantumDevice> rtd_qdevice{nullptr};
+
+    /// The device ABI the library was built against: 0 without `<Name>DeviceAbiVersion`.
+    uint32_t rtd_abi_version{0};
 
     RTDeviceStatus status{RTDeviceStatus::Inactive};
 
@@ -268,7 +278,38 @@ class RTDevice {
             (f_ptr != nullptr)
                 ? reinterpret_cast<decltype(GenericDeviceFactory) *>(f_ptr)(rtd_kwargs.c_str())
                 : nullptr);
+        // A library built before device ABI 1 has no version symbol: it is version 0.
+        void *version_ptr = rtd_dylib->findSymbol(rtd_name + "DeviceAbiVersion");
+        rtd_abi_version =
+            version_ptr ? reinterpret_cast<uint32_t (*)()>(version_ptr)() : uint32_t{0};
         return rtd_qdevice;
+    }
+
+    /**
+     * @brief The device's extension table `name`, at version `min_version` or later.
+     *
+     * Fails, naming the table, the version and the device, when the device does not provide it,
+     * so that a program that needs a feature stops before it runs on a device without it.
+     *
+     * Only a library built against device ABI 1 or later is asked: an older library has no
+     * `QueryInterface` slot in its vtable. The table's own version is checked too, so that the
+     * caller can rely on every field up to `min_version`.
+     */
+    auto requireInterface(const std::string &name, uint32_t min_version) -> const void * {
+        const auto &device = getQuantumDevicePtr();
+        const void *table = (device && rtd_abi_version >= 1)
+                                ? device->QueryInterface(name.c_str(), min_version)
+                                : nullptr;
+        if (!table) {
+            const std::string message = "The program needs the device extension " + name +
+                                        " >= " + std::to_string(min_version) + ", and device " +
+                                        rtd_name + " (device ABI " +
+                                        std::to_string(rtd_abi_version) + ") does not provide it.";
+            RT_FAIL(message.c_str());
+        }
+        RT_FAIL_IF(static_cast<const CatalystDeviceTableHeader *>(table)->abi_version < min_version,
+                   "The device returned an extension table older than requested");
+        return table;
     }
 
     [[nodiscard]] auto getDeviceInfo() const

@@ -276,6 +276,24 @@ void __catalyst__rt__device_release() {
     timer::timer(__catalyst__rt__device_release__impl, "device_release", /* add_endl */ true);
 }
 
+/**
+ * @brief The active device's extension table `name`, at version `min_version` or later.
+ *
+ * Fails, naming the table, the version and the device, when the device does not provide it.
+ * A compiled program calls it after `__catalyst__rt__device_init`, to stop before it runs on a
+ * device without a feature it needs.
+ *
+ * It returns the table because only the runtime knows which device instance is active on this
+ * thread. A runtime library linked into the program (`get_runtime_artifacts`) can then call a
+ * device's tables without a new C API function for each table function.
+ */
+const void *__catalyst__rt__device_require(int8_t *name, int32_t min_version) {
+    RT_FAIL_IF(!RTD_PTR, "Cannot check device extensions without an active device");
+    RT_FAIL_IF(!name || min_version < 1, "Invalid device extension requirement");
+    return RTD_PTR->requireInterface(reinterpret_cast<char *>(name),
+                                     static_cast<uint32_t>(min_version));
+}
+
 void __catalyst__rt__print_state() {
     size_t num_wires = getQuantumDevicePtr()->GetNumQubits();
     std::vector<std::complex<double>> state(1 << num_wires);
