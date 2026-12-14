@@ -42,6 +42,7 @@ set(LIBS
 
 set(DEPENDS
     MLIRPBCPassIncGen
+    MLIRQuantumPassIncGen
 )
 
 add_mlir_library(${LIBRARY_NAME} STATIC ${SRC} LINK_LIBS PRIVATE ${LIBS} DEPENDS ${DEPENDS})

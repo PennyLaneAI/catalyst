@@ -43,7 +43,11 @@ struct PrepOptions {
     llvm::StringRef bytecodeRulesFile;
     llvm::StringRef libQPDPath;
     llvm::StringRef libpythonPath;
+    bool preserveSwaps = false;
 };
+
+/// Preserve SWAPs when requested explicitly or when targeting Pauli-product rotations.
+bool shouldPreserveSWAPs(const PrepOptions &opts);
 
 /**
  * @brief Prepare a decomposition graph from a module.

@@ -624,6 +624,11 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
             name = "Adjoint(" + name + ")";
         }
         uint64_t nCtrlQubits = inst.getResourceNumCtrlQubits() + numControlQubits;
+        if (nCtrlQubits == 0 && op->hasAttr("catalyst.free_swap") &&
+            inst.getResourceName() == "SWAP" && inst.getResourceNumQubits() == 2 &&
+            inst.getResourceNumParams() == 0) {
+            return;
+        }
 
         if (nCtrlQubits > 0) {
             name = std::to_string(nCtrlQubits) + "C(" + name + ")";

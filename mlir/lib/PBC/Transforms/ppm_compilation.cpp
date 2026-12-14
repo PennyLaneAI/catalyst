@@ -24,6 +24,7 @@
 #include "PBC/IR/PBCDialect.h"
 #include "PBC/Transforms/Patterns.h"
 #include "Quantum/IR/QuantumOps.h"
+#include "Quantum/Transforms/Passes.h"
 
 using namespace llvm;
 using namespace mlir;
@@ -47,6 +48,7 @@ struct PPMCompilationPass : public impl::PPMCompilationPassBase<PPMCompilationPa
         // Remove all decomposition rules, they might involve gates we don't care about
         OpPassManager pm("builtin.module");
         pm.addPass(mlir::createSymbolDCEPass());
+        pm.addPass(quantum::createLowerSWAPsPass());
         if (failed(runPipeline(pm, getOperation()))) {
             return signalPassFailure();
         }
@@ -57,7 +59,8 @@ struct PPMCompilationPass : public impl::PPMCompilationPassBase<PPMCompilationPa
 
             // Convert MeasureOp and CustomOp to PPR
             target.addIllegalOp<quantum::MeasureOp>();
-            target.addIllegalOp<quantum::CustomOp>();
+            target.addDynamicallyLegalOp<quantum::CustomOp>(
+                [](quantum::CustomOp op) { return op.isWirePermutation(); });
 
             // Conversion target is PBCDialect
             target.addLegalDialect<pbc::PBCDialect>();

@@ -32,6 +32,7 @@
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
+#include "Quantum/IR/QuantumOps.h"
 #include "Quantum/Transforms/Passes.h"
 
 #include "DGBuilder.hpp"
@@ -66,18 +67,23 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
             }
         }
 
+        GraphPrep::PrepOptions prepOptions{
+            .targetGateSetOption = targetGateSetOption,
+            .fixedDecompsOption = fixedDecompsOption,
+            .excludeDecompsOption = excludeDecompsOption,
+            .bytecodeRulesFile = bytecodeRulesFile,
+            .libQPDPath = libQPDPath,
+            .libpythonPath = libpythonPath,
+            .preserveSwaps = module
+                                 .walk([](CustomOp op) {
+                                     return op.isWirePermutation() ? WalkResult::interrupt()
+                                                                   : WalkResult::advance();
+                                 })
+                                 .wasInterrupted(),
+        };
         OwningOpRef<ModuleOp> ruleLibrary;
         std::unique_ptr<DecompositionGraph> graph =
-            GraphPrep::prepareGraph(module, opIDs,
-                                    {
-                                        .targetGateSetOption = targetGateSetOption,
-                                        .fixedDecompsOption = fixedDecompsOption,
-                                        .excludeDecompsOption = excludeDecompsOption,
-                                        .bytecodeRulesFile = bytecodeRulesFile,
-                                        .libQPDPath = libQPDPath,
-                                        .libpythonPath = libpythonPath,
-                                    },
-                                    ruleLibrary);
+            GraphPrep::prepareGraph(module, opIDs, prepOptions, ruleLibrary);
 
         if (!graph) {
             return signalPassFailure();
@@ -91,9 +97,11 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
 
         const auto &results = analysis.getResults();
 
+        const bool preserveSwaps = GraphPrep::shouldPreserveSWAPs(prepOptions);
         llvm::StringMap<ResourceResult> estimates;
         for (const auto &funcEntry : results) {
-            estimates[funcEntry.getKey()] = estimateResources(funcEntry.getValue(), solution);
+            estimates[funcEntry.getKey()] =
+                estimateResources(funcEntry.getValue(), solution, preserveSwaps);
         }
 
         if (outputJson) {
@@ -110,7 +118,11 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
     /// Replace each op in a function's resources `result` with the basis gates of its chosen
     /// decomposition rule, scaled by the op's count.
     static ResourceResult estimateResources(const ResourceResult &result,
-                                            const GraphResult &solution) {
+                                            const GraphResult &solution, bool preserveSwaps) {
+        auto isFreeSWAP = [preserveSwaps](llvm::StringRef id) {
+            llvm::StringRef name = GraphPrep::getGraphOpName(id);
+            return preserveSwaps && (name == "SWAP" || name == "Adjoint(SWAP)");
+        };
         ResourceResult estimate;
         estimate.measurements = result.measurements;
         estimate.classicalInstructions = result.classicalInstructions;
@@ -126,6 +138,9 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
 
         // Decomposable gates are keyed by their graph op id (GOID).
         for (const auto &opEntry : result.detailedOperations) {
+            if (isFreeSWAP(opEntry.getKey())) {
+                continue;
+            }
             OperatorNode operatorNode;
             std::string goid = opEntry.getKey().str();
             double scale = opEntry.getValue();
@@ -139,6 +154,9 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
                 continue;
             }
             for (const auto &[basisOp, count] : graphOp->second.basisCounts) {
+                if (isFreeSWAP(basisOp.id)) {
+                    continue;
+                }
                 // Getting wires and params from GOID is unreliable. The JSON is flattened anyways,
                 // so for qp.estimate this will be enough.
                 // Unlike `basisOp.name`, the name in the GOID keeps the number of control qubits,

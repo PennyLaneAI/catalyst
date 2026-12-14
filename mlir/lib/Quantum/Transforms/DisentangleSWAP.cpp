@@ -139,7 +139,7 @@ struct DisentangleSWAPPass : public impl::DisentangleSWAPPassBase<DisentangleSWA
 
         func->walk([&](quantum::CustomOp op) {
             StringRef gate = op.getGateName();
-            if (gate != "SWAP") {
+            if (gate != "SWAP" || op.isWirePermutation()) {
                 return;
             }
 
@@ -497,6 +497,24 @@ struct DisentangleSWAPPass : public impl::DisentangleSWAPPassBase<DisentangleSWA
                 disentangleSWAPs(func);
             }
         }
+    }
+};
+
+#define GEN_PASS_DEF_LOWERSWAPSPASS
+#include "Quantum/Transforms/Passes.h.inc"
+
+struct LowerSWAPsPass : impl::LowerSWAPsPassBase<LowerSWAPsPass> {
+    using LowerSWAPsPassBase::LowerSWAPsPassBase;
+
+    void runOnOperation() final {
+        getOperation()->walk([&](CustomOp op) {
+            if (op.getGateName() == "SWAP" && op.getParams().empty() &&
+                op.getInQubits().size() == 2 && op.getOutQubits().size() == 2 &&
+                op.getInCtrlQubits().empty() && op.getInCtrlValues().empty() &&
+                !op->getParentOfType<CtrlOp>()) {
+                op->setAttr("catalyst.free_swap", UnitAttr::get(&getContext()));
+            }
+        });
     }
 };
 

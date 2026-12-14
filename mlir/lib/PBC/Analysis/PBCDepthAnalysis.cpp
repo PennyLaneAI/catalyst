@@ -15,10 +15,12 @@
 #include "PBC/Analysis/PBCDepthAnalysis.h"
 
 #include "mlir/IR/Diagnostics.h"
+#include "mlir/IR/OwningOpRef.h"
 
 #include "Catalyst/Analysis/ResourceAnalysisRegistry.h"
 #include "Catalyst/Analysis/ResourceResult.h"
 #include "PBC/Utils/PBCLayer.h"
+#include "Quantum/IR/QuantumOps.h"
 
 using namespace mlir;
 
@@ -78,6 +80,26 @@ void PBCDepthAnalysis::analyze(Region &region, PBCDepthExtension &ext, bool /*is
             }
             return failure();
         });
+
+    // Resolve virtual exchanges only in the analysis snapshot. Keeping them in the compiled
+    // program is necessary for later conversions through reference semantics.
+    OwningOpRef<Operation *> snapshot;
+    if (region
+            .walk([](quantum::CustomOp op) {
+                return op.isWirePermutation() ? WalkResult::interrupt() : WalkResult::advance();
+            })
+            .wasInterrupted()) {
+        snapshot = region.getParentOp()->clone();
+        Region &analysisRegion = snapshot->getRegion(region.getRegionNumber());
+        analysisRegion.walk([&](quantum::CustomOp op) {
+            if (op.isWirePermutation()) {
+                op.getOutQubits()[0].replaceAllUsesWith(op.getInQubits()[1]);
+                op.getOutQubits()[1].replaceAllUsesWith(op.getInQubits()[0]);
+                op.erase();
+            }
+        });
+        block = &analysisRegion.front();
+    }
 
     PBCLayerContext layerContext;
     ext.setDepth(layerContext.computePBCDepth(block));

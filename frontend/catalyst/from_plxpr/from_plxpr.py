@@ -335,6 +335,7 @@ def handle_qnode(
 
     # Add the post-device pipeline, which contains optional Resource Analysis passes used through `qp.analyze`
     pipelines += (("post-device", tuple(qnode.post_device_pipeline)),)
+    pipelines = _preserve_pbc_swaps(pipelines)
 
     # no idea what deduce_avals is doing, but this seems to make dynamic shapes work
     flattened_fn = deduce_avals(
@@ -347,6 +348,26 @@ def handle_qnode(
         qnode=qnode,
         pipelines=pipelines,
     )
+
+
+def _preserve_pbc_swaps(pipelines):
+    """Keep logical SWAPs available for relabelling throughout a PBC pipeline."""
+    pbc_passes = {"to-ppr", "ppr-to-ppm", "ppm-compilation", "lower-swaps"}
+    if not any(
+        transform.pass_name in pbc_passes for _, pipeline in pipelines for transform in pipeline
+    ):
+        return pipelines
+
+    result = []
+    for name, pipeline in pipelines:
+        transforms = []
+        for transform in pipeline:
+            if transform.pass_name == "graph-decomposition":
+                transform = copy(transform)
+                transform._kwargs = {**transform.kwargs, "preserve_swaps": True}
+            transforms.append(transform)
+        result.append((name, tuple(transforms)))
+    return tuple(result)
 
 
 def _require_decompose_gate_set(tkwargs, is_resource_estimate=False):

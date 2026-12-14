@@ -243,7 +243,20 @@ PBCLayerContext::groupLayers(mlir::Operation *root, bool onlyOnDisjointQubit) {
 
     llvm::SmallVector<std::vector<PBCOpInterface>> groups;
     PBCLayer layer(this);
-    root->walk([&](PBCOpInterface op) {
+    root->walk([&](Operation *operation) {
+        // A relabel may consume results from the current layer. Moving that layer past the
+        // relabel would violate dominance, even if the next PBC op acts on unrelated qubits.
+        if (auto swap = dyn_cast<quantum::CustomOp>(operation); swap && swap.isWirePermutation()) {
+            if (!layer.empty()) {
+                groups.emplace_back(layer.getOps());
+                layer = PBCLayer(this);
+            }
+            return WalkResult::skip();
+        }
+        auto op = dyn_cast<PBCOpInterface>(operation);
+        if (!op) {
+            return WalkResult::advance();
+        }
         if (layer.insert(op, onlyOnDisjointQubit)) {
             return WalkResult::skip();
         }

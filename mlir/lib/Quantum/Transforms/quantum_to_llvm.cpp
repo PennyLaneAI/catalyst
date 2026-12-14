@@ -22,6 +22,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 
 #include "Quantum/IR/QuantumDialect.h"
+#include "Quantum/IR/QuantumOps.h"
 #include "Quantum/Transforms/Patterns.h"
 
 using namespace mlir;
@@ -71,11 +72,46 @@ struct QuantumConversionPass : impl::QuantumConversionPassBase<QuantumConversion
         MLIRContext *context = &getContext();
         QIRTypeConverter typeConverter(context);
 
+        bool hasRelabel =
+            getOperation()
+                ->walk([](CustomOp op) {
+                    return op.isWirePermutation() ? WalkResult::interrupt() : WalkResult::advance();
+                })
+                .wasInterrupted();
+        if (hasRelabel) {
+            // These runtime APIs read physical order. Conservatively reject their use anywhere
+            // in a module containing relabels until logical ordering is available for these APIs.
+            WalkResult stateResult = getOperation()->walk([](StateOp op) {
+                op.emitOpError("state() is not supported with qubit relabelling in the same "
+                               "compiled module; use an explicit wire measurement such as "
+                               "probs(wires=...)");
+                return WalkResult::interrupt();
+            });
+            if (stateResult.wasInterrupted()) {
+                return signalPassFailure();
+            }
+            WalkResult implicitWiresResult = getOperation()->walk([](ComputationalBasisOp op) {
+                if (!op.getQreg()) {
+                    return WalkResult::advance();
+                }
+                op.emitOpError("measurements without explicit wires are not supported with qubit "
+                               "relabelling in the same compiled module; pass wires=... to "
+                               "probs(), sample(), or counts()");
+                return WalkResult::interrupt();
+            });
+            if (implicitWiresResult.wasInterrupted()) {
+                return signalPassFailure();
+            }
+        }
+
         RewritePatternSet patterns(context);
         cf::populateControlFlowToLLVMConversionPatterns(typeConverter, patterns);
         populateFuncToLLVMConversionPatterns(typeConverter, patterns);
         cf::populateAssertToLLVMConversionPattern(typeConverter, patterns);
-        populateQIRConversionPatterns(typeConverter, patterns, useArrayBackedRegisters);
+        // Relabelled handles may move between allocations. Inserts must update the register
+        // backing storage so later extracts and deallocations use its current qubits.
+        populateQIRConversionPatterns(typeConverter, patterns,
+                                      useArrayBackedRegisters || hasRelabel);
 
         LLVMConversionTarget target(*context);
         target.addLegalOp<ModuleOp>();
