@@ -1779,6 +1779,10 @@
   after a session ends.
   [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
+* Fixed a bug where `debug.instrumentation` did not restore environment variables properly
+  after a session ends.
+  [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
+
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which
@@ -2124,6 +2128,9 @@
     `MeasurementOp` implements the `DecomposableOp` interface.
     [(#3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler
@@ -2169,6 +2176,7 @@ Isaac De Vlugt,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
+Pragati Gupta,
 Sengthai Heng,
 David Ittah,
 Harshal Janjani,

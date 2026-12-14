@@ -22,34 +22,50 @@
 // CHECK-DAG: func.func private @rs_fallback_recovery_epsilon(f64, f64, f64) -> f64
 
 // COM: The projective rotation acts on an ancilla between two CY gates controlled by the target,
-// COM: and the fallback is applied if measuring the ancilla returns 1.
+// COM: and the fallback is applied if measuring the ancilla returns 1. In the PPR basis, the
+// COM: single-qubit Cliffords of the two CY gates cancel, and the projective rotations are
+// COM: conjugated by (Y)-pi/4: X(k) -> Z(-k), Z(k) -> X(k). The fallback rotations on the target
+// COM: are not conjugated.
 
 // CHECK-LABEL: func.func private @__catalyst_decompose_RZ_mixed_fallback
 // CHECK-SAME:  ([[QBIT:%.+]]: !quantum.bit, [[ANGLE:%.+]]: f64)
-// PPR-DAG:     [[CY_PHASES:%.+]] = arith.constant 1.5707963267948966 : f64
 // CHECK:       [[SAMPLE:%.+]] = call @__catalyst__rt__random_double()
 // CHECK:       [[ANCILLA:%.+]] = quantum.alloc_qb
 // CLIFFORD:    quantum.custom "CY"() [[QBIT]], [[ANCILLA]]
-// PPR:         pbc.ppr ["Z", "Y"](4) [[QBIT]], [[ANCILLA]]
+// PPR:         [[ZY:%.+]]:2 = pbc.ppr ["Z", "Y"](4) [[QBIT]], [[ANCILLA]]
+// PPR-NOT:     pbc.ppr ["Z"](-4)
+// PPR-NOT:     pbc.ppr ["Y"](-4)
 // CHECK:       call @rs_fallback_projective_get_gates({{%.+}}, [[ANGLE]], {{%.+}}, {{%.+}}, [[SAMPLE]])
 // CHECK:       [[PHASE:%.+]] = call @rs_fallback_projective_get_phase([[ANGLE]], {{%.+}}, {{%.+}}, [[SAMPLE]])
 // CHECK:       [[ROTATED:%.+]] = scf.for
+// PPR:         case 1 {
+// PPR-NEXT:      pbc.ppr ["Z"](-2)
+// PPR:         case 3 {
+// PPR-NEXT:      pbc.ppr ["Z"](-8)
+// PPR:         case 7 {
+// PPR-NEXT:      pbc.ppr ["Y"](2)
+// PPR:         case 13 {
+// PPR-NEXT:      pbc.ppr ["X"](2)
+// PPR:         case 18 {
+// PPR-NEXT:      pbc.ppr ["X"](-8)
 // CLIFFORD:    [[CY:%.+]]:2 = quantum.custom "CY"() {{%.+}}, [[ROTATED]]
 // CLIFFORD:    [[MRES:%.+]], [[MEASURED:%.+]] = quantum.measure [[CY]]#1
-// PPR:         pbc.ppr ["Z", "Y"](4) {{%.+}}, [[ROTATED]]
-// PPR:         [[MRES:%.+]], [[MEASURED:%.+]] = pbc.ppm ["Z"]
+// PPR:         [[ZY2:%.+]]:2 = pbc.ppr ["Z", "Y"](-4) [[ZY]]#0, [[ROTATED]]
+// PPR-NEXT:    [[MRES:%.+]], [[MEASURED:%.+]] = pbc.ppm ["Z"] [[ZY2]]#1
 // CHECK:       quantum.dealloc_qb [[MEASURED]]
 // CHECK:       [[IF:%.+]]:2 = scf.if [[MRES]] -> (!quantum.bit, f64) {
 // CHECK:         [[ANGLE2:%.+]] = func.call @rs_fallback_recovery_angle([[ANGLE]], {{%.+}}, [[SAMPLE]])
 // CHECK:         [[EPS2:%.+]] = func.call @rs_fallback_recovery_epsilon([[ANGLE]], {{%.+}}, [[SAMPLE]])
 // CHECK:         func.call @rs_mixed_decomposition_get_gates({{%.+}}, [[ANGLE2]], [[EPS2]], {{%.+}}, {{%.+}})
 // CHECK:         scf.for
+// PPR:           case 1 {
+// PPR-NEXT:        pbc.ppr ["X"](2)
+// PPR:           case 13 {
+// PPR-NEXT:        pbc.ppr ["Z"](2)
 // CHECK:       } else {
 // CHECK:       } {catalyst.estimated_probability = 2.440000e-02 : f64}
 // CHECK:       [[TOTAL_PHASE:%.+]] = arith.addf [[PHASE]], [[IF]]#1
-// CLIFFORD:    quantum.gphase([[TOTAL_PHASE]])
-// PPR:         [[CY_TOTAL_PHASE:%.+]] = arith.addf [[TOTAL_PHASE]], [[CY_PHASES]]
-// PPR:         quantum.gphase([[CY_TOTAL_PHASE]])
+// CHECK:       quantum.gphase([[TOTAL_PHASE]])
 // CHECK:       return [[IF]]#0 : !quantum.bit
 
 // CHECK-LABEL: @test_rz_mixed_fallback_decomposition
