@@ -32,6 +32,7 @@
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/SymbolTable.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 
 #include "Catalyst/Analysis/ResourceAnalysis.h"
 #include "Catalyst/Analysis/ResourceResult.h"
@@ -228,6 +229,7 @@ ResourceAnalysis::ResourceAnalysis(ModuleOp moduleOp,
 
     LLVM_DEBUG(dbgs() << "ResourceAnalysis: analyzing operation " << moduleOp->getName() << "\n");
 
+    moduleOp.walk([&](func::FuncOp funcOp) { reservedNames.insert(funcOp.getName()); });
     computeRecursiveFunctionGroups(moduleOp, recursiveFunctionGroups);
 
     func::FuncOp entryFuncOp = findEntryFunc(moduleOp);
@@ -236,8 +238,7 @@ ResourceAnalysis::ResourceAnalysis(ModuleOp moduleOp,
     }
 
     entryFuncName = entryFuncOp.getName().str();
-    std::string entrySlot =
-        analyzeFunc(entryFuncOp, /*isAdjoint=*/false, /*numControlQubits=*/0);
+    std::string entrySlot = analyzeFunc(entryFuncOp, /*isAdjoint=*/false, /*numControlQubits=*/0);
     countEntryArgQubits(entryFuncOp, funcResults[entrySlot]);
 }
 
@@ -253,10 +254,13 @@ ResourceAnalysis::ResourceAnalysis(func::FuncOp funcOp,
         extensionAnalyses.push_back(std::move(extension));
     }
 
+    reservedNames.insert(funcOp.getName());
+
     // Single-function analysis has no module call graph, but must still stop
     // self-recursive modifier contexts from growing without bound.
-    funcOp.walk([&](func::CallOp callOp) {
-        if (callOp.getCallee() == funcOp.getName()) {
+    funcOp.walk([&](CallOpInterface callOp) {
+        auto calleeAttr = dyn_cast<SymbolRefAttr>(callOp.getCallableForCallee());
+        if (calleeAttr && calleeAttr.getLeafReference() == funcOp.getName()) {
             recursiveFunctionGroups.try_emplace(funcOp.getName(), 0);
         }
     });
@@ -270,15 +274,15 @@ ResourceAnalysis::ResourceAnalysis(func::FuncOp funcOp,
     analyzeFunc(funcOp, /*isAdjoint=*/false, /*numControlQubits=*/0);
 }
 
-std::string ResourceAnalysis::makeUniqueSyntheticName(StringRef prefix, int64_t &counter) {
-    // Bump `counter` until the resulting name does not collide with an
-    // existing entry. This protects against user functions named e.g.
-    // `for_loop_3` shadowing or being shadowed by a lifted body.
+std::string ResourceAnalysis::makeUniqueSyntheticName(StringRef prefix) {
+    // Find the smallest N such that `prefix` + N is free vs IR symbols and analyzed slots.
+    int64_t n = 0;
     std::string candidate;
     do {
-        candidate = prefix.str() + std::to_string(++counter);
-    } while (funcResults.contains(candidate));
+        candidate = prefix.str() + std::to_string(++n);
+    } while (reservedNames.contains(candidate) || funcResults.contains(candidate));
 
+    reservedNames.insert(candidate);
     return candidate;
 }
 
@@ -323,9 +327,12 @@ std::string ResourceAnalysis::analyzeFunc(func::FuncOp funcOp, bool isAdjoint,
 
     std::string name = modifierContextFuncName(funcOp.getName(), isAdjoint, numControlQubits,
                                                numWorkWires, isBorrowed);
-    if (funcResults.contains(name)) {
-        // Slot already taken (e.g. user function named `1C_foo`); uniquify.
-        name = makeUniqueSyntheticName(name, modifierContextCounter);
+    bool isOriginalFunction = name == funcOp.getName();
+
+    // If is the original function, we don't need to uniquify the name.
+    // Otherwise, we need to see if we'vre already taken the name or if it's in the reserved names.
+    if (!isOriginalFunction && (funcResults.contains(name) || reservedNames.contains(name))) {
+        name = makeUniqueSyntheticName(name);
     }
 
     // Add to memoization map since we have a name now
@@ -344,15 +351,14 @@ std::string ResourceAnalysis::analyzeFunc(func::FuncOp funcOp, bool isAdjoint,
 
 void ResourceAnalysis::recordLoopBody(Operation *loopOp, ResourceResult bodyResult,
                                       std::optional<double> tripCount, StringRef prefix,
-                                      int64_t &counter, int64_t &dynCounter,
                                       ResourceResult &result) {
     if (tripCount) {
-        std::string name = makeUniqueSyntheticName(prefix, counter);
+        std::string name = makeUniqueSyntheticName(prefix);
         funcResults[name] = std::move(bodyResult);
         result.functionCalls[name] = *tripCount;
         return;
     }
-    std::string name = makeUniqueSyntheticName(("dyn_" + prefix).str(), dynCounter);
+    std::string name = makeUniqueSyntheticName(("dyn_" + prefix).str());
     funcResults[name] = std::move(bodyResult);
     result.varFunctionCalls[name] = static_cast<uint64_t>(llvm::hash_value(loopOp));
     result.hasDynLoop = true;
@@ -371,8 +377,7 @@ void ResourceAnalysis::analyzeForLoop(scf::ForOp forOp, ResourceResult &result, 
         tripCount = resolveDirectNestedForLoopAverageTripCount(forOp);
     }
 
-    recordLoopBody(forOp.getOperation(), std::move(bodyResult), tripCount, "for_loop_",
-                   forLoopCounter, dynForLoopCounter, result);
+    recordLoopBody(forOp.getOperation(), std::move(bodyResult), tripCount, "for_loop_", result);
 }
 
 void ResourceAnalysis::analyzeWhileLoop(scf::WhileOp whileOp, ResourceResult &result,
@@ -383,8 +388,7 @@ void ResourceAnalysis::analyzeWhileLoop(scf::WhileOp whileOp, ResourceResult &re
                   isBorrowed);
 
     auto tripCount = getEstimatedIterationsHint(whileOp);
-    recordLoopBody(whileOp.getOperation(), std::move(bodyResult), tripCount, "while_loop_",
-                   whileLoopCounter, dynWhileLoopCounter, result);
+    recordLoopBody(whileOp.getOperation(), std::move(bodyResult), tripCount, "while_loop_", result);
 }
 
 void ResourceAnalysis::analyzeIfOp(scf::IfOp ifOp, ResourceResult &result, bool isAdjoint,
@@ -569,7 +573,8 @@ void ResourceAnalysis::analyzeRegion(Region &region, ResourceResult &result, boo
                 });
 
             if (needsCollection) {
-                collectOperation(&op, result, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
+                collectOperation(&op, result, isAdjoint, numControlQubits, numWorkWires,
+                                 isBorrowed);
                 if (collectDetailedOperations) {
                     result.collectDetailedOperations = true;
                     collectDetailedOperation(&op, result, isAdjoint, numControlQubits, numWorkWires,
@@ -655,38 +660,46 @@ void ResourceAnalysis::collectOperation(Operation *op, ResourceResult &result, b
         return;
     }
 
-    // Function calls
-    if (auto callOp = dyn_cast<func::CallOp>(op)) {
-        StringRef calleeName = callOp.getCallee();
+    // Symbol calls: func.call, catalyst.launch_kernel, and other CallOpInterface ops
+    // with a SymbolRefAttr callee. Non-symbol callables fall through.
+    // launch_kernel edges go to `launchKernelCalls` (flat JSON); others to `functionCalls`.
+    if (auto callOp = dyn_cast<CallOpInterface>(op)) {
+        auto calleeAttr = dyn_cast<SymbolRefAttr>(callOp.getCallableForCallee());
+        if (calleeAttr) {
+            // Flat key / recursion map use the leaf symbol (e.g. circuit in
+            // @module_circuit::@circuit).
+            StringRef calleeName = calleeAttr.getLeafReference();
+            bool isLaunchKernel = op->getName().getStringRef() == "catalyst.launch_kernel";
+            auto &callCounts = isLaunchKernel ? result.launchKernelCalls : result.functionCalls;
 
-        // Calls within a recursive component remain visible in the counts, but
-        // neither propagate modifiers nor expand callee resources. In particular,
-        // a controlled self-call must not create 1C_foo, 2C_foo, ... indefinitely.
-        if (auto caller = callOp->getParentOfType<func::FuncOp>()) {
-            auto callerGroup = recursiveFunctionGroups.find(caller.getName());
-            auto calleeGroup = recursiveFunctionGroups.find(calleeName);
-            if (callerGroup != recursiveFunctionGroups.end() &&
-                calleeGroup != recursiveFunctionGroups.end() &&
-                callerGroup->second == calleeGroup->second) {
-                result.functionCalls[calleeName] += 1;
-                result.unexpandedFunctionCalls.insert(calleeName);
+            // Calls within a recursive component remain visible in the counts, but
+            // neither propagate modifiers nor expand callee resources. In particular,
+            // a controlled self-call must not create 1C_foo, 2C_foo, ... indefinitely.
+            if (auto caller = op->getParentOfType<func::FuncOp>()) {
+                auto callerGroup = recursiveFunctionGroups.find(caller.getName());
+                auto calleeGroup = recursiveFunctionGroups.find(calleeName);
+                if (callerGroup != recursiveFunctionGroups.end() &&
+                    calleeGroup != recursiveFunctionGroups.end() &&
+                    callerGroup->second == calleeGroup->second) {
+                    callCounts[calleeName] += 1;
+                    result.unexpandedFunctionCalls.insert(calleeName);
+                    return;
+                }
+            }
+
+            auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(op, calleeAttr);
+            if (!callee) {
+                // Dangling callee name: no FuncOp for analyzeFunc to use.
+                funcResults.try_emplace(calleeName, makeEmptyResult());
+                callCounts[calleeName] += 1;
                 return;
             }
-        }
 
-        auto callee =
-            SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(callOp, callOp.getCalleeAttr());
-        if (!callee) {
-            // Dangling callee name: no FuncOp for analyzeFunc to use.
-            funcResults.try_emplace(calleeName, makeEmptyResult());
-            result.functionCalls[calleeName] += 1;
+            std::string name =
+                analyzeFunc(callee, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
+            callCounts[name] += 1;
             return;
         }
-
-        std::string name =
-            analyzeFunc(callee, isAdjoint, numControlQubits, numWorkWires, isBorrowed);
-        result.functionCalls[name] += 1;
-        return;
     }
 
     // Other ops from custom dialects: emit a warning so users are aware
@@ -768,6 +781,9 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
     for (const auto &fc : source.functionCalls) {
         dest.functionCalls[fc.getKey()] += fc.getValue() * count;
     }
+    for (const auto &fc : source.launchKernelCalls) {
+        dest.launchKernelCalls[fc.getKey()] += fc.getValue() * count;
+    }
     for (const auto &fc : source.varFunctionCalls) {
         dest.varFunctionCalls[fc.getKey()] = fc.getValue();
     }
@@ -815,16 +831,20 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
     flat.isQnode = r.isQnode;
 
     // Pull in each direct callee's flattened counts, × how often we call it.
-    for (const auto &fc : r.functionCalls) {
-        if (r.unexpandedFunctionCalls.contains(fc.getKey())) {
-            continue;
+    auto expandCalls = [&](const llvm::StringMap<double> &calls) {
+        for (const auto &fc : calls) {
+            if (r.unexpandedFunctionCalls.contains(fc.getKey())) {
+                continue;
+            }
+            const ResourceResult *child = getFlattenedResource(fc.getKey());
+            if (!child || child == &flat) {
+                continue;
+            }
+            accumulateScaled(flat, *child, fc.getValue());
         }
-        const ResourceResult *child = getFlattenedResource(fc.getKey());
-        if (!child || child == &flat) {
-            continue;
-        }
-        accumulateScaled(flat, *child, fc.getValue());
-    }
+    };
+    expandCalls(r.functionCalls);
+    expandCalls(r.launchKernelCalls);
     // Dynamic-trip loops are only linked via `varFunctionCalls` (id, not count).
     // They should be counted as observed GraphOpIds.
     for (const auto &fc : r.varFunctionCalls) {

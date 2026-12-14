@@ -19,6 +19,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Operation.h"
@@ -78,20 +79,12 @@ class ResourceAnalysis {
     // name of the entry function
     std::string entryFuncName;
 
-    // Counters for lifted-loop names (`for_loop_<N>` / `dyn_for_loop_<N>` / `while_loop_<N>` /
-    // `dyn_while_loop_<N>`), so each prefix gets its own numbering sequence.
-    int64_t forLoopCounter = 0;
-    int64_t dynForLoopCounter = 0;
-    int64_t whileLoopCounter = 0;
-    int64_t dynWhileLoopCounter = 0;
-
     // Shared analysis manager.
     mlir::ModuleAnalysisManager analysisManager;
 
-    // Counters for modifier context names
-    // TODO: the counter will ensure uniqueness, but may not be sequential for a specific function,
-    // if multiple modifier functions have name conflicts with module functions. Fix if possible.
-    int64_t modifierContextCounter = 0;
+    // IR FuncOp names. Used so lifts/modifiers do not steal symbol
+    // names even when those funcs were never analyzed (and thus are absent from funcResults/JSON).
+    llvm::StringSet<> reservedNames;
 
     // (bareFuncName, isAdjoint, numControlQubits, numWorkWires, isBorrowed) → slot name
     // after uniquify. Needed so memoization still works when a synthetic name collides
@@ -107,8 +100,8 @@ class ResourceAnalysis {
     // Blank ResourceResult with empty data objects from each collector.
     ResourceResult makeEmptyResult() const;
 
-    // `prefix` + counter; advance counter until the name is free in `funcResults`
-    std::string makeUniqueSyntheticName(llvm::StringRef prefix, int64_t &counter);
+    // `prefix` + N until free vs reservedNames / funcResults; records the chosen name.
+    std::string makeUniqueSyntheticName(llvm::StringRef prefix);
 
     // Deterministic name for analyzing `funcName` under a modifier context, e.g.
     // `foo`, `A_foo`, `2C_foo`, `1C_2Wz_foo`, `1C_2Wb_A_foo`.
@@ -127,8 +120,7 @@ class ResourceAnalysis {
                        bool isBorrowed = false);
 
     void recordLoopBody(Operation *loopOp, ResourceResult bodyResult,
-                        std::optional<double> tripCount, StringRef prefix, int64_t &counter,
-                        int64_t &dynCounter, ResourceResult &result);
+                        std::optional<double> tripCount, StringRef prefix, ResourceResult &result);
 
     void analyzeForLoop(scf::ForOp forOp, ResourceResult &result, bool isAdjoint,
                         unsigned numControlQubits, unsigned numWorkWires = 0,

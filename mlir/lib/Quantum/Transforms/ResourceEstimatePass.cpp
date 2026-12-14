@@ -115,6 +115,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         estimate.measurements = result.measurements;
         estimate.classicalInstructions = result.classicalInstructions;
         estimate.functionCalls = result.functionCalls;
+        estimate.launchKernelCalls = result.launchKernelCalls;
         estimate.varFunctionCalls = result.varFunctionCalls;
         estimate.numAllocQubits = result.numAllocQubits;
         estimate.numArgQubits = result.numArgQubits;

@@ -834,25 +834,25 @@ func.func @static_for_with_call_in_loop(%arg0: !quantum.bit) -> !quantum.bit {
 // -----
 
 // CHECK-LABEL: "dyn_for_loop_1": {
+// CHECK: "quantum_operations"
+// CHECK:   "PauliZ": 1
+
+// CHECK-LABEL: "dyn_for_loop_2": {
 // CHECK: "function_calls"
 // CHECK:   "static":
 // CHECK:       "nested_inner_loop_helper": 1
 // CHECK: "quantum_operations": {}
 
-// CHECK-LABEL: "dyn_for_loop_2": {
-// CHECK: "quantum_operations"
-// CHECK:   "PauliZ": 1
-
 // CHECK-LABEL: "nested_inner_loop_helper": {
 // CHECK: "function_calls"
 // CHECK:   "dynamic":
-// CHECK:       "dyn_for_loop_2": "{{0x[0-9a-f]+}}"
+// CHECK:       "dyn_for_loop_1": "{{0x[0-9a-f]+}}"
 // CHECK: "quantum_operations": {}
 
 // CHECK-LABEL: "outer_dyn_loop_calls_nested_helper": {
 // CHECK: "function_calls"
 // CHECK:   "dynamic":
-// CHECK:       "dyn_for_loop_1": "{{0x[0-9a-f]+}}"
+// CHECK:       "dyn_for_loop_2": "{{0x[0-9a-f]+}}"
 // CHECK: "quantum_operations": {}
 func.func private @nested_inner_loop_helper(%arg0: !quantum.bit, %c4 : index) -> !quantum.bit {
     %c0 = arith.constant 0 : index
@@ -1810,13 +1810,9 @@ func.func @adjoint_static_for_loop(%arg0: !quantum.reg) -> !quantum.reg {
 
 // -----
 
-// Synthetic name collision: a user function literally named
-// `for_loop_1` must not be overwritten by the lifted body. The lifted
-// entry should bump the counter and pick a distinct name.
-
-// CHECK-LABEL: "for_loop_1": {
-// CHECK: "quantum_operations"
-// CHECK:   "PauliX": 1
+// Synthetic name collision: a user function literally named `for_loop_1`
+// reserves that symbol even if unreachable (no JSON entry). The lifted
+// loop body must uniquify to `for_loop_2`.
 
 // CHECK-LABEL: "for_loop_2": {
 // CHECK: "quantum_operations"
@@ -1840,8 +1836,7 @@ func.func @user_caller(%arg0: !quantum.bit) -> !quantum.bit {
     return %q : !quantum.bit
 }
 
-// User function whose name happens to match the synthetic naming
-// scheme. The pass should NOT clobber it.
+// User function whose name happens to match the synthetic naming scheme.
 func.func private @for_loop_1(%arg0: !quantum.bit) -> !quantum.bit {
     %out = quantum.custom "PauliX"() %arg0 : !quantum.bit
     return %out : !quantum.bit
@@ -1920,6 +1915,8 @@ func.func @reference_measurement(%q: !qref.bit, %angle: f64) -> i1 {
   %m = qref.measurement "MeasureInBasis"(%angle: f64) qubits(%q) static_data = {plane = "XY"} : (i1)
   return %m : i1
 }
+
+// -----
 
 // CHECK-LABEL: "value_measurement"
 // CHECK: "measurement_processes": {}
@@ -2532,7 +2529,8 @@ func.func @switch_estimated_probabilities(%arg0: !quantum.bit, %sel: index) -> !
 // CHECK:   "Hadamard": 1
 
 // CHECK-LABEL: "jit_circuit"
-// CHECK: "catalyst.launch_kernel": 1
+// CHECK: "catalyst.launch_kernel"
+// CHECK: "circuit": 1
 module @nested_resource_module {
   func.func public @jit_circuit() attributes {llvm.emit_c_interface} {
     catalyst.launch_kernel @module_circuit::@circuit() : () -> ()

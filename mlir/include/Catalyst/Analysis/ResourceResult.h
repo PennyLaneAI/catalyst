@@ -63,6 +63,9 @@ struct ResourceResult {
 
     llvm::StringMap<double> functionCalls;
 
+    // Calls through catalyst.launch_kernel
+    llvm::StringMap<double> launchKernelCalls;
+
     // Recursive calls are counted, but their callee resources must not be expanded.
     llvm::StringSet<> unexpandedFunctionCalls;
 

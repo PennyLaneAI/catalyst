@@ -80,6 +80,7 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
 
     mergeStringMap(classicalInstructions, other.classicalInstructions, method);
     mergeStringMap(functionCalls, other.functionCalls, method);
+    mergeStringMap(launchKernelCalls, other.launchKernelCalls, method);
     for (const auto &entry : other.unexpandedFunctionCalls) {
         unexpandedFunctionCalls.insert(entry.getKey());
     }
@@ -130,6 +131,10 @@ void ResourceResult::multiplyBy(double scalar) {
         entry.getValue() *= scalar;
     }
 
+    for (auto &entry : launchKernelCalls) {
+        entry.getValue() *= scalar;
+    }
+
     numAllocQubits *= scalar;
 
     for (auto &m : extensions) {
@@ -148,6 +153,7 @@ void ResourceResult::multiplyBy(double scalar) {
 //   classical_instructions: { "dialect.op": count, ... }
 //   quantum_operations: { "wires": { "op_name": count, ... }, ... }  // optional
 //   function_calls: { static: { "fxn": count, ... }, dynamic: { "fxn": id, ... } }
+//   catalyst.launch_kernel: { "fxn": count, ... }
 //   measurement_processes: { "meas_type": count, ... }
 //   extended_fields: { "<extension>": { "metric": value, ... }, ... }
 //   (e.g. pbc_depth: { any_commuting_depth, qubit_disjoint_depth })
@@ -217,6 +223,13 @@ llvm::json::Object ResourceResult::toJson() const {
     functionObject["static"] = std::move(staticFunctionObject);
     functionObject["dynamic"] = std::move(dynamicFunctionObject);
     funcObj["function_calls"] = std::move(functionObject);
+
+    /// launch_kernel calls (flat callee -> count)
+    llvm::json::Object launchKernelObject;
+    for (const auto &entry : launchKernelCalls) {
+        launchKernelObject[entry.getKey()] = countToJson(entry.getValue());
+    }
+    funcObj["catalyst.launch_kernel"] = std::move(launchKernelObject);
 
     /// Measurement processes
     llvm::json::Object measurementObject;
