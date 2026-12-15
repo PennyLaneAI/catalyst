@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import partial
 
 import jax
@@ -419,6 +420,37 @@ def patched_pjit_staging_rule(trace, source_info, *args, **params):
     return out_tracers
 
 
+original_dynamic_jaxpr_trace_invalidate = DynamicJaxprTrace.invalidate
+
+
+def patched_dynamic_jaxpr_trace_invalidate(self):
+    """Patched DynamicJaxprTrace.invalidate that also marks the trace invalid.
+
+    JAX calls this once a trace's jaxpr is built, but its override skips the base
+    ``Trace.invalidate``, so ``is_valid()`` stays ``True`` for finished traces.
+    """
+    core.Trace.invalidate(self)
+    original_dynamic_jaxpr_trace_invalidate(self)
+
+
+original_ensure_no_leaks = core.ensure_no_leaks
+
+
+@contextmanager
+def patched_ensure_no_leaks(trace):
+    """Patched ensure_no_leaks that also invalidates the trace when tracing raises.
+
+    JAX only invalidates the trace after the body exits normally, so a trace whose
+    tracing raised would otherwise keep reporting ``is_valid()``.
+    """
+    with original_ensure_no_leaks(trace):
+        try:
+            yield
+        except BaseException:
+            trace.invalidate()
+            raise
+
+
 def get_jax_patches():
     """Returns all the necessary patches for jax v0.7.2.
     Should be used together with catalyst.utils.patching.Patcher.
@@ -434,4 +466,6 @@ def get_jax_patches():
         ),
         (DictPatchWrapper(pe.custom_staging_rules, jit_p), "value", patched_pjit_staging_rule),
         (pe, "get_aval", get_aval2),
+        (DynamicJaxprTrace, "invalidate", patched_dynamic_jaxpr_trace_invalidate),
+        (core, "ensure_no_leaks", patched_ensure_no_leaks),
     )

@@ -365,7 +365,8 @@ class TestLoweringEncode:
             """
 
         pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=qec_code),)
-        run_filecheck(program, pipeline)
+        with pytest.warns(UserWarning, match=r"not fully implemented"):
+            run_filecheck(program, pipeline)
 
     def test_single_encode_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a single qecl.encode operation is lowered to a call to the encoding
@@ -381,7 +382,7 @@ class TestLoweringEncode:
                     return
                 }
                 // CHECK: func.func private @encode_zero_Steane([[codeblock:%.+]]: !qecp.codeblock<1 x 7>)
-                // CHECK: [[aux0:%.+]] = qecp.alloc_aux
+                // CHECK-NEXT: [[aux0:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux1:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux2:%.+]] = qecp.alloc_aux
                 // CHECK-NEXT: [[aux0_1:%.+]] = qecp.hadamard [[aux0]]
@@ -422,11 +423,39 @@ class TestLoweringEncode:
                 // CHECK-NEXT: qecp.dealloc_aux [[aux0_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux1_out]]
                 // CHECK-NEXT: qecp.dealloc_aux [[aux2_out]]
-                // CHECK-NEXT: func.return [[codeblock_7]]
+                // CHECK:      [[lut:%.+]] = arith.constant dense<[-1, 6, 4, 5, 0, 3, 1, 2]> : tensor<8xindex>
+                // CHECK:      [[corr_idx:%.+]] = tensor.extract [[lut]][{{%.+}}] : tensor<8xindex>
+                // CHECK:      {{.*}}scf.if
+                // CHECK:        qecp.extract [[codeblock_7]][[[corr_idx]]] : !qecp.codeblock<1 x 7> -> !qecp.qubit<data>
+                // CHECK-NEXT:   qecp.{{pauli_z|z}}
+                // CHECK-NEXT:   qecp.insert [[codeblock_7]][[[corr_idx]]]
+                // CHECK-NEXT:   scf.yield
+                // CHECK:      func.return {{%.+}} : !qecp.codeblock<1 x 7>
             }
             """
 
         run_filecheck(program, qecl_to_qecp_steane_pipeline)
+
+    def test_encode_zero_non_steane_skips_z_correction(self, run_filecheck, get_generic_qec_code):
+        """Test that encoding the logical zero state for non-Steane codes omits Z correction."""
+        program = """
+            builtin.module @module_circuit {
+                // CHECK-LABEL: func.func @test_func
+                func.func @test_func() attributes {quantum.node} {
+                    // CHECK: [[cb:%.+]] = "test.op"() : () -> !qecp.codeblock<1 x 5>
+                    // CHECK-NEXT: func.call @encode_zero_TestCode([[cb]]) : (!qecp.codeblock<1 x 5>) -> !qecp.codeblock<1 x 5>
+                    %0 = "test.op"() : () -> !qecl.codeblock<1>
+                    %1 = qecl.encode ["zero"] %0 : !qecl.codeblock<1>
+                    return
+                }
+                // CHECK-LABEL: func.func private @encode_zero_TestCode
+                // CHECK-NOT: qecp.{{pauli_z|z}}
+                // CHECK-LABEL: func.func private @qec_cycle_TestCode
+            }
+            """
+        pipeline = (ConvertQecLogicalToQecPhysicalPass(qec_code=get_generic_qec_code(5, 1, d=3)),)
+        with pytest.warns(UserWarning, match=r"not fully implemented"):
+            run_filecheck(program, pipeline)
 
     def test_multiple_encodes_with_Steane(self, run_filecheck, qecl_to_qecp_steane_pipeline):
         """Test that a qecl.encode operation raises an error if we are not encoding to zero"""

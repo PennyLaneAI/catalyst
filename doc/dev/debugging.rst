@@ -255,7 +255,7 @@ Out:
             n:c128[4] = state l m
             = qdealloc f
             in (n,) }
-        fn=<QNode: wires=2, device='lightning.qubit', interface='autograd', diff_method='best'>
+        fn=<QNode: wires=2, device='lightning.qubit', interface='auto', diff_method='best'>
         ] a b
     in (c,) }
 
