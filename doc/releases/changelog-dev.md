@@ -461,16 +461,44 @@
     With `skip_preprocess=True`, the `QFT` is left in the program, and compiling it for execution
     fails because the device has no `QFT` instruction.
 
-* The :func:`~.gridsynth` pass has a new `method` option with two randomized methods from
-  [arXiv:2203.10064](https://arxiv.org/abs/2203.10064). `method="mixed"` (Section 3.4) randomly
-  applies an under- or an over-rotating Clifford+T sequence to each rotation, with probabilities
-  that cancel their coherent errors and leave a smaller incoherent error. This roughly halves the
-  T-count compared to `method="deterministic"` (the default) at the same accuracy of the channel
-  averaged over executions. `method="mixed-fallback"` (Section 3.5) roughly halves the T-count
-  again, at the cost of one temporary auxiliary qubit and a mid-circuit measurement per rotation.
+* The :func:`~.gridsynth` pass has a new `method` option with randomized methods that need fewer
+  T gates for the same accuracy of the channel averaged over executions (diamond-norm error at most
+  `2 * epsilon`).
   [(#3314)](https://github.com/PennyLaneAI/catalyst/pull/3314)
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
   [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
+  [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
+
+  - `method="mixed"` ([arXiv:2203.10064](https://arxiv.org/abs/2203.10064), Section 3.4) randomly
+    applies an under- or an over-rotating Clifford+T sequence to each rotation, with probabilities
+    that cancel their coherent errors and leave a smaller incoherent error. This roughly halves the
+    T-count compared to `method="deterministic"` (the default).
+  - `method="mixed-fallback"` (Section 3.5) roughly halves the T-count again, at the cost of one
+    temporary auxiliary qubit and a mid-circuit measurement per rotation.
+  - `method="single-catalyst"` and `method="catalysts"`
+    ([arXiv:2612.13839](https://arxiv.org/abs/2612.13839)) roughly halve it once more. Each qnode
+    prepares one (`"single-catalyst"`) or three (`"catalysts"`) catalyst states once, and all
+    rotations reuse them. The catalysts reduce the cost of phase gates, with the first catalyst
+    already providing most of the reduction.
+
+  ```python
+  def t_count(method):
+      @qp.qjit(target="mlir")
+      @qp.transforms.gridsynth(epsilon=1e-6, method=method)
+      @qp.qnode(qp.device("null.qubit", wires=1))
+      def circuit(x: float):
+          qp.RZ(x, 0)
+          return qp.expval(qp.Z(0))
+
+      ops = qp.analyze(circuit, level="user")(1.1).resources.quantum_operations
+      return ops.get("T", 0) + ops.get("Adjoint(T)", 0)
+  ```
+
+  ```pycon
+  >>> methods = ["deterministic", "mixed", "mixed-fallback", "single-catalyst", "catalysts"]
+  >>> [t_count(m) for m in methods]
+  [63, 31, 16, 7, 6]
+  ```
 
   ```python
   @qp.qjit
@@ -490,35 +518,6 @@
   Array(0.95551714, dtype=float64)
   >>> circuit(0.3)
   Array(0.95507396, dtype=float64)
-  ```
-
-* The `gridsynth` pass has two new methods, `method="catalysts"` and `method="single-catalyst"`,
-  which roughly halve the T-count of `method="mixed-fallback"` with the catalytic protocols of
-  [arXiv:2612.13839](https://arxiv.org/abs/2612.13839). Each qnode prepares a few catalyst states
-  once (three, or one with `"single-catalyst"`, which gives most of the reduction), and all
-  rotations reuse them, including rotations in subroutines and adjoint regions. The catalysts make
-  extra phase gates cheap, and the runtime compiles each rotation into a short protocol of measured
-  ancilla steps that meets `epsilon` on average over executions.
-  [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
-
-  ```python
-  from catalyst.passes import gridsynth
-
-  def t_count(method):
-      @qp.qjit(capture=True, target="mlir")
-      @gridsynth(epsilon=1e-6, method=method)
-      @qp.qnode(qp.device("null.qubit", wires=1))
-      def circuit(x: float):
-          qp.RZ(x, 0)
-          return qp.expval(qp.Z(0))
-
-      ops = qp.analyze(circuit, level="user")(1.1).resources.quantum_operations
-      return ops.get("T", 0) + ops.get("Adjoint(T)", 0)
-  ```
-
-  ```pycon
-  >>> t_count("mixed-fallback"), t_count("single-catalyst"), t_count("catalysts")
-  (16, 7, 6)
   ```
 
 * Magic ``T`` states can now be dynamically prepared using ``qp.allocate(1, state="magic-T")`` and

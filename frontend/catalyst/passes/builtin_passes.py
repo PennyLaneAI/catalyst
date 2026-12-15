@@ -855,20 +855,21 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
             `arXiv:2203.10064 <https://arxiv.org/abs/2203.10064>`__. ``"mixed-fallback"`` is the
             mixed fallback approximation of Section 3.5 (Proposition 3.18), which roughly halves
             the T-count of ``"mixed"`` at the cost of one temporary ancilla qubit per rotation.
-            ``"catalysts"`` and ``"single-catalyst"`` are the catalytic mixed fallback protocols
+            ``"single-catalyst"`` and ``"catalysts"`` are the catalytic mixed fallback protocols
             of `arXiv:2612.13839 <https://arxiv.org/abs/2612.13839>`__, which roughly halve the
-            T-count of ``"mixed-fallback"`` again with reusable catalyst states: three of them
-            (:math:`\Gamma_3`, :math:`B_+` and :math:`B_-`) for ``"catalysts"``, and
-            :math:`\Gamma_3` alone for ``"single-catalyst"``, which gives most of the reduction.
+            T-count of ``"mixed-fallback"`` again with reusable catalyst states:
+            :math:`\Gamma_3` for ``"single-catalyst"``, which gives most of the reduction, and
+            :math:`\Gamma_3`, :math:`B_+` and :math:`B_-` for ``"catalysts"``. Below an
+            ``epsilon`` of ``1e-12``, both use ``"mixed-fallback"`` instead.
 
     Returns:
         :class:`QNode <pennylane2.QNode>`
 
     .. note::
 
-        The circuits generated from this pass with ``ppr_basis=True`` are executable on devices
-        that support ``PauliRot``, and ``PauliMeasure`` for the methods with ancilla
-        measurements, such as ``lightning.qubit``, ``lightning.kokkos``, and ``lightning.gpu``.
+        With ``ppr_basis=True``, the circuits generated from this pass need devices that support
+        ``PauliRot``, and ``PauliMeasure`` for the methods that measure ancillas. Examples are
+        ``lightning.qubit``, ``lightning.kokkos``, and ``lightning.gpu``.
 
     .. note::
 
@@ -905,7 +906,7 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
 
     .. note::
 
-        With ``method="catalysts"`` or ``method="single-catalyst"``, each qnode prepares its
+        With ``method="single-catalyst"`` or ``method="catalysts"``, each qnode prepares its
         catalyst states once, as ``pbc.fabricate`` operations that simulators execute as exact
         ``RY`` rotations, and every rotation reuses them, including rotations in subroutines. The
         catalysts return to their state after every use, and their preparation cost is not
@@ -916,7 +917,7 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
 
         The runtime compiles the protocols from tables of short catalytic gate sequences, which it
         builds on first use in about a second, and in a few seconds for ``epsilon`` below
-        ``5e-11``. Below ``1e-12``, these methods use ``"mixed-fallback"``.
+        ``5e-11``.
 
     **Example**
 

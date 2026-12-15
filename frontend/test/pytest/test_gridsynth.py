@@ -92,9 +92,20 @@ def test_adjoint_region_gridsynth(param, op, ppr_basis, region):
     assert qp.math.allclose(qjitted_circuit(param), expected, atol=2 * eps)
 
 
-def test_gridsynth_ctrl_region_error():
-    """Test that the control lowering raises an error for rotations discretized inside control
-    regions, instead of dropping the control."""
+@pytest.mark.parametrize(
+    "method, match",
+    [
+        ("deterministic", "cannot control a function call"),
+        ("mixed", "cannot control a function call"),
+        ("mixed-fallback", "cannot control a function call"),
+        ("single-catalyst", "Unsupported controlled gate for gridsynth"),
+        ("catalysts", "Unsupported controlled gate for gridsynth"),
+    ],
+)
+def test_gridsynth_ctrl_region_error(method, match):
+    """Test that rotations inside control regions raise an error instead of dropping the control.
+    The catalytic methods lower the control regions themselves and raise the error in the pass,
+    the other methods in the control lowering."""
     dev = qp.device("lightning.qubit", wires=2)
 
     def rotation(x):
@@ -105,9 +116,9 @@ def test_gridsynth_ctrl_region_error():
         qp.ctrl(rotation, control=1)(x)
         return qp.state()
 
-    with pytest.raises(CompileError, match="cannot control a function call"):
+    with pytest.raises(CompileError, match=match):
         qp.qjit(
-            qp.transforms.gridsynth(circuit, epsilon=1e-6),
+            gridsynth(circuit, epsilon=1e-6, method=method),
             capture=True,
             collect_decomp_rules=False,
             skip_preprocess=True,
@@ -516,9 +527,8 @@ def test_catalytic_gridsynth_specs(method, num_catalysts, ppr_basis):
     assert resources.num_wires > 2 + num_catalysts
 
 
-@pytest.mark.parametrize("method", ["catalysts", "single-catalyst"])
+@pytest.mark.parametrize("method", ["single-catalyst", "catalysts"])
 @pytest.mark.parametrize("ppr_basis", [False, True])
-@pytest.mark.xfail(reason="catalytic methods introduce quantum.measure", strict=False)
 def test_catalytic_gridsynth_average_state(method, ppr_basis):
     """Test that the state averaged over executions, which sample their protocol branches, is
     close to the exact state, with rotations in a loop, a subroutine and an adjoint region. The
@@ -549,27 +559,6 @@ def test_catalytic_gridsynth_average_state(method, ppr_basis):
     # Each rotation has diamond-norm error at most 2 eps; single branches deviate by about
     # sqrt(eps), so the average is accurate to about sqrt(eps / runs).
     assert np.linalg.norm(average - expected) < 0.02
-
-
-def test_catalytic_gridsynth_ctrl_error():
-    """Test that rotations inside control regions raise an error with the catalytic methods."""
-    dev = qp.device("lightning.qubit", wires=2)
-
-    def rotation(x):
-        qp.RZ(x, 0)
-
-    @qp.qnode(dev)
-    def circuit(x: float):
-        qp.ctrl(rotation, control=1)(x)
-        return qp.state()
-
-    with pytest.raises(CompileError, match="Unsupported controlled gate for gridsynth"):
-        qp.qjit(
-            gridsynth(circuit, epsilon=1e-6, method="catalysts"),
-            capture=True,
-            collect_decomp_rules=False,
-            skip_preprocess=True,
-        )(0.7)
 
 
 @pytest.mark.parametrize("method", ["catalysts", "single-catalyst"])

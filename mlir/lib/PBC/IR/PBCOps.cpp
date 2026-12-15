@@ -142,19 +142,14 @@ bool catalyst::pbc::isNonStabilizerState(LogicalInitKind initState) {
 }
 
 double catalyst::pbc::catalystStateAngle(LogicalInitKind initState) {
-    double c0, c1;
     if (initState == LogicalInitKind::catalyst_gamma3) {
-        const double s3 = std::sqrt(3.0);
-        c0 = std::sqrt((s3 + 1) / (2 * s3));
-        c1 = std::sqrt((s3 - 1) / (2 * s3));
-    } else {
-        assert(isCatalystState(initState) && "not a catalyst state");
-        const double sign = initState == LogicalInitKind::catalyst_b_plus ? 1.0 : -1.0;
-        const double r = std::sqrt(7 + sign * 4 * std::sqrt(2.0));
-        c0 = std::sqrt((r - 1) / (2 * r));
-        c1 = -std::sqrt((r + 1) / (2 * r));
+        // The Bloch vector of Gamma_3 is (sqrt(2), 0, 1) / sqrt(3).
+        return std::acos(1 / std::sqrt(3.0));
     }
-    return 2 * std::atan2(c1, c0);
+    assert(isCatalystState(initState) && "not a catalyst state");
+    const double sign = initState == LogicalInitKind::catalyst_b_plus ? 1.0 : -1.0;
+    const double r = std::sqrt(7 + sign * 4 * std::sqrt(2.0));
+    return 2 * std::atan2(-std::sqrt((r + 1) / (2 * r)), std::sqrt((r - 1) / (2 * r)));
 }
 
 LogicalResult PrepareStateOp::verify() {
