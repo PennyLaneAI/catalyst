@@ -29,6 +29,7 @@ from pennylane2.transforms.core import BoundTransform
 
 from catalyst.backline import module_attributes
 from catalyst.jax_extras.lowering import get_mlir_attribute_from_pyval
+from catalyst.utils.exceptions import DifferentiableCompileError
 from catalyst.utils.runtime_artifacts import record_device_runtime_artifacts
 
 
@@ -79,6 +80,16 @@ def lower_jaxpr(ctx, jaxpr, metadata=None, fn=None):
     Returns:
         FuncOp
     """
+
+    # Captured derivatives pass (method, h, *argnums) as lowering metadata.
+    if fn is not None and metadata[0] != "fd":
+        for eqn in jaxpr.eqns:
+            if eqn.primitive.name == "quantum_kernel":
+                kernel = eqn.params["call_jaxpr"]
+                if _calculate_diff_method(eqn.params["qnode"], kernel) == "parameter-shift" and any(
+                    op.primitive.name == "var" for op in kernel.eqns
+                ):
+                    raise DifferentiableCompileError("Variance returns are forbidden in gradients")
 
     if fn is None or isinstance(fn, qp.QNode):
         equation = get_call_equation(jaxpr)
