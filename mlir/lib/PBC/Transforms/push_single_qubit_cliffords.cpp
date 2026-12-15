@@ -42,8 +42,9 @@ struct PushSingleQubitCliffordsPass
         RewritePatternSet patterns(&getContext());
         populatePushSingleQubitCliffordsPatterns(patterns);
 
-        // Pushing moves a Clifford strictly later on its qubit and fusing strictly reduces the
-        // number of Cliffords, so the driver reaches a fixed point without an iteration limit.
+        // Pushing moves a Clifford strictly later on its qubit, fusing and absorbing remove
+        // Cliffords, and pulling moves Cliffords out of a loop body, so the driver reaches a fixed
+        // point without an iteration limit.
         GreedyRewriteConfig config;
         config.setMaxIterations(GreedyRewriteConfig::kNoLimit);
 

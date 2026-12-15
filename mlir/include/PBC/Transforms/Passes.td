@@ -130,7 +130,7 @@ def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
 
         Adjacent single-qubit Clifford PPRs on the same qubit are fused into the shortest
         equivalent sequence of at most two PPRs, if that is shorter, with a `quantum.gphase`
-        for the global phase.
+        for the global phase. These phases can be merged with `combine-global-phases`.
 
         A Clifford stops at an operation it cannot pass, such as a gate that is not a PBC
         operation, or the end of the block. If its qubit is then only read by terminal
@@ -138,7 +138,9 @@ def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
         expectation values and variances are replaced by `C^† P C`, negating expectation values
         if needed, and computational basis probabilities, samples and counts are unchanged if `C`
         is diagonal. Discarding means deallocating the qubit, or inserting it into a register
-        that is only deallocated.
+        that is afterwards only deallocated or used for qubits at other static indices. Qubits
+        are only discarded in `quantum.node` functions and outside of `quantum.ctrl` regions,
+        because a controlled Clifford entangles its qubit with the controls.
     }];
 
     let dependentDialects = [

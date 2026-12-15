@@ -108,24 +108,25 @@ func.func @through_for(%q0: !quantum.bit, %n: index) -> !quantum.bit {
 
 // -----
 
-// Cliffords at the end of a loop body that commute with the body leave the loop as D^n, here
-// (X(-pi/4))^3 = -X(pi/4).
+// Cliffords at the end of a loop body that commute with the body leave the loop as D^n, here with
+// n = 3 iterations (i = 2, 5, 8) and (X(-pi/4))^3 = -X(pi/4).
 
 // CHECK-LABEL: @pull_commuting_out_of_loop
 func.func @pull_commuting_out_of_loop(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit) {
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
-    %c3 = arith.constant 3 : index
-    // CHECK: [[r:%.+]]:2 = scf.for {{.*}} = %c0 to %c3 step %c1
+    %c2 = arith.constant 2 : i64
+    %c3 = arith.constant 3 : i64
+    %c9 = arith.constant 9 : i64
+    // CHECK-DAG: [[pi:%.+]] = arith.constant {{-?}}3.14159
+    // CHECK: [[r:%.+]]:2 = scf.for {{.*}} = %c2_i64 to %c9_i64 step %c3_i64
     // CHECK:   [[t:%.+]] = pbc.ppr ["X"](8)
     // CHECK:   [[c:%.+]]:2 = pbc.ppr ["X", "X"](4) [[t]]
     // CHECK:   scf.yield [[c]]#0, [[c]]#1
-    // CHECK: quantum.gphase
+    // CHECK: quantum.gphase([[pi]])
     // CHECK: [[b:%.+]] = pbc.ppr ["X"](4) [[r]]#1
-    // CHECK: quantum.gphase
+    // CHECK: quantum.gphase([[pi]])
     // CHECK: [[a:%.+]] = pbc.ppr ["X"](4) [[r]]#0
     // CHECK: return [[a]], [[b]]
-    %r:2 = scf.for %i = %c0 to %c3 step %c1 iter_args(%a = %q0, %b = %q1) -> (!quantum.bit, !quantum.bit) {
+    %r:2 = scf.for %i = %c2 to %c9 step %c3 iter_args(%a = %q0, %b = %q1) -> (!quantum.bit, !quantum.bit) : i64 {
         %t = pbc.ppr ["X"](8) %a : !quantum.bit
         %c:2 = pbc.ppr ["X", "X"](4) %t, %b : !quantum.bit, !quantum.bit
         %d = pbc.ppr ["X"](-4) %c#0 : !quantum.bit
@@ -137,20 +138,43 @@ func.func @pull_commuting_out_of_loop(%q0: !quantum.bit, %q1: !quantum.bit) -> (
 
 // -----
 
-// A body that never runs drops its trailing Cliffords, as D^0 is the identity.
+// A body that never runs drops its trailing Cliffords, as D^0 is the identity. The loop compares
+// its bounds as unsigned integers, so -2 is larger than 3 and the loop is empty.
 
 // CHECK-LABEL: @drop_from_empty_loop
 func.func @drop_from_empty_loop(%q0: !quantum.bit) -> !quantum.bit {
-    %c0 = arith.constant 0 : index
+    %cm2 = arith.constant -2 : index
     %c1 = arith.constant 1 : index
-    // CHECK: [[r:%.+]] = scf.for
+    %c3 = arith.constant 3 : index
+    // CHECK: [[r:%.+]] = scf.for unsigned
     // CHECK:   [[t:%.+]] = pbc.ppr ["Z"](8)
     // CHECK:   scf.yield [[t]]
     // CHECK-NOT: pbc.ppr
     // CHECK: return [[r]]
-    %r = scf.for %i = %c1 to %c0 step %c1 iter_args(%a = %q0) -> (!quantum.bit) {
+    %r = scf.for unsigned %i = %cm2 to %c3 step %c1 iter_args(%a = %q0) -> (!quantum.bit) {
         %t = pbc.ppr ["Z"](8) %a : !quantum.bit
         %x = pbc.ppr ["X"](2) %t : !quantum.bit
+        scf.yield %x : !quantum.bit
+    }
+    return %r : !quantum.bit
+}
+
+// -----
+
+// The trip count n = 2^63 + 1 exceeds the range of i64, and D^n = (X(pi/4))^(n mod 8) = X(pi/4).
+
+// CHECK-LABEL: @pull_out_of_long_loop
+func.func @pull_out_of_long_loop(%q0: !quantum.bit) -> !quantum.bit {
+    %lb = arith.constant -4611686018427387904 : i64
+    %ub = arith.constant 4611686018427387905 : i64
+    %c1 = arith.constant 1 : i64
+    // CHECK: [[r:%.+]] = scf.for
+    // CHECK-NEXT: scf.yield
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[x:%.+]] = pbc.ppr ["X"](4) [[r]]
+    // CHECK-NEXT: return [[x]]
+    %r = scf.for %i = %lb to %ub step %c1 iter_args(%a = %q0) -> (!quantum.bit) : i64 {
+        %x = pbc.ppr ["X"](4) %a : !quantum.bit
         scf.yield %x : !quantum.bit
     }
     return %r : !quantum.bit
@@ -345,6 +369,9 @@ func.func @for_wire_moves(%q0: !quantum.bit, %q1: !quantum.bit, %n: index) -> (!
 func.func @if_wire_moves(%q0: !quantum.bit, %q1: !quantum.bit, %cond: i1) -> (!quantum.bit, !quantum.bit) {
     // CHECK: [[s:%.+]] = pbc.ppr ["Z"](4) %arg0
     // CHECK: scf.if
+    // CHECK:   scf.yield [[s]], %arg1
+    // CHECK: } else {
+    // CHECK:   scf.yield %arg1, [[s]]
     %0 = pbc.ppr ["Z"](4) %q0 : !quantum.bit
     %r:2 = scf.if %cond -> (!quantum.bit, !quantum.bit) {
         scf.yield %0, %q1 : !quantum.bit, !quantum.bit
@@ -418,7 +445,7 @@ func.func @while_wire_moves(%q0: !quantum.bit, %q1: !quantum.bit, %c: i1) -> (!q
 // deallocated discards the qubit.
 
 // CHECK-LABEL: @absorb_into_expval
-func.func @absorb_into_expval(%r: !quantum.reg) -> (f64, f64) {
+func.func @absorb_into_expval(%r: !quantum.reg) -> (f64, f64) attributes {quantum.node} {
     // CHECK: [[q0:%.+]] = quantum.extract %arg0[ 0]
     // CHECK: [[q1:%.+]] = quantum.extract %arg0[ 1]
     // CHECK: [[t:%.+]] = pbc.ppr ["Y"](-8) [[q0]]
@@ -451,7 +478,7 @@ func.func @absorb_into_expval(%r: !quantum.reg) -> (f64, f64) {
 // Signs propagate through tensor products into expectation values, but not into variances.
 
 // CHECK-LABEL: @absorb_into_tensor_and_var
-func.func @absorb_into_tensor_and_var(%q0: !quantum.bit, %q1: !quantum.bit) -> (f64, f64) {
+func.func @absorb_into_tensor_and_var(%q0: !quantum.bit, %q1: !quantum.bit) -> (f64, f64) attributes {quantum.node} {
     // CHECK-NOT: pbc.ppr
     // CHECK: [[o0:%.+]] = quantum.namedobs %arg0[ PauliZ]
     // CHECK: [[t:%.+]] = quantum.tensor [[o0]]
@@ -473,32 +500,36 @@ func.func @absorb_into_tensor_and_var(%q0: !quantum.bit, %q1: !quantum.bit) -> (
 
 // -----
 
-// Several observables on the same qubit are conjugated individually.
+// Several observables on the same qubit are conjugated individually, and the identity is kept.
 
-// CHECK-LABEL: @absorb_into_two_observables
-func.func @absorb_into_two_observables(%q0: !quantum.bit) -> (f64, f64) {
+// CHECK-LABEL: @absorb_into_several_observables
+func.func @absorb_into_several_observables(%q0: !quantum.bit) -> (f64, f64, f64) attributes {quantum.node} {
     // CHECK-NOT: pbc.ppr
     // CHECK: [[o0:%.+]] = quantum.namedobs %arg0[ PauliZ]
     // CHECK: [[e0:%.+]] = quantum.expval [[o0]]
     // CHECK: [[o1:%.+]] = quantum.namedobs %arg0[ PauliY]
     // CHECK: [[e1:%.+]] = quantum.expval [[o1]]
     // CHECK: [[n1:%.+]] = arith.negf [[e1]]
-    // CHECK: return [[e0]], [[n1]]
+    // CHECK: [[o2:%.+]] = quantum.namedobs %arg0[ Identity]
+    // CHECK: [[e2:%.+]] = quantum.expval [[o2]]
+    // CHECK: return [[e0]], [[n1]], [[e2]]
     %a = pbc.ppr ["Z"](4) %q0 : !quantum.bit
     %o0 = quantum.namedobs %a[PauliZ] : !quantum.obs
     %e0 = quantum.expval %o0 : f64
     %o1 = quantum.namedobs %a[PauliX] : !quantum.obs
     %e1 = quantum.expval %o1 : f64
+    %o2 = quantum.namedobs %a[Identity] : !quantum.obs
+    %e2 = quantum.expval %o2 : f64
     quantum.dealloc_qb %a : !quantum.bit
-    return %e0, %e1 : f64, f64
+    return %e0, %e1, %e2 : f64, f64, f64
 }
 
 // -----
 
-// Computational basis probabilities only absorb diagonal Cliffords.
+// Computational basis probabilities, samples and counts only absorb diagonal Cliffords.
 
 // CHECK-LABEL: @absorb_into_probs
-func.func @absorb_into_probs(%q0: !quantum.bit, %q1: !quantum.bit) -> tensor<4xf64> {
+func.func @absorb_into_probs(%q0: !quantum.bit, %q1: !quantum.bit) -> (tensor<4xf64>, tensor<10x2xf64>, tensor<4xi64>) attributes {quantum.node} {
     // CHECK-NOT: pbc.ppr ["Z"]
     // CHECK: [[b:%.+]] = pbc.ppr ["X"](4) %arg1
     // CHECK: quantum.compbasis qubits %arg0, [[b]]
@@ -506,9 +537,26 @@ func.func @absorb_into_probs(%q0: !quantum.bit, %q1: !quantum.bit) -> tensor<4xf
     %b = pbc.ppr ["X"](4) %q1 : !quantum.bit
     %o = quantum.compbasis qubits %a, %b : !quantum.obs
     %p = quantum.probs %o : tensor<4xf64>
+    %s = quantum.sample %o : tensor<10x2xf64>
+    %e, %c = quantum.counts %o : tensor<4xf64>, tensor<4xi64>
     quantum.dealloc_qb %a : !quantum.bit
     quantum.dealloc_qb %b : !quantum.bit
-    return %p : tensor<4xf64>
+    return %p, %s, %c : tensor<4xf64>, tensor<10x2xf64>, tensor<4xi64>
+}
+
+// -----
+
+// Samples of a Pauli observable are eigenvalues of the observable, which a Clifford can negate.
+
+// CHECK-LABEL: @keep_before_sampled_observable
+func.func @keep_before_sampled_observable(%q0: !quantum.bit) -> tensor<10xf64> attributes {quantum.node} {
+    // CHECK: [[a:%.+]] = pbc.ppr ["X"](2) %arg0
+    // CHECK: quantum.namedobs [[a]][ PauliZ]
+    %a = pbc.ppr ["X"](2) %q0 : !quantum.bit
+    %o = quantum.namedobs %a[PauliZ] : !quantum.obs
+    %s = quantum.sample %o : tensor<10xf64>
+    quantum.dealloc_qb %a : !quantum.bit
+    return %s : tensor<10xf64>
 }
 
 // -----
@@ -516,7 +564,7 @@ func.func @absorb_into_probs(%q0: !quantum.bit, %q1: !quantum.bit) -> tensor<4xf
 // The state is sensitive to every Clifford.
 
 // CHECK-LABEL: @keep_before_state
-func.func @keep_before_state(%q0: !quantum.bit) -> tensor<2xcomplex<f64>> {
+func.func @keep_before_state(%q0: !quantum.bit) -> tensor<2xcomplex<f64>> attributes {quantum.node} {
     // CHECK: [[a:%.+]] = pbc.ppr ["Z"](4) %arg0
     // CHECK: quantum.compbasis qubits [[a]]
     %a = pbc.ppr ["Z"](4) %q0 : !quantum.bit
@@ -531,7 +579,7 @@ func.func @keep_before_state(%q0: !quantum.bit) -> tensor<2xcomplex<f64>> {
 // The Hadamard observable is not a Pauli, so it cannot absorb a Clifford.
 
 // CHECK-LABEL: @keep_before_hadamard_observable
-func.func @keep_before_hadamard_observable(%q0: !quantum.bit) -> f64 {
+func.func @keep_before_hadamard_observable(%q0: !quantum.bit) -> f64 attributes {quantum.node} {
     // CHECK: [[a:%.+]] = pbc.ppr ["Z"](4) %arg0
     // CHECK: quantum.namedobs [[a]][ Hadamard]
     %a = pbc.ppr ["Z"](4) %q0 : !quantum.bit
@@ -546,7 +594,7 @@ func.func @keep_before_hadamard_observable(%q0: !quantum.bit) -> f64 {
 // After passing the final PPM, the Clifford acts on a discarded qubit and is removed.
 
 // CHECK-LABEL: @remove_after_final_ppm
-func.func @remove_after_final_ppm(%r: !quantum.reg) -> i1 {
+func.func @remove_after_final_ppm(%r: !quantum.reg) -> i1 attributes {quantum.node} {
     // CHECK: [[q:%.+]] = quantum.extract
     // CHECK: [[m:%.+]], [[o:%.+]] = pbc.ppm ["Y"] [[q]]
     // CHECK-NOT: pbc.ppr
@@ -564,7 +612,7 @@ func.func @remove_after_final_ppm(%r: !quantum.reg) -> i1 {
 // The qubit is extracted again after the insertion, so the Clifford stays.
 
 // CHECK-LABEL: @keep_if_reextracted
-func.func @keep_if_reextracted(%r: !quantum.reg) -> !quantum.reg {
+func.func @keep_if_reextracted(%r: !quantum.reg) -> !quantum.reg attributes {quantum.node} {
     // CHECK: [[q:%.+]] = quantum.extract
     // CHECK: [[a:%.+]] = pbc.ppr ["X"](4) [[q]]
     // CHECK: quantum.insert {{.*}}, [[a]]
@@ -579,10 +627,51 @@ func.func @keep_if_reextracted(%r: !quantum.reg) -> !quantum.reg {
 
 // -----
 
+// Under control, a Clifford on a fresh qubit entangles it with the controls, so it is not removed
+// when the qubit is discarded. Fusion is still allowed, as it keeps the global phase.
+
+// CHECK-LABEL: @keep_discarded_under_ctrl
+func.func @keep_discarded_under_ctrl(%ctrl: !quantum.bit, %q: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {quantum.node} {
+    %true = arith.constant true
+    // CHECK: quantum.ctrl
+    // CHECK:   [[w:%.+]] = quantum.alloc_qb
+    // CHECK:   [[x:%.+]] = pbc.ppr ["X"](2) [[w]]
+    // CHECK:   quantum.dealloc_qb [[x]]
+    // CHECK:   [[z:%.+]] = pbc.ppr ["Z"](2)
+    // CHECK:   quantum.yield [[z]]
+    %outc, %outq = quantum.ctrl(%ctrl) ctrlvals(%true) (%q) : !quantum.bit -> !quantum.bit {
+    ^bb0(%arg0: !quantum.bit):
+        %w = quantum.alloc_qb : !quantum.bit
+        %x = pbc.ppr ["X"](2) %w : !quantum.bit
+        quantum.dealloc_qb %x : !quantum.bit
+        %s = pbc.ppr ["Z"](4) %arg0 : !quantum.bit
+        %t = pbc.ppr ["Z"](4) %s : !quantum.bit
+        quantum.yield %t : !quantum.bit
+    }
+    return %outc, %outq : !quantum.bit, !quantum.bit
+}
+
+// -----
+
+// A function without the quantum.node attribute might be called under control, so the same holds.
+
+// CHECK-LABEL: @keep_discarded_in_subroutine
+func.func @keep_discarded_in_subroutine() {
+    // CHECK: [[w:%.+]] = quantum.alloc_qb
+    // CHECK: [[x:%.+]] = pbc.ppr ["X"](2) [[w]]
+    // CHECK: quantum.dealloc_qb [[x]]
+    %w = quantum.alloc_qb : !quantum.bit
+    %x = pbc.ppr ["X"](2) %w : !quantum.bit
+    quantum.dealloc_qb %x : !quantum.bit
+    return
+}
+
+// -----
+
 // Register insertion stops the push.
 
 // CHECK-LABEL: @stop_at_insert
-func.func @stop_at_insert(%reg: !quantum.reg) -> !quantum.reg {
+func.func @stop_at_insert(%reg: !quantum.reg) -> !quantum.reg attributes {quantum.node} {
     // CHECK: [[q:%.+]] = quantum.extract
     // CHECK: [[s:%.+]] = pbc.ppr ["Z"](4) [[q]]
     // CHECK: quantum.insert {{.*}}, [[s]]
@@ -630,7 +719,7 @@ func.func @fuse_s_s(%q0: !quantum.bit) -> !quantum.bit {
 
 // CHECK-LABEL: @fuse_to_identity
 func.func @fuse_to_identity(%q0: !quantum.bit) -> !quantum.bit {
-    // CHECK: [[pi:%.+]] = arith.constant 3.14159
+    // CHECK: [[pi:%.+]] = arith.constant {{-?}}3.14159
     // CHECK: quantum.gphase([[pi]])
     // CHECK-NOT: pbc.ppr
     // CHECK: return %arg0

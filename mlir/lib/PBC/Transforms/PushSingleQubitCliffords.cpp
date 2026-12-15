@@ -24,6 +24,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Utils/StaticValueUtils.h"
 #include "mlir/IR/PatternMatch.h"
@@ -31,7 +32,6 @@
 #include "PBC/IR/PBCOpInterfaces.h"
 #include "PBC/IR/PBCOps.h"
 #include "PBC/Transforms/Patterns.h"
-#include "PBC/Utils/PauliStringWrapper.h"
 #include "Quantum/IR/QuantumOps.h"
 
 using llvm::dbgs;
@@ -57,42 +57,37 @@ StringRef getAxis(PPRotationOp clifford) {
     return cast<StringAttr>(clifford.getPauliProduct()[0]).getValue();
 }
 
-PauliWord toPauliWord(ArrayAttr product) {
-    PauliWord word;
-    for (StringRef letter : product.getAsValueRange<StringAttr>()) {
-        word.push_back(letter.str());
+/// Compute C^† P C for a single-qubit Clifford PPR C and a single-qubit Pauli P. Returns the new
+/// Pauli and whether its sign flips.
+std::pair<StringRef, bool> conjugate(PPRotationOp clifford, StringRef pauli) {
+    constexpr StringLiteral paulis = "XYZ";
+    size_t axisIdx = paulis.find(getAxis(clifford));
+    size_t pauliIdx = paulis.find(pauli);
+    if (axisIdx == StringRef::npos || pauliIdx == StringRef::npos || axisIdx == pauliIdx) {
+        return {pauli, false};
     }
-    return word;
-}
 
-/// Compute C^† P C for a single-qubit Clifford PPR C acting on the letter at `qubitIdx` of the
-/// Pauli word P, with the commutation rules of commute-ppr. Returns the new word and whether its
-/// sign flips.
-std::pair<PauliWord, bool> conjugate(PPRotationOp clifford, const PauliWord &word,
-                                     unsigned qubitIdx) {
-    PauliWord cliffordWord(word.size(), "I");
-    cliffordWord[qubitIdx] = getAxis(clifford).str();
-    PauliStringWrapper lhs = PauliStringWrapper::from_pauli_word(cliffordWord);
-    PauliStringWrapper rhs = PauliStringWrapper::from_pauli_word(word);
-    if (lhs.commutes(rhs)) {
-        return {word, false};
+    // A Pauli rotation is C = ±i A, so C^† P C = A P A = -P.
+    int8_t rotationKind = clifford.getRotationKind();
+    if (rotationKind == 2 || rotationKind == -2) {
+        return {pauli, true};
     }
-    lhs.op = cast<PBCOpInterface>(clifford.getOperation());
-    lhs.updateSign(clifford.getRotationKind() < 0);
-    PauliStringWrapper image = lhs.computeCommutationRulesWith(rhs);
-    return {image.get_pauli_word(), image.isNegative()};
+
+    // C = exp(-i s pi/4 A) gives C^† P C = i s A P, which is -s R if (A, P, R) is a cyclic
+    // permutation of (X, Y, Z), and s R otherwise.
+    bool cyclic = (pauliIdx + 3 - axisIdx) % 3 == 1;
+    return {paulis.substr(3 - axisIdx - pauliIdx, 1), cyclic == (rotationKind > 0)};
 }
 
 /// Compute D^† P D for the run D of single-qubit Cliffords, given in the order they are applied.
-std::pair<PauliWord, bool> conjugateByRun(ArrayRef<PPRotationOp> run, PauliWord word,
-                                          unsigned qubitIdx) {
+std::pair<StringRef, bool> conjugateByRun(ArrayRef<PPRotationOp> run, StringRef pauli) {
     bool negative = false;
     for (PPRotationOp clifford : llvm::reverse(run)) {
-        auto [image, flipped] = conjugate(clifford, word, qubitIdx);
-        word = std::move(image);
+        auto [image, flipped] = conjugate(clifford, pauli);
+        pauli = image;
         negative = negative != flipped;
     }
-    return {word, negative};
+    return {pauli, negative};
 }
 
 //===----------------------------------------------------------------------===//
@@ -402,8 +397,9 @@ LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<Conjuga
 /// word and whether its sign flips.
 std::pair<ArrayAttr, bool> conjugateWord(ArrayAttr product, unsigned qubitIdx,
                                          PPRotationOp clifford, Builder &builder) {
-    auto [word, negative] = conjugate(clifford, toPauliWord(product), qubitIdx);
-    SmallVector<StringRef> letters(word.begin(), word.end());
+    SmallVector<StringRef> letters(product.getAsValueRange<StringAttr>());
+    auto [image, negative] = conjugate(clifford, letters[qubitIdx]);
+    letters[qubitIdx] = image;
     return {builder.getStrArrayAttr(letters), negative};
 }
 
@@ -463,9 +459,9 @@ SmallVector<ArrayAttr, 2> getSiteProducts(const ConjugationSite &site) {
 bool commutesWithSites(ArrayRef<ConjugationSite> sites, ArrayRef<PPRotationOp> run) {
     return llvm::all_of(sites, [&](const ConjugationSite &site) {
         return llvm::all_of(getSiteProducts(site), [&](ArrayAttr product) {
-            PauliWord word = toPauliWord(product);
-            auto [image, negative] = conjugateByRun(run, word, site.qubitIdx);
-            return llvm::equal(image, word) && !negative;
+            StringRef letter = cast<StringAttr>(product[site.qubitIdx]).getValue();
+            auto [image, negative] = conjugateByRun(run, letter);
+            return image == letter && !negative;
         });
     });
 }
@@ -624,6 +620,13 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
         }
         bool diagonal = getAxis(op) == "Z" || getAxis(op) == "I";
 
+        // A controlled Clifford entangles its qubit with the controls, so it may only be dropped
+        // with the qubit outside of quantum.ctrl regions and of functions that could be called
+        // from one.
+        auto func = op->getParentOfType<func::FuncOp>();
+        bool mayDiscard =
+            func && func->hasAttr("quantum.node") && !op->getParentOfType<quantum::CtrlOp>();
+
         // The letters of the named observables Identity, PauliX, PauliY and PauliZ, in the order of
         // their enum values.
         constexpr StringLiteral namedPaulis = "IXYZ";
@@ -642,12 +645,12 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
                 if (failed(collectObservableReaders(namedObs.getObs(), expvals))) {
                     return failure();
                 }
-                auto letter = namedPaulis.substr(static_cast<size_t>(namedObs.getType()), 1);
-                auto [image, negative] = conjugate(op, {letter.str()}, 0);
+                StringRef letter = namedPaulis.substr(static_cast<size_t>(namedObs.getType()), 1);
+                auto [image, negative] = conjugate(op, letter);
                 if (negative) {
                     negatedExpvals.append(expvals);
                 }
-                auto type = static_cast<quantum::NamedObservable>(namedPaulis.find(image[0]));
+                auto type = static_cast<quantum::NamedObservable>(namedPaulis.find(image));
                 observables.push_back({namedObs, type});
                 continue;
             }
@@ -660,10 +663,11 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
                 }
                 continue;
             }
-            if (isa<quantum::DeallocQubitOp>(user)) {
+            if (mayDiscard && isa<quantum::DeallocQubitOp>(user)) {
                 continue;
             }
-            if (auto insert = dyn_cast<quantum::InsertOp>(user); insert && isDiscarded(insert)) {
+            if (auto insert = dyn_cast<quantum::InsertOp>(user);
+                mayDiscard && insert && isDiscarded(insert)) {
                 continue;
             }
             return failure();
@@ -685,20 +689,42 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
     }
 };
 
+/// The trip count of `forOp`, if its bounds and step are constants. Unlike
+/// scf::ForOp::getStaticTripCount, this does not overflow if ub - lb exceeds the bound type.
+std::optional<APInt> getTripCount(scf::ForOp forOp) {
+    auto lb = getConstantAPIntValue(forOp.getLowerBound());
+    auto ub = getConstantAPIntValue(forOp.getUpperBound());
+    auto step = getConstantAPIntValue(forOp.getStep());
+    if (!lb || !ub || !step) {
+        return std::nullopt;
+    }
+    unsigned width = lb->first.getBitWidth() + 1;
+    auto extend = [&](const APInt &value) {
+        return forOp.getUnsignedCmp() ? value.zext(width) : value.sext(width);
+    };
+    APInt lower = extend(lb->first);
+    APInt upper = extend(ub->first);
+    APInt stride = extend(step->first);
+    if (!stride.isStrictlyPositive()) {
+        return std::nullopt;
+    }
+    if (upper.sle(lower)) {
+        return APInt(width, 0);
+    }
+    return (upper - lower + stride - 1).udiv(stride);
+}
+
 /// Moves the single-qubit Cliffords D at the end of the body V of an `scf.for` loop with a static
 /// trip count n out of the loop, if D commutes with the operations of V on the qubit. Then
-/// (D V)^n = D^n V^n, and D^n is applied after the loop. The loop itself is left unchanged.
+/// (D V)^n = D^n V^n, so D is removed from the body and D^n is applied after the loop.
 struct PullCliffordsOutOfLoop : public OpRewritePattern<scf::ForOp> {
     using OpRewritePattern::OpRewritePattern;
 
     LogicalResult matchAndRewrite(scf::ForOp forOp, PatternRewriter &rewriter) const override {
-        std::optional<int64_t> lb = getConstantIntValue(forOp.getLowerBound());
-        std::optional<int64_t> ub = getConstantIntValue(forOp.getUpperBound());
-        std::optional<int64_t> step = getConstantIntValue(forOp.getStep());
-        if (!lb || !ub || !step || *step <= 0) {
+        std::optional<APInt> tripCount = getTripCount(forOp);
+        if (!tripCount) {
             return failure();
         }
-        int64_t tripCount = *ub > *lb ? (*ub - *lb + *step - 1) / *step : 0;
 
         Block *body = forOp.getBody();
         auto yield = cast<scf::YieldOp>(body->getTerminator());
@@ -732,14 +758,16 @@ struct PullCliffordsOutOfLoop : public OpRewritePattern<scf::ForOp> {
             });
 
             // D^0 is the identity, so a body that never runs can always drop D.
-            if (tripCount > 0 && !commutesWithSites(sites, runOps)) {
+            if (!tripCount->isZero() && !commutesWithSites(sites, runOps)) {
                 continue;
             }
 
             LLVM_DEBUG(dbgs() << "Pulling " << runOps.size() << " Cliffords out of a loop with "
-                              << tripCount << " iterations\n");
+                              << *tripCount << " iterations\n");
 
-            Matrix runPower = power(getRunMatrix(runOps), tripCount);
+            // The orders of all products of single-qubit Clifford PPRs divide 24, and smaller
+            // exponents keep the rounding errors of the matrix products small.
+            Matrix runPower = power(getRunMatrix(runOps), tripCount->urem(24));
             rewriter.modifyOpInPlace(
                 yield, [&] { yield->setOperand(idx, runOps.front().getInQubits()[0]); });
             for (PPRotationOp op : llvm::reverse(runOps)) {

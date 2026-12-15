@@ -1189,8 +1189,8 @@ commute_ppr = qp.transform(pass_name="commute-ppr", setup_inputs=commute_ppr_set
 
 
 def push_single_qubit_cliffords_setup_inputs():
-    r"""A quantum compilation pass that moves single-qubit Clifford and Pauli Pauli product
-    rotations (PPRs), :math:`\exp(-iP\tfrac{\pi}{4})` and :math:`\exp(-iP\tfrac{\pi}{2})` with
+    r"""A quantum compilation pass that moves single-qubit Clifford Pauli product rotations
+    (PPRs), :math:`\exp(-iP\tfrac{\pi}{4})` and :math:`\exp(-iP\tfrac{\pi}{2})` with
     :math:`P \in \{X, Y, Z\}`, towards the end of the circuit.
 
     .. note::
