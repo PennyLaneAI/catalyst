@@ -165,33 +165,3 @@ func.func @test_fabricate_multiple_qubits() -> (!quantum.bit, !quantum.bit) {
     // CHECK: [[OUT2:%.+]] = quantum.custom "T"() [[H2]] : !quantum.bit
     // CHECK: return [[OUT1]], [[OUT2]]
 }
-
-// -----
-
-// Test lowering the catalyst states of arXiv:2612.13839 to RY(beta)|0>
-func.func @test_fabricate_catalysts() -> (!quantum.bit, !quantum.bit, !quantum.bit) {
-    %0 = pbc.fabricate catalyst_gamma3 : !quantum.bit
-    %1 = pbc.fabricate catalyst_b_plus : !quantum.bit
-    %2 = pbc.fabricate catalyst_b_minus : !quantum.bit
-    return %0, %1, %2 : !quantum.bit, !quantum.bit, !quantum.bit
-
-    // CHECK-LABEL: func.func @test_fabricate_catalysts
-    // CHECK-DAG: [[GAMMA:%.+]] = arith.constant 0.95531661812450{{[0-9]+}} : f64
-    // CHECK-DAG: [[BPLUS:%.+]] = arith.constant -1.85572045341695{{[0-9]+}} : f64
-    // CHECK-DAG: [[BMINUS:%.+]] = arith.constant -2.61168986384086{{[0-9]+}} : f64
-    // CHECK: [[Q0:%.+]] = quantum.alloc_qb : !quantum.bit
-    // CHECK: [[OUT0:%.+]] = quantum.custom "RY"([[GAMMA]]) [[Q0]] : !quantum.bit
-    // CHECK: [[Q1:%.+]] = quantum.alloc_qb : !quantum.bit
-    // CHECK: [[OUT1:%.+]] = quantum.custom "RY"([[BPLUS]]) [[Q1]] : !quantum.bit
-    // CHECK: [[Q2:%.+]] = quantum.alloc_qb : !quantum.bit
-    // CHECK: [[OUT2:%.+]] = quantum.custom "RY"([[BMINUS]]) [[Q2]] : !quantum.bit
-    // CHECK: return [[OUT0]], [[OUT1]], [[OUT2]]
-}
-
-// -----
-
-func.func @test_prepare_catalyst_invalid() -> !quantum.bit {
-    // expected-error@+1 {{Magic state cannot be prepared by this operation}}
-    %0 = pbc.prepare catalyst_gamma3 : !quantum.bit
-    return %0 : !quantum.bit
-}

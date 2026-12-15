@@ -468,6 +468,7 @@
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
   [(#3579)](https://github.com/PennyLaneAI/catalyst/pull/3579)
   [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
+  [(#3595)](https://github.com/PennyLaneAI/catalyst/pull/3595)
 
   - `method="mixed"` ([arXiv:2203.10064](https://arxiv.org/abs/2203.10064), Section 3.4) randomly
     applies an under- or an over-rotating Clifford+T sequence to each rotation, with probabilities
@@ -477,17 +478,19 @@
     temporary auxiliary qubit and a mid-circuit measurement per rotation.
   - `method="single-catalyst"` and `method="catalysts"`
     ([arXiv:2612.13839](https://arxiv.org/abs/2612.13839)) roughly halve it once more. Each qnode
-    prepares one (`"single-catalyst"`) or three (`"catalysts"`) catalyst states once, and all
-    rotations reuse them. The catalysts reduce the cost of phase gates, with the first catalyst
-    already providing most of the reduction.
+    prepares one (`"single-catalyst"`) or three (`"catalysts"`) catalyst states once, at the cost
+    of about one `"mixed-fallback"` rotation each, and all rotations reuse them. The catalysts
+    reduce the cost of phase gates, with the first catalyst already providing most of the
+    reduction.
 
   ```python
-  def t_count(method):
+  def t_count(method, num_rotations):
       @qp.qjit(target="mlir")
       @qp.transforms.gridsynth(epsilon=1e-6, method=method)
       @qp.qnode(qp.device("null.qubit", wires=1))
       def circuit(x: float):
-          qp.RZ(x, 0)
+          for _ in range(num_rotations):
+              qp.RZ(x, 0)
           return qp.expval(qp.Z(0))
 
       ops = qp.analyze(circuit, level="user")(1.1).resources.quantum_operations
@@ -496,8 +499,10 @@
 
   ```pycon
   >>> methods = ["deterministic", "mixed", "mixed-fallback", "single-catalyst", "catalysts"]
-  >>> [t_count(m) for m in methods]
-  [63, 31, 16, 7, 6]
+  >>> [t_count(m, 1) for m in methods]
+  [63, 31, 16, 22, 52]
+  >>> [t_count(m, 100) for m in methods]
+  [6210, 3095, 1524, 667, 643]
   ```
 
   ```python
@@ -1813,10 +1818,8 @@
 
 <h3>Internal changes ⚙️</h3>
 
-* `pbc.fabricate` supports the catalyst states `catalyst_gamma3`, `catalyst_b_plus` and
-  `catalyst_b_minus` of the catalytic `gridsynth` methods, which `lower-pbc-init-ops` prepares as
-  exact `RY` rotations. The `rt_rsdecomp` runtime library has new `rs_catalytic_*` functions that
-  compile and step through the catalytic protocols.
+* The `rt_rsdecomp` runtime library has new `rs_catalytic_*` functions that compile and step
+  through the protocols of the catalytic `gridsynth` methods.
   [(#3592)](https://github.com/PennyLaneAI/catalyst/pull/3592)
 
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which

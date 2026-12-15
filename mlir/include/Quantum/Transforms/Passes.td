@@ -169,9 +169,9 @@ def GridsynthPass : Pass<"gridsynth"> {
 
         With `method=single-catalyst` and `method=catalysts`, rotations use the catalytic mixed
         fallback protocols of arXiv:2612.13839, with catalyst states that each qnode prepares once
-        and passes to every rotation. Each rotation runs a loop over the steps of a protocol that
-        the runtime compiles at execution time. Below an epsilon of 1e-12, these methods use the
-        `mixed-fallback` lowering.
+        (with `mixed-fallback` rotations) and passes to every rotation. Each rotation runs a loop
+        over the steps of a protocol that the runtime compiles at execution time. Below an epsilon
+        of 1e-12, these methods use the `mixed-fallback` lowering.
     }];
 
     let options = [Option<

@@ -99,23 +99,30 @@ func.func private @no_rotations(%q: !quantum.bit) -> !quantum.bit {
     return %q1 : !quantum.bit
 }
 
-// COM: A qnode fabricates its catalysts once, after initializing the device, passes them to every
-// COM: rotation, and releases them before the terminal measurements.
+// COM: A qnode prepares its catalysts once, after initializing the device, as RY(beta)|0> with a
+// COM: mixed fallback RZ, passes them to every rotation, and releases them before the terminal
+// COM: measurements.
 
 // CHECK-LABEL:  func.func @circuit
 // CHECK-SAME:   ([[X:%.+]]: f64, {{%.+}}: index, {{%.+}}: i1)
+// CHECK-DAG:    [[HALF:%.+]] = arith.constant -5.000000e-01 : f64
+// CHECK-DAG:    [[BETA_G:%.+]] = arith.constant 0.9553166181245093 : f64
+// THREE-DAG:    [[BETA_P:%.+]] = arith.constant -1.8557204534169591 : f64
+// THREE-DAG:    [[BETA_M:%.+]] = arith.constant -2.611689863840867 : f64
 // CHECK:        quantum.device
-// SINGLE-NEXT:  [[G:%.+]] = pbc.fabricate  catalyst_gamma3 : !quantum.bit
-// THREE-NEXT:   [[G:%.+]] = pbc.fabricate  catalyst_gamma3 : !quantum.bit
-// THREE-NEXT:   [[P:%.+]] = pbc.fabricate  catalyst_b_plus : !quantum.bit
-// THREE-NEXT:   [[M:%.+]] = pbc.fabricate  catalyst_b_minus : !quantum.bit
-// CHECK-NOT:    pbc.fabricate
+// CHECK-NEXT:   [[G0:%.+]] = quantum.alloc_qb
+// CHECK-NEXT:   [[G1:%.+]] = quantum.custom "Hadamard"() [[G0]]
+// SINGLE-NEXT:  [[G2:%.+]] = call @__catalyst_decompose_RZ_mixed_fallback([[G1]], [[BETA_G]])
+// THREE-NEXT:   [[G2:%.+]] = call @__catalyst_decompose_RZ_mixed_fallback_ppr_basis([[G1]], [[BETA_G]])
+// CHECK-NEXT:   [[G3:%.+]] = quantum.custom "Hadamard"() [[G2]]
+// CHECK-NEXT:   [[G:%.+]] = quantum.custom "S"() [[G3]]
+// THREE:        call @__catalyst_decompose_RZ_mixed_fallback_ppr_basis({{%.+}}, [[BETA_P]])
+// THREE:        call @__catalyst_decompose_RZ_mixed_fallback_ppr_basis({{%.+}}, [[BETA_M]])
 // CHECK:        scf.for
 // CHECK-SAME:   [[G]]
 // CHECK:          func.call @__catalyst_decompose_RZ
 // CHECK:        scf.if
 // CHECK:          func.call @__catalyst_decompose_RZ
-// CHECK:          [[HALF:%.+]] = arith.constant -5.000000e-01 : f64
 // CHECK:          [[PS_PHASE:%.+]] = arith.mulf [[X]], [[HALF]]
 // CHECK:          quantum.gphase([[PS_PHASE]])
 // CHECK-NOT:    quantum.adjoint
@@ -125,9 +132,17 @@ func.func private @no_rotations(%q: !quantum.bit) -> !quantum.bit {
 // CHECK:        call @__catalyst_decompose_RZ{{.*}}([[DOUBLE]],
 // CHECK:        call @no_rotations({{%.+}}) : (!quantum.bit) -> !quantum.bit
 // CHECK:        [[SUB:%.+]]:{{[0-9]+}} = call @sub([[X]],
-// CHECK:        quantum.dealloc_qb [[SUB]]#1
-// THREE:        quantum.dealloc_qb [[SUB]]#2
-// THREE:        quantum.dealloc_qb [[SUB]]#3
+// SINGLE:       {{%.+}}, [[G_OUT:%.+]] = quantum.measure [[SUB]]#1
+// THREE:        {{%.+}}, [[G_OUT:%.+]] = pbc.ppm ["Z"] [[SUB]]#1
+// CHECK-NEXT:   quantum.dealloc_qb [[G_OUT]]
+// THREE-NEXT:   [[P_RES:%.+]], [[P_OUT:%.+]] = pbc.ppm ["Z"] [[SUB]]#2
+// THREE-NEXT:   [[P_PHASE:%.+]] = arith.select [[P_RES]]
+// THREE-NEXT:   quantum.gphase([[P_PHASE]])
+// THREE-NEXT:   quantum.dealloc_qb [[P_OUT]]
+// THREE-NEXT:   [[M_RES:%.+]], [[M_OUT:%.+]] = pbc.ppm ["Z"] [[SUB]]#3
+// THREE-NEXT:   [[M_PHASE:%.+]] = arith.select [[M_RES]]
+// THREE-NEXT:   quantum.gphase([[M_PHASE]])
+// THREE-NEXT:   quantum.dealloc_qb [[M_OUT]]
 // CHECK:        quantum.namedobs
 // CHECK:        quantum.device_release
 func.func @circuit(%x: f64, %n: index, %c: i1) -> f64 attributes {quantum.node} {
