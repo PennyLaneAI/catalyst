@@ -29,6 +29,7 @@
 #include "DataView.hpp"
 #include "Exception.hpp"
 #include "QuantumDevice.hpp"
+#include "RecordingQuantumDevice.hpp"
 
 namespace Catalyst::Runtime {
 
@@ -300,6 +301,11 @@ class ExecutionContext final {
 
     bool initial_tape_recorder_status{false};
 
+    // The recorder is destroyed before the pooled backend it references.
+    std::string tracking_file;
+    std::unique_ptr<RecordingQuantumDevice> recording_device{nullptr};
+    bool tracking_finished{false};
+
     // ExecutionContext pointers
     std::unique_ptr<MemoryManager> memory_man_ptr{nullptr};
 
@@ -342,6 +348,27 @@ class ExecutionContext final {
         return memory_man_ptr;
     }
 
+    void setTrackingFile(const char *path) {
+        RT_FAIL_IF(!device_pool.empty(),
+                   "Resource tracking must be configured before device initialization");
+        tracking_file = path ? path : "";
+    }
+
+    [[nodiscard]] auto getRecordingDevice() const -> RecordingQuantumDevice * {
+        return recording_device.get();
+    }
+
+    void finishTracking() {
+        if (tracking_file.empty() || tracking_finished) {
+            return;
+        }
+        RT_FAIL_IF(!recording_device, "No device was executed while resource tracking was enabled");
+        RT_FAIL_IF(device_pool.front()->getDeviceStatus() == RTDeviceStatus::Active,
+                   "Release the active device before finishing resource tracking");
+        recording_device->WriteResources(tracking_file);
+        tracking_finished = true;
+    }
+
     // Uniform random number in [0, 1) from the PRNG for compiler-inserted randomness (e.g. ZNE
     // random local folding, mixed gridsynth). Decoupled from the measurement-readout stream.
     [[nodiscard]] double getRandomNumber() {
@@ -353,6 +380,9 @@ class ExecutionContext final {
                                          std::string_view rtd_kwargs, bool auto_qubit_management)
         -> const std::shared_ptr<RTDevice> & {
         std::lock_guard<std::mutex> lock(pool_mu);
+
+        RT_FAIL_IF(tracking_finished,
+                   "Cannot initialize a device after finishing resource tracking");
 
         auto device =
             std::make_shared<RTDevice>(rtd_lib, rtd_name, rtd_kwargs, auto_qubit_management);
@@ -366,6 +396,8 @@ class ExecutionContext final {
             }
         }
 
+        RT_FAIL_IF(!tracking_file.empty() && !device_pool.empty(),
+                   "Resource tracking supports only one backend instance per invocation");
         RT_ASSERT(device->getQuantumDevicePtr());
 
         // Add a new device
@@ -374,6 +406,10 @@ class ExecutionContext final {
             device->getQuantumDevicePtr()->SetDevicePRNG(&(this->gen));
         } else {
             device->getQuantumDevicePtr()->SetDevicePRNG(nullptr);
+        }
+        if (!tracking_file.empty()) {
+            recording_device =
+                std::make_unique<RecordingQuantumDevice>(*device->getQuantumDevicePtr());
         }
         device_pool.push_back(device);
 

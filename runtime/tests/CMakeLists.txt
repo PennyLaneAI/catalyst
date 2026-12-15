@@ -57,6 +57,7 @@ target_sources(runner_tests_qir_runtime PRIVATE
     Test_DataView.cpp
     Test_NullQubit.cpp
     Test_ResourceTracker.cpp
+    Test_RecordingQuantumDevice.cpp
     Test_SharedLibraryManager.cpp
 )
 

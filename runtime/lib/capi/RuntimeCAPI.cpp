@@ -83,8 +83,12 @@ std::vector<bool> getModifiersControlledValues(const Modifiers *modifiers) {
 /**
  * @brief get the active device.
  */
-auto getQuantumDevicePtr() -> const std::unique_ptr<QuantumDevice> & {
-    return RTD_PTR->getQuantumDevicePtr();
+auto getQuantumDevicePtr() -> QuantumDevice * {
+    RT_FAIL_IF(!RTD_PTR, "No active device");
+    if (auto *recorder = CTX->getRecordingDevice()) {
+        return recorder;
+    }
+    return RTD_PTR->getQuantumDevicePtr().get();
 }
 
 /**
@@ -226,6 +230,16 @@ void __catalyst__rt__print_tensor(OpaqueMemRefT *c_memref, bool printDescriptor)
 void __catalyst__rt__fail_cstr(const char *cstr) { RT_FAIL(cstr); }
 
 void __catalyst__rt__initialize(uint32_t *seed) { CTX = std::make_unique<ExecutionContext>(seed); }
+
+void __catalyst__rt__set_tracking_file(const char *path) {
+    RT_FAIL_IF(!CTX, "Invalid use of the global driver before initialization");
+    CTX->setTrackingFile(path);
+}
+
+void __catalyst__rt__finish_tracking() {
+    RT_FAIL_IF(!CTX, "Invalid use of the global driver before initialization");
+    CTX->finishTracking();
+}
 
 void __catalyst__rt__finalize() {
     RTD_PTR = nullptr;

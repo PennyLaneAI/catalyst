@@ -25,6 +25,15 @@ extern "C" {
 // Quantum Runtime Instructions
 void __catalyst__rt__fail_cstr(const char *);
 void __catalyst__rt__initialize(uint32_t *);
+
+// Configure after initialize and before the first device_init. The path is copied;
+// nullptr or an empty path disables tracking. Options are fixed once a device is initialized.
+void __catalyst__rt__set_tracking_file(const char *path);
+// After successful execution and device_release, write one flat resource report.
+// The destination must not exist. Errors propagate; finalize always discards tracking state
+// without writing, so failed executions can be cleaned up without publishing partial reports.
+void __catalyst__rt__finish_tracking();
+
 void __catalyst__rt__device_init(int8_t *, int8_t *, int8_t *, int64_t, bool);
 void __catalyst__rt__device_release();
 void __catalyst__rt__finalize();
