@@ -1178,13 +1178,15 @@ LogicalResult applyCatalyticGridsynth(ModuleOp module, double epsilon, bool pprB
                 Value catalyst = qref::AllocQubitOp::create(builder, loc);
                 Value beta = arith::ConstantOp::create(builder, loc,
                                                        builder.getF64FloatAttr(catalystAngles[i]));
-                for (auto [gate, params] :
-                     {std::pair{"Hadamard", ValueRange{}}, std::pair{"RZ", ValueRange{beta}},
-                      std::pair{"Hadamard", ValueRange{}}, std::pair{"S", ValueRange{}}}) {
-                    qref::CustomOp::create(builder, loc, params, ValueRange{catalyst}, gate,
+                auto gate = [&](StringRef name, ValueRange params) {
+                    qref::CustomOp::create(builder, loc, params, ValueRange{catalyst}, name,
                                            /*adjoint=*/false, /*ctrl_qubits=*/ValueRange{},
                                            /*ctrl_values=*/ValueRange{});
-                }
+                };
+                gate("Hadamard", {});
+                gate("RZ", beta);
+                gate("Hadamard", {});
+                gate("S", {});
                 catalysts.push_back(catalyst);
             }
             // Released before the terminal measurements, which act on the device's qubits.
