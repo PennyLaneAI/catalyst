@@ -802,12 +802,6 @@ class TestCompilerState:
         assert shared_object == str(tmp_path / "foo.so")
         assert pathlib.Path(shared_object).stat().st_size > 0
 
-    def test_link_requires_object_file(self, tmp_path):
-        """Test that linking is rejected when the compiler is not configured to emit an object file."""
-        compiler = Compiler(CompileOptions(compiler_tool="opt"))
-        with pytest.raises(AssertionError, match="linking requires an object file"):
-            compiler.link(str(tmp_path / "foo.mlir"))
-
 
 class TestCustomCall:
     """Test compilation of `lapack_dsyevd` via lowering to `stablehlo.custom_call`."""

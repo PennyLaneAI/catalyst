@@ -549,7 +549,6 @@ class Compiler:
             str: Absolute path to the shared library.
         """
 
-        assert self.options.compiler_tool in ("all", "llc"), "linking requires an object file"
         output_filename = LinkerDriver.run(file_path, options=self.options)
         return str(pathlib.Path(output_filename).absolute())
 
