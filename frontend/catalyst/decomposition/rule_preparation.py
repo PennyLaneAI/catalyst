@@ -228,13 +228,14 @@ def collect_resources_for_op(
         op_name (str): the operator's name, as PennyLane registers its rules
         kwargs (dict): the arguments to compute the resources with
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
-        op_cls (type): operator class used for registry lookup, when available
+        op_cls (type): operator class used to reconstruct an instance for rule lookup
         modifiers (ModifierState): the modifiers to spell on each produced id
 
     Returns:
         list[CollectedRule]: source rules and their resource counts, in registry order
     """
-    decomp_rules = list(qp.decomposition.list_decomps(op_cls or op_name))
+    op = build_base_op(op_cls, kwargs, is_custom_op) if op_cls is not None else op_name
+    decomp_rules = list(qp.decomposition.list_decomps(op))
     args, kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
 
     collected_rules = []

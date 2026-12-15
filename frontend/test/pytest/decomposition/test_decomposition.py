@@ -3491,6 +3491,33 @@ def test_cyclic_decompositions_find_cheapest_solution(reverse):
 class TestCustomRuleApplication:
     """Integration tests for applying custom decomposition rules end-to-end."""
 
+    def test_fractional_power_decomposition(self):
+        """Fractional powers discover rules specific to the base operator."""
+
+        @qjit
+        @qnode(qp.device("lightning.qubit", wires=1))
+        def circuit():
+            qp.pow(qp.X(0), 0.5)
+            return qp.expval(qp.Z(0))
+
+        assert circuit() == pytest.approx(0.0)
+
+    def test_on_demand_decomposition_preserves_tuple_static_data(self):
+        """On-demand decomposition deserializes MLIR ArrayAttr static_data as tuples so operators
+        with hashable tuple compilable_argnames (like PartialUnaryStatePreparation) reconstruct."""
+        indices = (0, 3, 7, 17, 25)
+        coefficients = np.arange(1, 6) / np.sqrt(55)
+
+        @qjit(collect_decomp_rules=False)
+        @qnode(qp.device("lightning.qubit", wires=7))
+        def circuit(values):
+            qp.PartialUnaryStatePreparation(values, range(5), indices, work_wires=(5, 6))
+            return qp.state()
+
+        expected = np.zeros(128)
+        expected[np.array(indices) << 2] = coefficients
+        assert np.allclose(circuit(coefficients), expected)
+
     def test_fixed_decomp_rule_ignoring_a_parameter(self):
         """Test a ``fixed_decomps`` rule whose body does not use the operator's parameter decomposes end
         to end without crashing."""
@@ -4117,6 +4144,7 @@ class TestNumericHamiltonianDecomposition:
         assert resources["Before MLIR Passes"].counts == {"Adjoint(TrotterCDF)": 1}
         assert resources["graph-decomposition"].counts == {
             "Adjoint(BasisRotation)": 44,
+            "GlobalPhase": 1,
             "IsingZZ": 66,
             "RZ": 40,
         }

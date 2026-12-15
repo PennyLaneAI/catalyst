@@ -239,6 +239,16 @@ func.func @test_arbitrary_pauli_rot_to_ppr_2(%q1 : !quantum.bit, %q2 : !quantum.
 
 // -----
 
+// CHECK-LABEL: @test_identity_to_ppr
+func.func @test_identity_to_ppr(%q1 : !quantum.bit) -> !quantum.bit {
+    // CHECK-NOT: pbc.ppr
+    // CHECK-NOT: quantum.gphase
+    %0 = quantum.custom "Identity"() %q1 : !quantum.bit
+    func.return %0 : !quantum.bit
+}
+
+// -----
+
 func.func @test_parametrized_gate_fixed_angles_to_ppr(%q0 : !quantum.bit, %q1 : !quantum.bit,%q2 : !quantum.bit) -> (!quantum.bit, !quantum.bit, !quantum.bit) {
     %cst = stablehlo.constant dense<3.1415926535897931> : tensor<f64>
     %theta = tensor.extract %cst[] : tensor<f64>

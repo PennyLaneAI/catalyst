@@ -910,10 +910,10 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
 
         pipe = [("pipe", ["quantum-compilation-stage"])]
 
-        @qjit(pipelines=pipe, target="mlir")
+        @qjit(pipelines=pipe, target="mlir_opt")
         @gridsynth
         @qp.qnode(qp.device("null.qubit", wires=1))
-        def circuit():
+        def circuit(x: float):
             qp.RZ(x, wires=0)
             return qp.probs()
 
@@ -924,9 +924,9 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
     .. code-block:: mlir
 
         . . .
-        func.func private @rs_decomposition_get_phase(f64, f64, i1) -> f64
-        func.func private @rs_decomposition_get_gates(memref<?xindex>, f64, f64, i1)
-        func.func private @rs_decomposition_get_size(f64, f64, i1) -> index
+        func.func private @rs_decomposition_get_phase(f64, f64, i1 {llvm.zeroext}) -> f64
+        func.func private @rs_decomposition_get_gates(memref<?xindex>, f64, f64, i1 {llvm.zeroext})
+        func.func private @rs_decomposition_get_size(f64, f64, i1 {llvm.zeroext}) -> index
         func.func private @__catalyst_decompose_RZ_0(%arg0: !quantum.bit, %arg1: f64) -> !quantum.bit {
             . . .
             %2 = scf.for %arg2 = %c0 to %0 step %c1 iter_args(%arg3 = %arg0) -> (!quantum.bit) {
@@ -951,7 +951,7 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
             }
         }
 
-        func.func public @circuit_0(%arg0: tensor<f64>) -> tensor<f64> attributes {diff_method = "adjoint", llvm.linkage = #llvm.linkage<internal>, qnode} {
+        func.func public @circuit_0(%arg0: tensor<f64>) -> tensor<2xf64> attributes {diff_method = "parameter-shift", llvm.linkage = #llvm.linkage<internal>, qnode} {
             . . .
             %2 = call @__catalyst_decompose_RZ_0(%1, %extracted) : (!quantum.bit, f64) -> !quantum.bit
             . . .
@@ -963,6 +963,11 @@ def gridsynth_setup_inputs(epsilon=1e-4, ppr_basis=False, method="deterministic"
     if method not in ("deterministic", "mixed", "mixed-fallback"):
         raise ValueError(
             f"method must be 'deterministic', 'mixed' or 'mixed-fallback'. Got {method!r}."
+        )
+    if not 0 < epsilon < float("inf"):
+        raise ValueError(
+            "epsilon must be positive and finite, with values down to 1e-15 supported. "
+            f"Got {epsilon}."
         )
     return (), {"epsilon": epsilon, "ppr_basis": ppr_basis, "method": method}
 
