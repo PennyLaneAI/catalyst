@@ -140,6 +140,38 @@ class TestSubroutineHOP:
             subroutine_test(1), jax.numpy.array([0.70710678 + 0.0j, 0.70710678 + 0.0j])
         )
 
+    @pytest.mark.parametrize("depth", [1, 12])
+    def test_quantum_subroutine_nested_mid_circuit_measurement(self, depth):
+        """Test a mid-circuit measurement nested deeply inside subroutines.
+
+        Every subroutine becomes its own function, so the measurement sits at the bottom of a call
+        chain of length ``depth``. Chains of 10 and more used to make the
+        annotate-invalid-gradient-functions pass fail to converge.
+        """
+
+        def measure_one(wire):
+            qp.X(wire)
+            return qp.measure(wire)
+
+        def wrap(inner):
+            @subroutine
+            def level(wire):
+                return inner(wire)
+
+            return level
+
+        nested = measure_one
+        for _ in range(depth):
+            nested = wrap(nested)
+
+        @qp.qjit(capture=True)
+        @qp.qnode(qp.device("lightning.qubit", wires=1))
+        def subroutine_test(wire: int):
+            nested(wire)
+            return qp.expval(qp.Z(wire))
+
+        assert np.allclose(subroutine_test(0), -1.0)
+
 
 class TestSubroutineClass:
     """integration tests for qp.templates.Subroutine"""
