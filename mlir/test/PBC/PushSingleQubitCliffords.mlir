@@ -44,6 +44,24 @@ func.func @clifford_past_ppr(%q0: !quantum.bit) -> !quantum.bit {
 
 // -----
 
+// Adjacent Cliffords that cannot be fused move together: Z4 X4 maps Z -> X and Y -> -Z.
+
+// CHECK-LABEL: @pair_past_pprs
+func.func @pair_past_pprs(%q0: !quantum.bit) -> !quantum.bit {
+    // CHECK: [[a:%.+]] = pbc.ppr ["X"](8) %arg0
+    // CHECK: [[b:%.+]] = pbc.ppr ["Z"](-8) [[a]]
+    // CHECK: [[c:%.+]] = pbc.ppr ["Z"](4) [[b]]
+    // CHECK: [[d:%.+]] = pbc.ppr ["X"](4) [[c]]
+    // CHECK: return [[d]]
+    %0 = pbc.ppr ["Z"](4) %q0 : !quantum.bit
+    %1 = pbc.ppr ["X"](4) %0 : !quantum.bit
+    %2 = pbc.ppr ["Z"](8) %1 : !quantum.bit
+    %3 = pbc.ppr ["Y"](8) %2 : !quantum.bit
+    return %3 : !quantum.bit
+}
+
+// -----
+
 // Pushing a Hadamard (Z4 X4 Z4) through a T gate, a multi-qubit Clifford acting
 // on its wire (H on the control of a CNOT piece), and a measurement. The support
 // of every passed operation is unchanged. The Hadamard is simplified into two PPRs at the end.

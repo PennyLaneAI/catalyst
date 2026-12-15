@@ -397,23 +397,25 @@ LogicalResult traceOperation(Operation *op, Value qubit, SmallVectorImpl<Conjuga
     return failure();
 }
 
-/// Conjugate the letter at `qubitIdx` of the Pauli word `product` by `clifford`. Returns the new
-/// word and whether its sign flips.
+/// Conjugate the letter at `qubitIdx` of the Pauli word `product` by the run of single-qubit
+/// Cliffords `run`. Returns the new word and whether its sign flips.
 std::pair<ArrayAttr, bool> conjugateWord(ArrayAttr product, unsigned qubitIdx,
-                                         PPRotationOp clifford, Builder &builder) {
+                                         ArrayRef<PPRotationOp> run, Builder &builder) {
     SmallVector<StringRef> letters(product.getAsValueRange<StringAttr>());
-    auto [image, negative] = conjugate(clifford, letters[qubitIdx]);
+    auto [image, negative] = conjugateByRun(run, letters[qubitIdx]);
     letters[qubitIdx] = image;
     return {builder.getStrArrayAttr(letters), negative};
 }
 
-/// Replace the operation at `site` by its conjugate C^† G C.
-void conjugateSite(const ConjugationSite &site, PPRotationOp clifford, PatternRewriter &rewriter) {
+/// Replace the operation at `site` by its conjugate D^† G D for the run D of single-qubit
+/// Cliffords.
+void conjugateSite(const ConjugationSite &site, ArrayRef<PPRotationOp> run,
+                   PatternRewriter &rewriter) {
     if (auto selectPPM = dyn_cast<SelectPPMeasurementOp>(site.op)) {
         auto [product0, negative0] =
-            conjugateWord(selectPPM.getPauliProduct_0(), site.qubitIdx, clifford, rewriter);
+            conjugateWord(selectPPM.getPauliProduct_0(), site.qubitIdx, run, rewriter);
         auto [product1, negative1] =
-            conjugateWord(selectPPM.getPauliProduct_1(), site.qubitIdx, clifford, rewriter);
+            conjugateWord(selectPPM.getPauliProduct_1(), site.qubitIdx, run, rewriter);
         rewriter.modifyOpInPlace(selectPPM, [&] {
             selectPPM.setPauliProduct_0Attr(product0);
             selectPPM.setPauliProduct_1Attr(product1);
@@ -424,8 +426,7 @@ void conjugateSite(const ConjugationSite &site, PPRotationOp clifford, PatternRe
     }
 
     auto op = cast<PBCOpInterface>(site.op);
-    auto [product, negative] =
-        conjugateWord(op.getPauliProduct(), site.qubitIdx, clifford, rewriter);
+    auto [product, negative] = conjugateWord(op.getPauliProduct(), site.qubitIdx, run, rewriter);
 
     Value negatedAngle;
     if (auto arbitrary = dyn_cast<PPRotationArbitraryOp>(site.op); arbitrary && negative) {
@@ -474,8 +475,10 @@ bool commutesWithSites(ArrayRef<ConjugationSite> sites, ArrayRef<PPRotationOp> r
 //                                Patterns
 //===----------------------------------------------------------------------===//
 
-/// Rewrites  C ; G  into  (C^† G C) ; C  for a single-qubit Clifford PPR C followed by an
-/// operation G on the same qubit.
+/// Rewrites  D ; G  into  (D^† G D) ; D  for the run D of adjacent single-qubit Clifford PPRs that
+/// ends in the matched op, followed by an operation G on the same qubit. Moving the run as a whole
+/// keeps its Cliffords together, so that they fuse with the next Clifford they meet instead of
+/// each travelling on its own.
 struct PushSingleQubitClifford : public OpRewritePattern<PPRotationOp> {
     using OpRewritePattern::OpRewritePattern;
 
@@ -497,18 +500,37 @@ struct PushSingleQubitClifford : public OpRewritePattern<PPRotationOp> {
             return failure();
         }
 
-        LLVM_DEBUG(dbgs() << "Pushing " << op << "\n  past " << *next << "\n");
+        SmallVector<PPRotationOp> run{op};
+        while (PPRotationOp prev =
+                   getSingleQubitClifford(run.back().getInQubits()[0].getDefiningOp())) {
+            if (prev->getBlock() != op->getBlock() || !prev.getOutQubits()[0].hasOneUse()) {
+                break;
+            }
+            run.push_back(prev);
+        }
+        std::reverse(run.begin(), run.end());
+
+        LLVM_DEBUG(dbgs() << "Pushing " << run.size() << " Cliffords past " << *next << "\n");
 
         for (const ConjugationSite &site : sites) {
-            conjugateSite(site, op, rewriter);
+            conjugateSite(site, run, rewriter);
         }
-        rewriter.replaceAllUsesWith(qubit, op.getInQubits()[0]);
+        rewriter.replaceAllUsesWith(qubit, run.front().getInQubits()[0]);
 
         rewriter.setInsertionPointAfter(next);
-        auto pushed = PPRotationOp::create(rewriter, op.getLoc(), op.getPauliProduct(),
-                                           op.getRotationKind(), ValueRange{exit});
-        rewriter.replaceAllUsesExcept(exit, pushed.getOutQubits()[0], pushed);
-        rewriter.eraseOp(op);
+        Value pushed = exit;
+        Operation *first = nullptr;
+        for (PPRotationOp clifford : run) {
+            auto copy =
+                PPRotationOp::create(rewriter, clifford.getLoc(), clifford.getPauliProduct(),
+                                     clifford.getRotationKind(), ValueRange{pushed});
+            first = first ? first : copy.getOperation();
+            pushed = copy.getOutQubits()[0];
+        }
+        rewriter.replaceAllUsesExcept(exit, pushed, first);
+        for (PPRotationOp clifford : llvm::reverse(run)) {
+            rewriter.eraseOp(clifford);
+        }
         return success();
     }
 };
