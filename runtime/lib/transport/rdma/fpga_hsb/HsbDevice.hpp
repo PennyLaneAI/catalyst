@@ -41,6 +41,7 @@ struct DataPlane {
     std::uint32_t host_ip; // host byte order
     std::uint8_t host_mac[6];
     std::uint32_t frame_bytes; // per request
+    bool imm;                  // write with immediate, as the coprocessor asked; else plain WRITE
 };
 
 class HsbDevice {

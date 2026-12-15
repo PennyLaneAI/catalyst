@@ -20,26 +20,26 @@ from functools import partial
 
 import jax
 import jax.numpy as jnp
-import pennylane as qp
+import pennylane2 as qp
 from jax._src.sharding_impls import UNSPECIFIED
-from pennylane.capture import PlxprInterpreter, pause
-from pennylane.capture.base_interpreter import jaxpr_to_jaxpr
-from pennylane.capture.primitives import adjoint_transform_prim as plxpr_adjoint_transform_prim
-from pennylane.capture.primitives import cond_prim as pl_cond_prim
-from pennylane.capture.primitives import ctrl_transform_prim as plxpr_ctrl_transform_prim
-from pennylane.capture.primitives import measure_prim as plxpr_measure_prim
-from pennylane.capture.primitives import (
+from pennylane2.capture import PlxprInterpreter, pause
+from pennylane2.capture.base_interpreter import jaxpr_to_jaxpr
+from pennylane2.capture.primitives import adjoint_transform_prim as plxpr_adjoint_transform_prim
+from pennylane2.capture.primitives import cond_prim as pl_cond_prim
+from pennylane2.capture.primitives import ctrl_transform_prim as plxpr_ctrl_transform_prim
+from pennylane2.capture.primitives import measure_prim as plxpr_measure_prim
+from pennylane2.capture.primitives import (
     operator_p,
 )
-from pennylane.capture.primitives import pauli_measure_prim as plxpr_pauli_measure_prim
-from pennylane.capture.primitives import (
+from pennylane2.capture.primitives import pauli_measure_prim as plxpr_pauli_measure_prim
+from pennylane2.capture.primitives import (
     quantum_subroutine_prim,
     transform_prim,
 )
-from pennylane.ftqc.primitives import measure_in_basis_prim as plxpr_measure_in_basis_prim
-from pennylane.measurements import CountsMP
-from pennylane.pytrees import flatten, unflatten
-from pennylane.wires import AbstractQubit, Wires, is_abstract_qubit
+from pennylane2.ftqc.primitives import measure_in_basis_prim as plxpr_measure_in_basis_prim
+from pennylane2.measurements import CountsMP
+from pennylane2.pytrees import flatten, unflatten
+from pennylane2.wires import AbstractQubit, Wires, is_abstract_qubit
 
 from catalyst.decomposition.capture_session import (
     DecompositionScope,
@@ -76,6 +76,8 @@ from catalyst.jax_primitives import (
     var_p,
 )
 from catalyst.utils.exceptions import CompileError
+
+LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
 measurement_map = {
     qp.measurements.SampleMP: sample_p,
@@ -132,12 +134,12 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         super().__init__()
 
     def interpret_operation_eqn(self, eqn):
-        """Override to handle Operator2 (operator_p) equations.
+        """Override to handle Operator (operator_p) equations.
 
-        For Operator2 ops used as observables (output is not DropVar),
+        For Operator ops used as observables (output is not DropVar),
         return the operator instance without applying it as a gate.
-        For Operator2 ops used as gates (output is DropVar), apply the gate
-        using the Operator2-specific lowering.
+        For Operator ops used as gates (output is DropVar), apply the gate
+        using the Operator-specific lowering.
         For legacy ops, delegate to the parent implementation.
         """
         if eqn.primitive is operator_p:
@@ -164,7 +166,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         binding, we refer to the `_special_op_bind_call` mapping.
 
         Args:
-            op (qp.operation.Operator): The operation to interpret.
+            op (qp.operation.LegacyOperator): The operation to interpret.
             is_adjoint (bool): Whether the operation is in adjoint mode.
             control_values (tuple): Control values for controlled operations.
             control_wires (tuple): Control wires for controlled operations.
@@ -283,7 +285,7 @@ class PLxPRToQuantumJaxprInterpreter(PlxprInterpreter):
         mcm_mv = measurement.mv
         mcm_obs = measurement.obs
         mp_is_on_mcm = (mcm_mv is not None) or (
-            mcm_obs is not None and not isinstance(mcm_obs, qp.operation.Operator)
+            mcm_obs is not None and not isinstance(mcm_obs, LegacyOperator)
         )
 
         if mp_is_on_mcm:
@@ -360,7 +362,7 @@ def _apply_operator2_gate(
     ctrl_work_wire_type="borrowed",
     **kwargs,
 ):
-    """Apply an Operator2 as a gate instruction using qref_operator_p."""
+    """Apply an Operator as a gate instruction using qref_operator_p."""
     n_wires = sum(wire_lens)
     wire_inputs = args[len(op_cls.dynamic_argnames) : len(op_cls.dynamic_argnames) + n_wires]
     work_wire_inputs = ()

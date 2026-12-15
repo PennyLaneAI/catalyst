@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "BalboaLink.hpp"
@@ -38,7 +39,10 @@ CpuCoprocessorSession::CpuCoprocessorSession(std::string dev, int gid_idx, frame
                                                      RcLink::Side::Coprocessor, ring)) {}
 
 CpuCoprocessorSession::CpuCoprocessorSession(std::unique_ptr<PeerLink> link)
-    : link_(std::move(link)), ring_(link_->ring()) {}
+    : link_(std::move(link)), ring_(link_->ring()) {
+    TP_CHECK(link_->peer() != Peer::HSB || !static_cast<const HsbLink &>(*link_).signaled(),
+             "cpu_verbs: the session polls HSB's requests, so its config cannot set hsb_imm=1");
+}
 
 int CpuCoprocessorSession::connect(const ConnectInfo &info) {
     link_->connect(info);
@@ -139,45 +143,70 @@ void CpuCoprocessorSession::stop() {
     }
 }
 
-// The loop is compiled once per link and frame mode. The links are final, so the loop calls the
-// link directly, with no virtual call and no peer or mode check on the hot path.
+// The loop is compiled once per link and frame mode, and calls the final link directly.
 void CpuCoprocessorSession::run(std::stop_token st) {
     pin_thread(pin_cpu_, pin_realtime_);
     switch (link_->peer()) {
-    case Peer::CATALYST:
-        if (ring_.mode == frame::Mode::BL16) {
-            serve<frame::Mode::BL16>(static_cast<RcLink &>(*link_), st);
-        } else {
-            serve<frame::Mode::BLV>(static_cast<RcLink &>(*link_), st);
+    case Peer::CATALYST: // BL16, BLV and CUQR
+        CATALYST_FRAME_DISPATCH(ring_.mode, serve, static_cast<RcLink &>(*link_), st);
+    case Peer::HSB: // BL16 and CUQR, both polled
+        if (ring_.mode == frame::Mode::CUQR) {
+            return serve<frame::Mode::CUQR>(static_cast<HsbLink &>(*link_), st);
         }
-        break;
-    // HSB and BALBOA carry only BL16 frames.
-    case Peer::HSB:
-        serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
-        break;
-    case Peer::BALBOA:
-        serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
-        break;
+        return serve<frame::Mode::BL16>(static_cast<HsbLink &>(*link_), st);
+    case Peer::BALBOA: // BL16
+        return serve<frame::Mode::BL16>(static_cast<BalboaLink &>(*link_), st);
     }
 }
 
-// Coprocessor: wait for a message, run the coprocessor function into the send frame in place, then
-// send the result. A null fn is the built-in echo (passthrough).
-// A request is seen in the ring itself: the seq of the slot the peer writes next reaches the
-// expected value the moment the NIC's write lands, seq last. The peer fills the slots in order and
-// the controller's seq counts from 1, so request n is in slot n mod the ring's slots with seq n
-// + 1. A later seq is taken too, so in a one-slot ring a lost request does not stall the loop.
+// Whether the link reports each request's arrival.
+template <frame::Mode M, class Link> constexpr bool signaled() {
+    return frame::signaled(M) && !std::is_same_v<Link, HsbLink>;
+}
+
+// The next request, if one has arrived, decoded into `r`; r.seq is the seq to reply with. Polled
+// request n lands in slot n mod slots with seq n + 1, and a later seq is taken too, so a lost
+// request does not stall a one-slot ring. The link reports a signaled one. A frame that is not a
+// request is dropped, as cudaq-realtime does.
 template <frame::Mode M, class Link>
-void CpuCoprocessorSession::serve(Link &link, std::stop_token st) {
-    std::uint64_t slot = 0;   // the slot polled next
-    std::uint32_t expect = 1; // the lowest seq to take
-    for (std::uint64_t spin = 0;; ++spin) {
+bool CpuCoprocessorSession::next_request(Link &link, std::uint64_t &slot, std::uint32_t &expect,
+                                         frame::FrameView &r) {
+    if constexpr (signaled<M, Link>()) {
+        std::uint32_t landed = 0;
+        if (!link.arrived(landed) ||
+            !frame::poll<M>(ring_, ring_buf_ + std::size_t{landed} * ring_.stride, 0, r) ||
+            r.reply) {
+            return false;
+        }
+        r.seq = landed + 1; // reply into the slot it arrived in; request_id is only echoed
+        return true;
+    } else {
         std::uint8_t *req = ring_buf_ + ring_.slot_offset(slot);
         const std::uint32_t seq = std::atomic_ref<std::uint32_t>(
                                       *reinterpret_cast<std::uint32_t *>(req + ring_.poll_offset()))
                                       .load(std::memory_order_acquire);
+        if (!frame::seq_reached(seq, expect)) {
+            return false;
+        }
+        ++slot;
+        expect = seq + 1;
+        return frame::poll<M>(ring_, req, seq, r) && !r.reply;
+    }
+}
+
+// Wait for a request, run the coprocessor function into the send frame, then send the reply. A null
+// fn is the built-in echo. A function that fails or overflows the reply stops the engine; with a
+// status (CUQR) it is answered with status 1 and no result instead, as cudaq-realtime does.
+template <frame::Mode M, class Link>
+void CpuCoprocessorSession::serve(Link &link, std::stop_token st) {
+    const std::size_t cap = link.template reply_capacity<M>();
+    // A completion queue is slower to poll than the ring, so check `st` every fewer spins.
+    constexpr std::uint64_t stop_mask = signaled<M, Link>() ? CQ_STOP_CHECK_MASK : STOP_CHECK_MASK;
+    std::uint64_t slot = 0;   // polled: the slot polled next
+    std::uint32_t expect = 1; // polled: the lowest seq to take
+    for (std::uint64_t spin = 0;; ++spin) {
         frame::FrameView r; // the incoming message
-        if (frame::seq_reached(seq, expect) && frame::poll<M>(ring_, req, seq, r)) {
+        if (next_request<M>(link, slot, expect, r)) {
             const std::size_t len = M == frame::Mode::BL16 ? PAYLOAD_DATA_BYTES : r.len;
             std::uint64_t word = 0;
             std::memcpy(&word, r.data, std::min<std::size_t>(len, sizeof(word)));
@@ -188,27 +217,32 @@ void CpuCoprocessorSession::serve(Link &link, std::stop_token st) {
             // echo copies the request's payload instead.
             void *send = link.send_frame();
             std::uint8_t *reply = frame::data<M>(ring_, send);
-            const std::size_t cap = frame::data_capacity<M>(ring_);
             std::memset(reply, 0, cap);
-            std::size_t nb = len;
+            std::size_t nb = std::min(len, cap);
             if (coproc_fn_) {
                 nb = coproc_fn_(r.data, len, r.fn_id, reply, cap, coproc_ctx_);
-                TP_CHECK(nb > 0 && nb <= cap,
-                         "coprocessor function wrote %zu bytes, expected 1..%zu", nb, cap);
+                if constexpr (frame::has_status(M)) {
+                    if (nb == COPROCESSOR_FN_ERROR || nb > cap) {
+                        r.status = 1; // sent with no result, so nothing past the header is cleared
+                        nb = 0;
+                    }
+                } else {
+                    TP_CHECK(nb > 0 && nb <= cap,
+                             "coprocessor function wrote %zu bytes, expected 1..%zu", nb, cap);
+                }
             } else {
                 std::memcpy(reply, r.data, nb);
             }
-            frame::stage<M>(ring_, send, r.fn_id, reply, nb);
-            link.send(seq); // the controller matches the reply by it
-            ++slot;
-            expect = seq + 1;
+            // A CUQR reply echoes the request's id and timestamp, and carries its status.
+            frame::stage<M>(ring_, send, r.fn_id, reply, nb, &r);
+            link.template post<M>(r.seq); // the controller matches the reply by it
             continue;
         }
 
         // Idle. PAUSE leaves the spin faster when the line changes.
         cpu_relax();
         link.idle();
-        if ((spin & STOP_CHECK_MASK) == 0 && st.stop_requested()) {
+        if ((spin & stop_mask) == 0 && st.stop_requested()) {
             break;
         }
     }

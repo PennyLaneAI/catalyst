@@ -15,9 +15,9 @@
 """Test Pauli rotation and measurement lowering"""
 
 import numpy as np
-import pennylane as qp
+import pennylane2 as qp
 import pytest
-from pennylane.transforms import to_ppr
+from pennylane2.transforms import to_ppr
 
 import catalyst
 from catalyst import qjit
@@ -214,7 +214,8 @@ def test_pauli_measure_to_ppr_pauli_word_error():
 
     with pytest.raises(
         ValueError,
-        match=r"Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed.",
+        match=r"(Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed"
+        r"|contains characters that are not allowed)",
     ):
         test_pauli_measure_to_ppr_pauli_word_error_workflow()
 

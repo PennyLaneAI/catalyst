@@ -25,7 +25,7 @@
 
 namespace catalyst::transport::coproc {
 
-GpuRuntime::GpuRuntime(int device) {
+GpuRuntime::GpuRuntime(int device) : device_(device) {
     int dc = 0;
     HIP_CHECK(hipGetDeviceCount(&dc), "hipGetDeviceCount");
     TP_CHECK(dc > 0, "GpuRuntime: no HIP device");
@@ -38,6 +38,9 @@ GpuRuntime::GpuRuntime(int device) {
 }
 
 GpuRuntime::~GpuRuntime() {
+    if (io_) {
+        (void)hipHostUnregister(io_);
+    }
     if (stop_host_) {
         (void)hipHostFree(stop_host_);
     }
@@ -53,6 +56,7 @@ GpuRuntime::~GpuRuntime() {
 }
 
 GpuRuntime::HbmRing GpuRuntime::alloc_hbm_ring(std::size_t bytes) {
+    TP_CHECK(!hbm_ptr_, "GpuRuntime: alloc_hbm_ring allocates one ring");
     // dma-buf export needs a page-aligned range, so round the size up and align the start.
     const std::size_t page = static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
     HbmRing r{.size = (bytes + page - 1) / page * page};
@@ -86,6 +90,7 @@ GpuRuntime::HbmRing GpuRuntime::alloc_hbm_ring(std::size_t bytes) {
 }
 
 GpuRuntime::Handoff GpuRuntime::alloc_handoff(std::size_t bytes) {
+    TP_CHECK(!handoff_host_, "GpuRuntime: alloc_handoff allocates one handoff");
     Handoff h;
     HIP_CHECK(hipHostMalloc((void **)&h.host, bytes, hipHostMallocMapped | hipHostMallocCoherent),
               "hipHostMalloc(handoff)");
@@ -103,6 +108,46 @@ GpuRuntime::Handoff GpuRuntime::alloc_handoff(std::size_t bytes) {
     stop_host_ = h.stop_host;
     return h;
 }
+
+bool GpuRuntime::blueflame() const {
+#if defined(__HIP_PLATFORM_NVIDIA__)
+    int major = 0;
+    HIP_CHECK(hipDeviceGetAttribute(&major, hipDeviceAttributeComputeCapabilityMajor, device_),
+              "hipDeviceGetAttribute(major)");
+    return major >= 9;
+#else
+    return false;
+#endif
+}
+
+bool GpuRuntime::shares_host_memory() const {
+    int ats = 0;
+    HIP_CHECK(hipDeviceGetAttribute(&ats, hipDeviceAttributePageableMemoryAccessUsesHostPageTables,
+                                    device_),
+              "hipDeviceGetAttribute(pageableMemoryAccessUsesHostPageTables)");
+    return ats != 0;
+}
+
+void *GpuRuntime::map_io(void *reg, std::size_t bytes) {
+    TP_CHECK(!io_, "GpuRuntime: map_io maps one register range");
+    const auto page = static_cast<std::uintptr_t>(::sysconf(_SC_PAGESIZE));
+    const auto at = reinterpret_cast<std::uintptr_t>(reg);
+    const std::uintptr_t first = at & ~(page - 1);
+    const std::uintptr_t end = (at + bytes + page - 1) & ~(page - 1);
+    void *base = reinterpret_cast<void *>(first);
+    HIP_CHECK(hipHostRegister(base, end - first, hipHostRegisterMapped | hipHostRegisterIoMemory),
+              "hipHostRegister(io)");
+    io_ = base;
+    void *dev = nullptr;
+    HIP_CHECK(hipHostGetDevicePointer(&dev, reg, 0), "hipHostGetDevicePointer(io)");
+    return dev;
+}
+
+void GpuRuntime::zero(void *dev, std::size_t bytes) {
+    HIP_CHECK(hipMemsetAsync(dev, 0, bytes, static_cast<hipStream_t>(stream_)), "hipMemsetAsync");
+}
+
+bool GpuRuntime::idle() { return hipStreamQuery(static_cast<hipStream_t>(stream_)) == hipSuccess; }
 
 void GpuRuntime::sync() {
     if (stream_) {

@@ -15,6 +15,8 @@
 // HsbBackend.cpp - the plugin entry point for the VPK120 controller behind HSB (hwhs-hsb).
 //
 // Config keys, all optional:
+//   frame=bl16|cuqr     the frames requests and replies travel in (default bl16), with
+//   frame_payload=<n>   the largest payload either way (CUQR: at most 40 B)
 //   reply_to_us=<n>     the engine gives up on a reply after this long (default 1 s)
 //   pacer=off|hw        hw: the PL pacer issues every round (HsbControllerSession.hpp)
 //   pacer_freq, pacer_cnt, pacer_depth, pacer_span, pacer_seed, pacer_trace, pacer_trace_out,
@@ -25,6 +27,7 @@
 #include <string>
 
 #include "ConfigParser.hpp"
+#include "Frame.hpp"
 #include "HsbControllerSession.hpp"
 #include "TransportBackend.h"
 
@@ -57,8 +60,10 @@ catalyst::transport::ControllerSession *make_hsb_controller(const std::string &c
     pacer.trace_out = std::string{cp::find(config, "pacer_trace_out").value_or("")};
     pacer.table_path = std::string{cp::find(config, "pacer_table").value_or("")};
 
+    const auto mode = catalyst::transport::common::frame::geometry_from_config(config).mode;
     return new catalyst::transport::hsb::HsbControllerSession(
-        number(config, "reply_to_us", 1'000'000), pacer);
+        number(config, "reply_to_us", 1'000'000), pacer, mode,
+        number(config, "frame_payload", catalyst::transport::common::PAYLOAD_DATA_BYTES));
 }
 
 } // namespace
@@ -67,4 +72,5 @@ GENERATE_TRANSPORT_CONTROLLER_FACTORY(CatalystTransportController, make_hsb_cont
 CATALYST_TRANSPORT_BACKEND_CAPS("hsb_hwhs", CATALYST_TRANSPORT_ROLE_BIT_CONTROLLER,
                                 CATALYST_TRANSPORT_MEM_BIT(CpuRam) |
                                     CATALYST_TRANSPORT_MEM_BIT(Other),
-                                CATALYST_TRANSPORT_FRAME_BL16, 0, 8, 8, 1)
+                                CATALYST_TRANSPORT_FRAME_BL16 | CATALYST_TRANSPORT_FRAME_CUQR, 0,
+                                40, 40, 1)

@@ -37,10 +37,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 import jax
-import pennylane as qp
+import pennylane2 as qp
 from jax.interpreters.mlir import ir
-from pennylane.backline import Node, Placement
-from pennylane.devices import Device
+from pennylane2.backline import Node, Placement
+from pennylane2.devices import Device
 
 from catalyst.executor import Executor
 from catalyst.pipelines import insert_pass_before
@@ -68,7 +68,9 @@ class TransportBackend:
         hardware: The node hardware it runs on: ``"cpu"``, ``"gpu"`` or ``"fpga"``.
         roles: The roles it provides, ``"controller"`` and/or ``"coprocessor"``.
         frame_modes: The frame layouts it speaks: ``"bl16"``, the 16 B frame, carries messages of up
-            to 8 B, and ``"blv"`` larger ones, so a backend with a larger limit must list ``"blv"``.
+            to 8 B, and ``"blv"`` larger ones; ``"cuqr"`` is cudaq-realtime's RPC format, which a
+            node's config asks for with ``frame=cuqr``. A backend with a larger limit must list
+            ``"blv"`` or ``"cuqr"``.
         max_payload_bytes: The largest request it carries per message, ``None`` for no limit.
         max_reply_bytes: The largest reply it carries per message, ``None`` for no limit.
         default: Whether it is picked for its transport and hardware without being named. A node
@@ -86,12 +88,13 @@ class TransportBackend:
 
     def __post_init__(self):
         limits = (self.max_payload_bytes, self.max_reply_bytes)
-        if "blv" not in self.frame_modes and any(
+        if not {"blv", "cuqr"} & set(self.frame_modes) and any(
             limit is None or limit > _BL16_PAYLOAD_BYTES for limit in limits
         ):
             raise ValueError(
                 f"transport backend {self.name!r} carries messages over {_BL16_PAYLOAD_BYTES} B, "
-                f"which travel in 'blv' frames, but its frame_modes are {list(self.frame_modes)}"
+                f"which travel in 'blv' or 'cuqr' frames, but its frame_modes are "
+                f"{list(self.frame_modes)}"
             )
 
 
@@ -101,7 +104,7 @@ _REGISTRY: list[TransportBackend] = [
         "rdma",
         "cpu",
         ("controller", "coprocessor"),
-        frame_modes=("bl16", "blv"),
+        frame_modes=("bl16", "blv", "cuqr"),
         max_payload_bytes=None,
         max_reply_bytes=None,
     ),
@@ -110,13 +113,22 @@ _REGISTRY: list[TransportBackend] = [
         "rdma",
         "gpu",
         ("coprocessor",),
-        frame_modes=("bl16", "blv"),
+        frame_modes=("bl16", "blv", "cuqr"),
         max_payload_bytes=None,
         max_reply_bytes=None,
     ),
     TransportBackend("hwhs", "rdma", "fpga", ("controller",)),
     TransportBackend("fpga_verbs", "rdma", "fpga", ("controller",), default=False),
-    TransportBackend("hsb_hwhs", "rdma", "fpga", ("controller",), default=False),
+    TransportBackend(
+        "hsb_hwhs",
+        "rdma",
+        "fpga",
+        ("controller",),
+        frame_modes=("bl16", "cuqr"),
+        max_payload_bytes=40,
+        max_reply_bytes=40,
+        default=False,
+    ),
     TransportBackend("balboa_hwhs", "rdma", "fpga", ("controller",), default=False),
     TransportBackend(
         "memcpy",
@@ -465,6 +477,14 @@ def _config_text(config: dict[str, str]) -> str:
     return ";".join(f"{key}={value}" for key, value in config.items())
 
 
+def _extend_config(text: str, added: dict[str, str]) -> str:
+    """A node's ``text`` config, as given, followed by the ``added`` entries it does not already
+    give."""
+    given = _parse_config(text)
+    added = {key: value for key, value in added.items() if given.get(key) != value}
+    return ";".join(filter(None, [text, _config_text(added)]))
+
+
 def _fn_runs_per_message(fn) -> bool:
     """Whether a coprocessor function is a host function called once per message: one marked
     ``per_message``, or one Catalyst ships. Otherwise a GPU coprocessor runs it as a persistent
@@ -572,9 +592,9 @@ def _coprocessor_fn_config(fn, placement: Placement) -> dict[str, str]:
     return entries
 
 
-# The config keys through which the compiler gives both ends of every session their frame layout
-# (read by geometry_from_config in the runtime's Frame.hpp). A node's own config must not set them.
-_FRAME_CONFIG_KEYS = ("frame", "frame_payload")
+# The layouts a node's config can ask for with ``frame=``. The compiler passes the layout to both
+# ends of every session with ``frame_payload`` (read by geometry_from_config in Frame.hpp).
+_FRAME_MODES = ("bl16", "blv", "cuqr")
 # The ring's slot count unless a node's config sets ``frame_slots``. The FPGA controllers are only
 # tested with this count.
 _DEFAULT_FRAME_SLOTS = 256
@@ -585,24 +605,34 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
 
     Messages of up to 8 B travel in the 16 B frame (BL16), which needs no entries, so such programs
     compile as before. Larger ones travel in BLV frames sized for the larger message, written as
-    ``frame=blv;frame_payload=<bytes>``. Each ring has 256 slots unless a node's config sets
-    ``frame_slots=<n>``, a power of two, which is then passed to every node. Nodes given an
-    explicit ``backend_lib`` are taken at their word; the runtime checks them.
+    ``frame=blv;frame_payload=<bytes>``. A node's config can ask for a layout instead with
+    ``frame=bl16``, ``frame=blv`` or ``frame=cuqr``, cudaq-realtime's RPC format, which the HSB
+    board speaks; the compiler never picks CUQR itself. Like ``frame_slots=<n>``, which sets the
+    ring's slot count (256 otherwise, a power of two), the layout one node asks for is passed to
+    every node. Nodes given an explicit ``backend_lib`` are taken at their word; the runtime checks
+    them.
 
     Raises:
-        CompileError: If a node's config sets a frame key, nodes ask for different slot counts, a
-            selected backend cannot carry the layout, or an FPGA node would need a slot count
-            other than 256. A persistent GPU kernel that cannot read the layout refuses it at
+        CompileError: If a node's config sets ``frame_payload`` or an unknown ``frame``, nodes ask
+            for different layouts or slot counts, a selected backend cannot carry the layout, the
+            messages do not fit the 16 B frame a node asks for, or an FPGA node would need a slot
+            count other than 256. A persistent GPU kernel that cannot read the layout refuses it at
             launch.
     """
-    slots = set()
+    slots, frames = set(), set()
     for node in (placement.controller, *placement.coprocessors):
         given = _parse_config((node.init_args or {}).get("config", ""))
-        if reserved := sorted(set(given) & set(_FRAME_CONFIG_KEYS)):
+        if "frame_payload" in given:
             raise CompileError(
-                f"backline node config key {reserved[0]!r} is reserved: the compiler sets the "
-                f"frame layout from the placement's message sizes"
+                "backline node config key 'frame_payload' is reserved: the compiler sizes the "
+                "frames from the placement's message sizes"
             )
+        if "frame" in given:
+            if given["frame"] not in _FRAME_MODES:
+                raise CompileError(
+                    f"frame must be one of {list(_FRAME_MODES)}, not {given['frame']!r}"
+                )
+            frames.add(given["frame"])
         if "frame_slots" in given:
             value = given["frame_slots"]
             count = int(value) if value.isdigit() else 0
@@ -611,11 +641,21 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
             slots.add(count)
     if len(slots) > 1:
         raise CompileError(f"backline nodes ask for different frame_slots: {sorted(slots)}")
+    if len(frames) > 1:
+        raise CompileError(f"backline nodes ask for different frames: {sorted(frames)}")
     if not placement.coprocessors:
         return {}  # a controller alone exchanges no frames
     # One layout serves both rings, so its slots hold the larger of the request and the reply.
     largest = max(in_bytes, out_bytes)
-    mode = "bl16" if largest <= _BL16_PAYLOAD_BYTES else "blv"
+    requested = frames.pop() if frames else "auto"
+    if requested == "auto":
+        mode = "bl16" if largest <= _BL16_PAYLOAD_BYTES else "blv"
+    elif requested == "bl16" and largest > _BL16_PAYLOAD_BYTES:
+        raise CompileError(
+            f"{largest} B messages do not fit 'bl16' frames, which carry {_BL16_PAYLOAD_BYTES} B"
+        )
+    else:
+        mode = requested
     # Nodes whose backend the compiler picks; one with its own backend_lib is checked at runtime.
     nodes = [
         (node, role)
@@ -629,9 +669,12 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
             transport, node.hardware, role, in_bytes, out_bytes, getattr(node, "backend", None)
         )
         if mode not in backend.frame_modes:
+            hint = ""
+            if requested == "auto" and "cuqr" in backend.frame_modes:
+                hint = f"; set frame=cuqr in a node's config to send {largest} B messages as CUQR"
             raise CompileError(
                 f"backline {role} backend {backend.name!r} carries {list(backend.frame_modes)} "
-                f"frames, but {largest} B messages need {mode!r} frames"
+                f"frames, but this placement needs {mode!r} frames{hint}"
             )
     config = {}
     if slots and (count := slots.pop()) != _DEFAULT_FRAME_SLOTS:
@@ -644,7 +687,7 @@ def _frame_config(placement: Placement, transport: str, in_bytes: int, out_bytes
         config["frame_slots"] = str(count)
     if mode == "bl16":
         return config
-    return {"frame": "blv", "frame_payload": str(largest), **config}
+    return {"frame": mode, "frame_payload": str(largest), **config}
 
 
 def serialize_backline(placement: Placement) -> dict:
@@ -659,9 +702,7 @@ def serialize_backline(placement: Placement) -> dict:
         placement.controller, "controller", controller_transport, in_bytes, out_bytes
     )
     if frame:
-        controller["config"] = ";".join(
-            filter(None, [controller.get("config", ""), _config_text(frame)])
-        )
+        controller["config"] = _extend_config(controller.get("config", ""), frame)
     result = {
         "transport": transport,
         "controller": {**controller, "in_bytes": in_bytes, "out_bytes": out_bytes},
@@ -686,7 +727,7 @@ def serialize_backline(placement: Placement) -> dict:
         added = {**frame, **_coprocessor_fn_config(coproc.coprocessor_fn, placement)}
         if _runs_per_message_on_gpu(coproc, transport):
             added = {"coproc_fn": "per_message", **added}
-        node["config"] = ";".join(filter(None, [node.get("config", ""), _config_text(added)]))
+        node["config"] = _extend_config(node.get("config", ""), added)
         nodes.append(node)
     if nodes:
         result["coprocessors"] = nodes
@@ -1107,7 +1148,7 @@ def placement_pipeline(placement: Placement, stages: list) -> list:
     """``stages`` with the passes ``placement`` needs to be lowered, ready to compile with.
 
     Args:
-        placement: The :class:`~pennylane.backline.Placement` to compile for.
+        placement: The :class:`~pennylane2.backline.Placement` to compile for.
         stages: The base pipeline, as ``(stage_name, passes)`` pairs.
 
     Returns:

@@ -51,7 +51,7 @@ qjit_compatible = true
 # Whether the device requires run time generation of the quantum circuit.
 runtime_code_generation = true
 # The methods of handling mid-circuit measurements that the device supports, e.g.,
-# "one-shot", "device", "tree-traversal", etc. An empty list indicates that the device
+# "one-shot", "device", etc. An empty list indicates that the device
 # does not support mid-circuit measurements.
 # OQD supports "device" for mid-circuit measurement via OpenAPL MeasurePulse.
 supported_mcm_methods = [ "device" ]

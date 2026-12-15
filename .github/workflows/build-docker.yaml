@@ -29,7 +29,7 @@ jobs:
   # Resolves every ref to a commit once, so both arch jobs build the same commits and the
   # tag matches them. Fails immediately on a ref that doesn't exist.
   resolve:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     outputs:
       catalyst: ${{ steps.resolve.outputs.catalyst }}
       pennylane: ${{ steps.resolve.outputs.pennylane }}
@@ -144,7 +144,7 @@ jobs:
       - name: Test
         run: |
           docker run --rm -i pennylaneai/pennylane:${{ needs.resolve.outputs.tag }} python - <<'EOF'
-          import pennylane as qp
+          import pennylane2 as qp
           qp.about()
           for dev in ["lightning.qubit", "lightning.kokkos"]:
               @qp.qjit
@@ -198,7 +198,7 @@ jobs:
   publish-multiarch-tag:
     needs: [resolve, docker]
     if: ${{ inputs.push-to-dockerhub }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Download digests
         uses: actions/download-artifact@v4

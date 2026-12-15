@@ -170,6 +170,28 @@ func.func @test_clifford_t_to_ppr_3(%q1 : !quantum.bit, %q2 : !quantum.bit) {
 
 // -----
 
+// The global phase of an adjoint gate is the negation of the non-adjoint phase.
+
+// CHECK-LABEL: func.func @test_adjoint_s_global_phase
+func.func @test_adjoint_s_global_phase(%q0 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant 0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z"](-4)
+    %0 = quantum.custom "S"() %q0 adj : !quantum.bit
+    func.return
+}
+
+// CHECK-LABEL: func.func @test_adjoint_cnot_global_phase
+func.func @test_adjoint_cnot_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["Z", "X"](-4)
+    %0:2 = quantum.custom "CNOT"() %q0, %q1 adj : !quantum.bit, !quantum.bit
+    func.return
+}
+
+// -----
+
 func.func @test_standard_pauli_rot_to_ppr(%q1 : !quantum.bit){
     %cst = stablehlo.constant dense<3.1415926535897931> : tensor<f64>
     %extracted = tensor.extract %cst[] : tensor<f64>
@@ -213,6 +235,16 @@ func.func @test_arbitrary_pauli_rot_to_ppr_2(%q1 : !quantum.bit, %q2 : !quantum.
     // CHECK-NOT: quantum.paulirot
     // CHECK-NOT: pbc.ppr.arbitrary
     func.return
+}
+
+// -----
+
+// CHECK-LABEL: @test_identity_to_ppr
+func.func @test_identity_to_ppr(%q1 : !quantum.bit) -> !quantum.bit {
+    // CHECK-NOT: pbc.ppr
+    // CHECK-NOT: quantum.gphase
+    %0 = quantum.custom "Identity"() %q1 : !quantum.bit
+    func.return %0 : !quantum.bit
 }
 
 // -----
@@ -282,6 +314,43 @@ func.func @test_parametrized_gate_identity_angle_elision_to_ppr(%q0 : !quantum.b
     // CHECK-NOT: quantum.multirz
     // CHECK-NOT: pbc.ppr
     // CHECK: return
+}
+
+// -----
+
+// Reducing a rotation angle by an odd multiple of 2π flips the sign of the gate.
+
+// CHECK-LABEL: func.func @test_rotation_two_pi_global_phase
+func.func @test_rotation_two_pi_global_phase(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<6.2831853071795862> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK-NOT: pbc.ppr
+    %rx = quantum.custom "RX"(%theta) %q0 : !quantum.bit
+    func.return %rx : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_adjoint_rotation_three_pi_global_phase
+func.func @test_adjoint_rotation_three_pi_global_phase(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<9.4247779607693793> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: pbc.ppr ["X"](-2)
+    %rx = quantum.custom "RX"(%theta) %q0 adj : !quantum.bit
+    func.return %rx : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_four_pi_no_global_phase
+func.func @test_rotation_four_pi_no_global_phase(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<12.566370614359172> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return
+    %rx = quantum.custom "RX"(%theta) %q0 : !quantum.bit
+    func.return %rx : !quantum.bit
 }
 
 // -----
