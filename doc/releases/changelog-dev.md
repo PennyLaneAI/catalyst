@@ -1491,6 +1491,10 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Reworked the `annotate_invalid_gradient` pass, which failed on modules where an annotation sits
+  at the bottom of a call chain 9 or more calls deep.
+  [(#3600)](https://github.com/PennyLaneAI/catalyst/pull/#3600)
+
 * Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
   `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
   instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
