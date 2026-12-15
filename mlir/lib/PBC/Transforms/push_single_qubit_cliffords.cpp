@@ -47,6 +47,9 @@ struct PushSingleQubitCliffordsPass
         // point without an iteration limit.
         GreedyRewriteConfig config;
         config.setMaxIterations(GreedyRewriteConfig::kNoLimit);
+        // Top-down, an early Clifford fuses with later ones as it moves instead of each Clifford
+        // travelling to the end on its own, which is quadratic in the circuit length.
+        config.setUseTopDownTraversal(true);
 
         if (failed(applyPatternsGreedily(getOperation(), std::move(patterns), config))) {
             return signalPassFailure();

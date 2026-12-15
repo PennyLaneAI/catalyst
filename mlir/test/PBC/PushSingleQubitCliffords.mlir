@@ -656,13 +656,15 @@ func.func @keep_discarded_under_ctrl(%ctrl: !quantum.bit, %q: !quantum.bit) -> (
 // A function without the quantum.node attribute might be called under control, so the same holds.
 
 // CHECK-LABEL: @keep_discarded_in_subroutine
-func.func @keep_discarded_in_subroutine() {
+func.func @keep_discarded_in_subroutine(%q: !quantum.bit) {
     // CHECK: [[w:%.+]] = quantum.alloc_qb
     // CHECK: [[x:%.+]] = pbc.ppr ["X"](2) [[w]]
     // CHECK: quantum.dealloc_qb [[x]]
+    // CHECK: pbc.ppr ["Z"](4) %arg0
     %w = quantum.alloc_qb : !quantum.bit
     %x = pbc.ppr ["X"](2) %w : !quantum.bit
     quantum.dealloc_qb %x : !quantum.bit
+    %z = pbc.ppr ["Z"](4) %q : !quantum.bit
     return
 }
 
@@ -726,6 +728,20 @@ func.func @fuse_to_identity(%q0: !quantum.bit) -> !quantum.bit {
     %0 = pbc.ppr ["Z"](2) %q0 : !quantum.bit
     %1 = pbc.ppr ["Z"](2) %0 : !quantum.bit
     return %1 : !quantum.bit
+}
+
+// -----
+
+// Fusion: exp(-i pi/4 I) = GlobalPhase(pi/4), as GlobalPhase(theta) = exp(-i theta).
+
+// CHECK-LABEL: @fuse_identity_axis
+func.func @fuse_identity_axis(%q0: !quantum.bit) -> !quantum.bit {
+    // CHECK: [[phase:%.+]] = arith.constant 0.78539816339744828
+    // CHECK: quantum.gphase([[phase]])
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return %arg0
+    %0 = pbc.ppr ["I"](4) %q0 : !quantum.bit
+    return %0 : !quantum.bit
 }
 
 // -----

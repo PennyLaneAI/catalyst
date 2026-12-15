@@ -212,9 +212,13 @@ Matrix power(Matrix base, int64_t exponent) {
 Value createClifford(PatternRewriter &rewriter, Location loc, Value qubit, const Matrix &matrix) {
     const CanonicalClifford &canonical = getCanonicalCliffords().at(getKey(matrix));
 
-    // matrix = exp(i alpha) canonical, and GlobalPhase(theta) = exp(-i theta).
-    double alpha = std::arg(leadingPhase(matrix) / leadingPhase(canonical.matrix));
-    if (std::abs(alpha) > 1e-12) {
+    // matrix = exp(i alpha) canonical, and GlobalPhase(theta) = exp(-i theta). All phases are
+    // multiples of pi/4, so alpha is rounded to emit exact constants.
+    constexpr double quarterPi = std::numbers::pi / 4;
+    double alpha =
+        std::round(std::arg(leadingPhase(matrix) / leadingPhase(canonical.matrix)) / quarterPi) *
+        quarterPi;
+    if (alpha != 0) {
         Value phase = arith::ConstantOp::create(rewriter, loc, rewriter.getF64FloatAttr(-alpha));
         catalyst::quantum::GlobalPhaseOp::create(rewriter, loc, phase);
     }
@@ -626,13 +630,16 @@ struct AbsorbTerminalClifford : public OpRewritePattern<PPRotationOp> {
         auto func = op->getParentOfType<func::FuncOp>();
         bool mayDiscard =
             func && func->hasAttr("quantum.node") && !op->getParentOfType<quantum::CtrlOp>();
+        Value qubit = op.getOutQubits()[0];
+        if (!mayDiscard && qubit.use_empty()) {
+            return failure();
+        }
 
         // The letters of the named observables Identity, PauliX, PauliY and PauliZ, in the order of
         // their enum values.
         constexpr StringLiteral namedPaulis = "IXYZ";
         SmallVector<std::pair<quantum::NamedObsOp, quantum::NamedObservable>> observables;
         SmallVector<quantum::ExpvalOp> negatedExpvals;
-        Value qubit = op.getOutQubits()[0];
         for (Operation *user : qubit.getUsers()) {
             if (user->getBlock() != op->getBlock()) {
                 return failure();
