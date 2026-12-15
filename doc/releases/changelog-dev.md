@@ -2146,6 +2146,9 @@
 * Removed `self.compile_options.link` flag since compiling and linking are done separately now. Also added a QJIT attribute to store the output path of the compile stage.
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
+* Removed an assertion line in `QJIT.link()` since it is not needed.
+  [(#3604)](https://github.com/PennyLaneAI/catalyst/pull/3604)
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler
