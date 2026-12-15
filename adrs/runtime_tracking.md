@@ -30,3 +30,38 @@ Out of scope for the moment are:
 
 * Multiple qnode executions
 * One qnode containing multiple executions, like those created by split-non-commuting or dynamic-one-shot
+
+## Options 
+
+### Each relevant device implements its own tracking
+
+This option just takes what is done for Null Qubit and copies it for any device we want to add runtime tracking to.
+This option does not need any new infrastructure, since it would just be an option for the device and each device
+can make its own decisions. 
+
+This option is abandoned due to the amount of code duplication, and the subsequent diffulty in updating it.
+
+### Use a device decorator
+
+The [decorator design pattern](https://refactoring.guru/design-patterns/decorator) is a way of attach new
+behaviours to existing objects. We would write a new wrapper `RecordingQuantumDevice`. For every method
+exposed to the runtime device, this recording would perform tracking and then defer to the target device.
+
+This option is chosen so we only need to implement tracking once.
+
+This option cuts down on any code duplication, but we are then left with problem of configuring how this
+wrapping occurs.
+
+### Embedding the configuration in MLIR
+
+Embedding the configuration of the tracking in MLIR either on the device kwargs like Null Qubit or on a
+new Device op attribute was prototyped. While embedding the tracking in the device kwargs meant we didn't need
+to update any MLIR infrastructure, it stored a "core configuration option" in the same place as "instance-specific options"
+and required some problematic parsing of these options in the runtime layer. Adding a new attribute
+to the Device Op was also prototyped, but it forced a lot of changes to support the new attirbute.
+
+Under either of these options, adding or removing tracking would force recompilation, even though the tracking
+file has zero effect on the compiled program. The tracking file only effects runtime behaviour.
+
+But, embedding the configuration in MLIR means it has everything needed to actually perform the execution and no extra
+payload is needed to fully execute the program.
