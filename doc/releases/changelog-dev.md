@@ -500,9 +500,9 @@
   ```pycon
   >>> methods = ["deterministic", "mixed", "mixed-fallback", "single-catalyst", "catalysts"]
   >>> [t_count(m, 1) for m in methods]
-  ONE_ROTATION
+  [63, 31, 16, 22, 52]
   >>> [t_count(m, 100) for m in methods]
-  HUNDRED_ROTATIONS
+  [6210, 3095, 1524, 667, 643]
   ```
 
   ```python
