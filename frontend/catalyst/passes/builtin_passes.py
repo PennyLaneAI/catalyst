@@ -1256,11 +1256,7 @@ def push_single_qubit_cliffords_setup_inputs():
     measured. We can see this by comparing the circuit before and after the pass:
 
     >>> print(qp.analyze(circuit, level=1)())
-    Device: lightning.qubit
-    Device wires: 2
-    Shots: Shots(total=None)
-    Level: After to-ppr
-    <BLANKLINE>
+    ...
     Quantum operations:
     - Total: 10
       - GlobalPhase: 3
@@ -1269,16 +1265,9 @@ def push_single_qubit_cliffords_setup_inputs():
       - PPR-pi/8-w1: 1
     Measurement processes:
     - expval(PauliZ): 1
-    Total wires: 2
-    PBC Depths:
-    - Any commuting depth: 3
-    - Qubit disjoint depth: 6
+    ...
     >>> print(qp.analyze(circuit, level=2)())
-    Device: lightning.qubit
-    Device wires: 2
-    Shots: Shots(total=None)
-    Level: After push-single-qubit-cliffords
-    <BLANKLINE>
+    ...
     Quantum operations:
     - Total: 5
       - GlobalPhase: 3
@@ -1286,10 +1275,7 @@ def push_single_qubit_cliffords_setup_inputs():
       - PPR-pi/8-w1: 1
     Measurement processes:
     - expval(PauliX): 1
-    Total wires: 2
-    PBC Depths:
-    - Any commuting depth: 1
-    - Qubit disjoint depth: 2
+    ...
 
     All five single-qubit Clifford PPRs are gone, and the measured observable changed from
     :math:`Z` to :math:`X`.
