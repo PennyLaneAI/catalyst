@@ -46,7 +46,7 @@ func.func @clifford_past_ppr(%q0: !quantum.bit) -> !quantum.bit {
 
 // Pushing a Hadamard (Z4 X4 Z4) through a T gate, a multi-qubit Clifford acting
 // on its wire (H on the control of a CNOT piece), and a measurement. The support
-// of every passed operation is unchanged. The Hadamard is fused at the end.
+// of every passed operation is unchanged. The Hadamard is simplified into two PPRs at the end.
 
 // CHECK-LABEL: @hadamard_through_everything
 func.func @hadamard_through_everything(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit, i1) {
@@ -179,7 +179,9 @@ func.func @keep_noncommuting_in_loop(%q0: !quantum.bit) -> !quantum.bit {
 
 // -----
 
-// Without a static trip count, D^n is unknown and the Cliffords stay in the loop.
+// Without a static trip count, D^n is unknown and the Cliffords stay in the loop. D^n could be
+// applied after the loop by switching on n mod ord(D), but the resulting conditional Cliffords
+// could neither be pushed further nor be absorbed into terminal measurements.
 
 // CHECK-LABEL: @keep_in_dynamic_loop
 func.func @keep_in_dynamic_loop(%q0: !quantum.bit, %n: index) -> !quantum.bit {
@@ -236,7 +238,7 @@ func.func @through_index_switch(%q0: !quantum.bit, %n: index, %gates: memref<?xi
     // CHECK:   case 1 {
     // CHECK:     pbc.ppr ["Y"](8) [[a]]
     // CHECK:   default {
-    // CHECK:     scf.yield [[a]]
+    // CHECK:     pbc.ppm ["X"] [[a]]
     // CHECK: [[y:%.+]] = pbc.ppr ["Y"](-4) [[r]]
     // CHECK: return [[y]]
     %0 = pbc.ppr ["Y"](-4) %q0 : !quantum.bit
@@ -252,7 +254,8 @@ func.func @through_index_switch(%q0: !quantum.bit, %n: index, %gates: memref<?xi
             scf.yield %y : !quantum.bit
         }
         default {
-            scf.yield %a : !quantum.bit
+            %m, %z = pbc.ppm ["Z"] %a : i1, !quantum.bit
+            scf.yield %z : !quantum.bit
         }
         scf.yield %b : !quantum.bit
     }
@@ -325,9 +328,11 @@ func.func @for_wire_moves(%q0: !quantum.bit, %q1: !quantum.bit, %n: index) -> (!
     %c1 = arith.constant 1 : index
     // CHECK: [[s:%.+]] = pbc.ppr ["X"](4) %arg0
     // CHECK: scf.for {{.*}} iter_args({{.*}} = [[s]]
+    // CHECK:   pbc.ppr ["Z"](8)
     %0 = pbc.ppr ["X"](4) %q0 : !quantum.bit
     %r:2 = scf.for %i = %c0 to %n step %c1 iter_args(%a = %0, %b = %q1) -> (!quantum.bit, !quantum.bit) {
-        scf.yield %b, %a : !quantum.bit, !quantum.bit
+        %t = pbc.ppr ["Z"](8) %a : !quantum.bit
+        scf.yield %b, %t : !quantum.bit, !quantum.bit
     }
     return %r#0, %r#1 : !quantum.bit, !quantum.bit
 }

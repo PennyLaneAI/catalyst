@@ -1190,7 +1190,6 @@ def push_single_qubit_cliffords_setup_inputs():
 
     .. note::
 
-        This transform requires decorating the workflow with :func:`@qp.qjit <pennylane2.qjit>`.
         The :func:`pennylane2.transforms.to_ppr` transform must be applied before
         ``push_single_qubit_cliffords``.
 
@@ -1208,7 +1207,7 @@ def push_single_qubit_cliffords_setup_inputs():
 
     Cliffords :math:`D` left at the end of the body :math:`V` of a ``for`` loop with a fixed number
     of iterations :math:`n` are moved out of the loop as :math:`D^n` if they commute with the body,
-    since then :math:`(DV)^n = D^n V^n`. Loops are never unrolled.
+    since then :math:`(DV)^n = D^n V^n`.
 
     Adjacent single-qubit Cliffords on the same qubit are fused into a shortest equivalent sequence
     of at most two PPRs, with a global phase correction. A run of three or more Cliffords is always
@@ -1254,7 +1253,46 @@ def push_single_qubit_cliffords_setup_inputs():
     :math:`X`, and past the :math:`ZX` part of the ``CNOT`` gate, turning it into an :math:`XX`
     rotation. The single-qubit Cliffords that end up on qubit 0 are absorbed into the measured
     observable, which becomes :math:`X`, and the one on qubit 1 is removed because qubit 1 is not
-    measured.
+    measured. We can see this by comparing the circuit before and after the pass:
+
+    >>> print(qp.analyze(circuit, level=1)())
+    Device: lightning.qubit
+    Device wires: 2
+    Shots: Shots(total=None)
+    Level: After to-ppr
+    <BLANKLINE>
+    Quantum operations:
+    - Total: 10
+      - GlobalPhase: 3
+      - PPR-pi/4-w1: 5
+      - PPR-pi/4-w2: 1
+      - PPR-pi/8-w1: 1
+    Measurement processes:
+    - expval(PauliZ): 1
+    Total wires: 2
+    PBC Depths:
+    - Any commuting depth: 3
+    - Qubit disjoint depth: 6
+    >>> print(qp.analyze(circuit, level=2)())
+    Device: lightning.qubit
+    Device wires: 2
+    Shots: Shots(total=None)
+    Level: After push-single-qubit-cliffords
+    <BLANKLINE>
+    Quantum operations:
+    - Total: 5
+      - GlobalPhase: 3
+      - PPR-pi/4-w2: 1
+      - PPR-pi/8-w1: 1
+    Measurement processes:
+    - expval(PauliX): 1
+    Total wires: 2
+    PBC Depths:
+    - Any commuting depth: 1
+    - Qubit disjoint depth: 2
+
+    All five single-qubit Clifford PPRs are gone, and the measured observable changed from
+    :math:`Z` to :math:`X`.
     """
 
     return (), {}
