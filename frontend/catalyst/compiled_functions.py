@@ -17,6 +17,7 @@
 import contextlib
 import ctypes
 import logging
+import os
 from dataclasses import dataclass
 from typing import Tuple
 
@@ -28,6 +29,7 @@ from mlir_quantum.runtime import as_ctype, make_nd_memref_descriptor, make_zero_
 from pennylane2.logging import debug_logger_init
 
 from catalyst.jax_extras import get_implicit_and_explicit_flat_args
+from catalyst.runtime_options import RuntimeOptions
 from catalyst.tracing.type_signatures import (
     TypeCompatibility,
     filter_static_args,
@@ -136,7 +138,26 @@ class SharedObjectManager:
         return self
 
     def __exit__(self, _type, _value, _traceback):
-        wrapper.invoke_teardown(self.teardown)
+        if _type is None:
+            wrapper.invoke_teardown(self.teardown)
+        else:
+            with contextlib.suppress(Exception):
+                wrapper.invoke_teardown(self.teardown)
+
+    def configure_tracking(self, path: str):
+        """Configure the runtime loaded by this compiled object and return its completion hook.
+
+        Symbol lookup through the program's handle searches its dependencies, so it reaches the
+        same runtime as setup and the body, independently of the current runtime library paths.
+        Resolve lazily so ordinary invocations do not require the tracking interface.
+        """
+        try:
+            set_tracking_file = self.shared_object["__catalyst__rt__set_tracking_file"]
+            finish_tracking = self.shared_object["__catalyst__rt__finish_tracking"]
+        except AttributeError as exc:
+            raise RuntimeError("The compiled program's runtime does not support tracking.") from exc
+        wrapper.invoke_set_tracking_file(set_tracking_file, os.fsencode(path))
+        return finish_tracking
 
 
 class CompiledFunction:
@@ -162,7 +183,14 @@ class CompiledFunction:
         self.out_type = out_type
 
     @staticmethod
-    def _exec(shared_object, has_return, out_type, numpy_dict, *args):
+    def _exec(
+        shared_object,
+        has_return,
+        out_type,
+        numpy_dict,
+        *args,
+        runtime_options: RuntimeOptions | None = None
+    ):
         """Execute the compiled function with arguments ``*args``.
 
         Args:
@@ -171,14 +199,20 @@ class CompiledFunction:
             out_type: Jaxpr output type holding information about implicit outputs
             numpy_dict: dictionary of numpy arrays of buffers from the runtime
             *args: arguments to the function
+            runtime_options: execution settings for this invocation
 
         Returns:
             the return values computed by the function or None if the function has no results
         """
 
         with shared_object as lib:
-            result_desc = type(args[0].contents) if has_return else None
-            retval = wrapper.wrap(lib.function, args, result_desc, lib.mem_transfer, numpy_dict)
+            with (
+                runtime_options.apply(lib)
+                if runtime_options is not None
+                else contextlib.nullcontext()
+            ):
+                result_desc = type(args[0].contents) if has_return else None
+                retval = wrapper.wrap(lib.function, args, result_desc, lib.mem_transfer, numpy_dict)
 
         if out_type is not None:
             keep_outputs = [k for _, k in out_type]
@@ -344,6 +378,10 @@ class CompiledFunction:
         return get_template(self.func_name, self.restype, *buffer)
 
     def __call__(self, *args, **kwargs):
+        return self.run(args, kwargs)
+
+    def run(self, args, kwargs, *, runtime_options: RuntimeOptions | None = None):
+        """Prepare circuit arguments and execute with separate invocation settings."""
         static_argnums = self.compile_options.static_argnums
         dynamic_args = filter_static_args(args, static_argnums)
 
@@ -363,6 +401,7 @@ class CompiledFunction:
             self.out_type,
             numpy_dict,
             *abi_args,
+            runtime_options=runtime_options,
         )
 
         return result

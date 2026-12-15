@@ -24,6 +24,7 @@ import inspect
 import logging
 import os
 import warnings
+from collections.abc import Callable
 from contextlib import contextmanager
 
 import jax
@@ -50,6 +51,7 @@ from catalyst.debug.instruments import instrument
 from catalyst.from_plxpr import trace_from_pennylane
 from catalyst.jax_tracer import lower_jaxpr_to_mlir, trace_to_jaxpr
 from catalyst.qfunc import QFunc
+from catalyst.runtime_options import RuntimeOptions
 from catalyst.tracing.contexts import EvaluationContext
 from catalyst.tracing.type_signatures import (
     filter_static_args,
@@ -731,6 +733,25 @@ class QJIT(CatalystCallable):
 
     @debug_logger
     def __call__(self, *args, **kwargs):
+        return self._call(args, kwargs)
+
+    def with_runtime_options(self, **options) -> Callable:
+        """Return a callable sharing this QJIT with fixed execution settings.
+
+        Creating the callable does not capture or compile the circuit. Its calls use this QJIT's
+        normal compilation, cache selection, and argument promotion. Execution settings do not
+        become circuit arguments, compilation options, or cache keys.
+
+        Keyword arguments are passed to :class:`~catalyst.runtime_options.RuntimeOptions`, which
+        defines the supported settings and their execution requirements.
+        """
+        return RuntimeOptions(**options).bind(self)
+
+    def _call(self, args, kwargs, *, runtime_options: RuntimeOptions | None = None):
+        """Share normal call machinery with a callable carrying execution settings."""
+        if runtime_options is not None:
+            runtime_options.validate_call(self, args, kwargs)
+
         # Transparantly call Python function in case of nested QJIT calls.
         if EvaluationContext.is_tracing():
             isQNode = isinstance(self.user_function, qp.QNode)
@@ -751,6 +772,8 @@ class QJIT(CatalystCallable):
             dynamic_args = filter_static_args(args, self.compile_options.static_argnums)
             args = promote_arguments(self.c_sig, dynamic_args)
 
+        if runtime_options is not None:
+            return self.run(args, kwargs, runtime_options=runtime_options)
         return self.run(args, kwargs)
 
     @debug_logger
@@ -1004,19 +1027,23 @@ class QJIT(CatalystCallable):
 
     @instrument(has_finegrained=True)
     @debug_logger
-    def run(self, args, kwargs):
+    def run(self, args, kwargs, *, runtime_options: RuntimeOptions | None = None):
         """Invoke a previously compiled function with the supplied arguments.
 
         Args:
             args (Iterable): the positional arguments to the compiled function
             kwargs: the keyword arguments to the compiled function
+            runtime_options: execution settings, separate from circuit arguments
 
         Returns:
             Any: results of the execution arranged into the original function's output PyTrees
         """
         # Deploy the executors the program dispatches to specified by the placement.
         launch_executors(self._placement)
-        results = self.compiled_function(*args, **kwargs)
+        if runtime_options is None:
+            results = self.compiled_function(*args, **kwargs)
+        else:
+            results = self.compiled_function.run(args, kwargs, runtime_options=runtime_options)
 
         # TODO: Move this to the compiled function object.
         return tree_unflatten(self.out_treedef, results)

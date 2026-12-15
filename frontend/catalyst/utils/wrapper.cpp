@@ -247,13 +247,24 @@ void invoke_setup(nb::object setup_fn, std::vector<std::string> argv) {
     }
 }
 
-void invoke_teardown(nb::object teardown_fn) {
-    using teardown_fn_t = void (*)();
-    teardown_fn_t fn = extract_fn_ptr<teardown_fn_t>(teardown_fn);
+void invoke_void(nb::object function) {
+    using fn_t = void (*)();
+    fn_t fn = extract_fn_ptr<fn_t>(function);
 
     {
         nb::gil_scoped_release lock;
         fn();
+    }
+}
+
+void invoke_set_tracking_file(nb::object setter_fn, nb::bytes path) {
+    using setter_fn_t = void (*)(const char *);
+    setter_fn_t fn = extract_fn_ptr<setter_fn_t>(setter_fn);
+    const char *path_c = path.c_str();
+
+    {
+        nb::gil_scoped_release lock;
+        fn(path_c);
     }
 }
 
@@ -267,7 +278,14 @@ NB_MODULE(wrapper, m) {
     m.def("invoke_setup", &invoke_setup, "Call the JIT'd setup(argc, argv)", nb::arg("setup_fn"),
           nb::arg("argv"));
 
-    m.def("invoke_teardown", &invoke_teardown, "Call the JIT'd teardown()", nb::arg("teardown_fn"));
+    m.def("invoke_teardown", &invoke_void, "Call the JIT'd teardown()", nb::arg("teardown_fn"));
+
+    m.def("invoke_set_tracking_file", &invoke_set_tracking_file,
+          "Configure the initialized runtime's tracking destination", nb::arg("setter_fn"),
+          nb::arg("path"));
+
+    m.def("invoke_finish_tracking", &invoke_void, "Publish the runtime's completed tracking report",
+          nb::arg("finish_fn"));
 
     int retval = _import_array();
     bool success = retval >= 0;
