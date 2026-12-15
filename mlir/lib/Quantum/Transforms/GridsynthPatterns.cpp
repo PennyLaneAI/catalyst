@@ -845,14 +845,14 @@ constexpr int64_t catalyticTCases[] = {0, 1, 8, 9, 16, 17, 25, 26, 30, 31};
 /**
  * @brief Statistics of the protocols returned by the runtime, used as resource-analysis hints.
  *
- * Fitted over 40 uniformly random angles per epsilon, for epsilon in [1e-10, 1e-3]. `step` holds
- * the gates per protocol step: the linear fits of the T and other gates per rotation, divided by
- * the expected number of steps per rotation, `steps`. `measuredShare` is the share of the steps
- * that measure the scratch qubit.
+ * Fitted over 40 uniformly random angles at each of 15 epsilons, log-spaced in [1e-10, 1e-3].
+ * `stepCost` holds the gates per protocol step: the linear fits of the T and other gates per
+ * rotation, divided by the expected number of steps per rotation, `numSteps`. `measuredShare` is
+ * the share of the steps that measure the scratch qubit.
  */
 struct CatalyticStatistics {
-    SequenceStatistics step;
-    double steps;
+    SequenceStatistics stepCost;
+    double numSteps;
     double measuredShare;
 };
 constexpr double singleCatalystCaseFrequencies[] = {0.0292, 0.0038, 0.0093, 0.0000, 0.0097, 0.3106,
@@ -905,9 +905,9 @@ void applyCatalyticGate(OpBuilder &builder, Location loc, const CatalyticGate &g
     } else if (gate.name == "PauliX") {
         ppr(xPauli, 2, q0);
     } else if (gate.name == "Hadamard") {
-        ppr(zPauli, 4, q0);
-        ppr(xPauli, 4, q0);
-        ppr(zPauli, 4, q0);
+        // H = i Yπ/4 · Zπ/2
+        ppr(zPauli, 2, q0);
+        ppr(yPauli, 4, q0);
     } else {
         // CY = (Z ⊗ Y)π/4 · (Z ⊗ 1)−π/4 · (1 ⊗ Y)−π/4, as in `applyCY`.
         Value q1 = qubits[gate.q1];
@@ -1001,7 +1001,8 @@ func::FuncOp getOrCreateCatalyticFunc(ModuleOp module, PatternRewriter &builder,
         method == GridsynthMethod::Catalysts ? catalystsStatistics : singleCatalystStatistics;
     auto whileOp = scf::WhileOp::create(builder, loc, TypeRange{i64Type, f64Type},
                                         ValueRange{zeroI64, zeroF64});
-    whileOp->setAttr(catalyst::EstimatedIterationsAttrName, builder.getF64FloatAttr(stats.steps));
+    whileOp->setAttr(catalyst::EstimatedIterationsAttrName,
+                     builder.getF64FloatAttr(stats.numSteps));
     {
         Block *before =
             builder.createBlock(&whileOp.getBefore(), {}, {i64Type, f64Type}, {loc, loc});
@@ -1039,7 +1040,7 @@ func::FuncOp getOrCreateCatalyticFunc(ModuleOp module, PatternRewriter &builder,
             builder.setInsertionPointToStart(forOp.getBody());
             Value gate =
                 memref::LoadOp::create(builder, loc, gates, ValueRange{forOp.getInductionVar()});
-            const auto numCases = static_cast<int64_t>(stats.step.caseFrequencies.size());
+            const auto numCases = static_cast<int64_t>(stats.stepCost.caseFrequencies.size());
             auto switchOp = scf::IndexSwitchOp::create(
                 builder, loc, TypeRange{}, gate,
                 builder.getDenseI64ArrayAttr(llvm::to_vector(llvm::seq<int64_t>(0, numCases))),
@@ -1051,7 +1052,7 @@ func::FuncOp getOrCreateCatalyticFunc(ModuleOp module, PatternRewriter &builder,
             }
             builder.createBlock(&switchOp.getDefaultRegion());
             scf::YieldOp::create(builder, loc);
-            setResourceHints(builder, forOp, switchOp, stats.step, catalyticTCases, epsilon);
+            setResourceHints(builder, forOp, switchOp, stats.stepCost, catalyticTCases, epsilon);
         }
         memref::DeallocOp::create(builder, loc, gates);
 

@@ -99,7 +99,7 @@ size_t gate_index(const Gate &gate) {
 }
 
 double ppr_phase_correction(GateName name) {
-    // T = e^{i pi/8} Z8, S = e^{i pi/4} Z4, H = i Z4 X4 Z4, X = i X2, Z = i Z2, and CY is
+    // T = e^{i pi/8} Z8, S = e^{i pi/4} Z4, H = i Y4 Z2, X = i X2, Z = i Z2, and CY is
     // e^{-i pi/4} times its PPRs.
     switch (name) {
     case T:
