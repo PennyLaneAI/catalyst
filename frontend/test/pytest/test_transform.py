@@ -34,7 +34,6 @@ import pytest
 import scipy
 from jax import numpy as jnp
 from numpy.testing import assert_allclose
-from pennylane2 import numpy as pnp
 from pennylane2.transforms import _tape_decompose, merge_rotations
 
 from catalyst import measure, qjit
@@ -69,8 +68,8 @@ def test_batch_input(backend):
     qnode_backend = qnode_builder(backend)
 
     batch_size = 5
-    inputs = pnp.random.uniform(0, pnp.pi, (batch_size, 2), requires_grad=False)
-    weights = pnp.random.uniform(-pnp.pi, pnp.pi, (2,))
+    inputs = np.random.uniform(0, np.pi, (batch_size, 2))
+    weights = np.random.uniform(-np.pi, np.pi, (2,))
 
     expected = jax.jit(qnode_control)(inputs, weights)
     observed = qjit(qnode_backend)(inputs, weights)
@@ -100,11 +99,11 @@ def test_batch_params(backend):
         return qfunc
 
     batch_size = 5
-    data = pnp.random.random((batch_size, 8))
+    data = np.random.random((batch_size, 8))
     data = data[0]
-    data = pnp.array([data, data, data, data, data])
-    x = pnp.array([0.1, 0.1, 0.1, 0.1, 0.1], requires_grad=True)
-    weights = pnp.ones((batch_size, 10, 3, 3), requires_grad=True)
+    data = np.array([data, data, data, data, data])
+    x = np.array([0.1, 0.1, 0.1, 0.1, 0.1])
+    weights = np.ones((batch_size, 10, 3, 3))
 
     qnode_control = qnode_builder("default.qubit")
     qnode_backend = qnode_builder(backend)
@@ -692,8 +691,8 @@ parameters = [
     (0.2, np.array([0.1]), np.array([-0.3])),
     (
         0.2,
-        pnp.array([0.1, 0.3], requires_grad=True),
-        pnp.array([-0.3, 2.1], requires_grad=False),
+        np.array([0.1, 0.3]),
+        np.array([-0.3, 2.1]),
     ),
 ]
 
