@@ -1491,6 +1491,10 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Fixed a bug where `qjit` could return an incorrect parameter-shift gradient for `qp.var`
+  with program capture enabled. Differentiating such a QNode now raises `DifferentiableCompileError`.
+  [(#3601)](https://github.com/PennyLaneAI/catalyst/pull/3601)
+
 * Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
   `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
   instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
