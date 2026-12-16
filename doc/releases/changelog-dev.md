@@ -1365,6 +1365,9 @@
   through logs or tracebacks.
   [(#3309)](https://github.com/PennyLaneAI/catalyst/pull/3309)
 
+* A `debug.instrumentation` session now shows time taken during link stage
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Breaking changes 💔</h3>
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
@@ -1779,6 +1782,13 @@
   after a session ends.
   [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
+* Fixed a bug where `debug.instrumentation` did not restore environment variables properly
+  after a session ends.
+  [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
+
+* Fixed a bug where `instrument` decorator always assumed that it wraps a QJIT function.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Internal changes ⚙️</h3>
 
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which
@@ -2124,6 +2134,21 @@
     `MeasurementOp` implements the `DecomposableOp` interface.
     [(#3504)](https://github.com/PennyLaneAI/catalyst/pull/3504)
 
+* Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
+  syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
+
+* Separated the linking stage from `QJIT.compile()`, giving the linking stage its own function `QJIT.link()`.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed linking step from `compiler.run_from_ir()` and created a new function `compiler.link()` to house the linker.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed `self.compile_options.link` flag since compiling and linking are done separately now. Also added a QJIT attribute to store the output path of the compile stage.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed an assertion line in `QJIT.link()` since it is not needed.
+  [(#3604)](https://github.com/PennyLaneAI/catalyst/pull/3604)
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler
@@ -2169,6 +2194,7 @@ Isaac De Vlugt,
 Filip Dobrosavljevic,
 Marcus Edwards,
 Lillian Frederiksen,
+Pragati Gupta,
 Sengthai Heng,
 David Ittah,
 Harshal Janjani,
