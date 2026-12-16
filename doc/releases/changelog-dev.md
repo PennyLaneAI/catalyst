@@ -1139,7 +1139,8 @@
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
 
 * Circuits containing ``CZ``, ``CY`` and ``SX`` gates can now be converted to Pauli product
-  rotations with :func:`~pennylane2.transforms.to_ppr`, without decomposing those gates first.
+  rotations with :func:`~pennylane2.transforms.to_ppr`, without decomposing those gates first if
+  the device supports them natively.
   [(#3009)](https://github.com/PennyLaneAI/catalyst/pull/3009)
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
   [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)

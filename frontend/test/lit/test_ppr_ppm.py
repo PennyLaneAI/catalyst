@@ -60,6 +60,32 @@ def test_convert_clifford_to_ppr():
 test_convert_clifford_to_ppr()
 
 
+def test_convert_sx_to_ppr():
+    """
+    Test that the `to_ppr` pass converts `SX` gates and their adjoints on a device that supports
+    `SX` natively.
+    """
+
+    pipe = [("pipe", ["quantum-compilation-stage"])]
+
+    # CHECK-LABEL: public @test_convert_sx_to_ppr_workflow
+    @qjit(pipelines=pipe, target="mlir")
+    @to_ppr
+    @qp.qnode(qp.device("lightning.qubit", wires=1))
+    def test_convert_sx_to_ppr_workflow():
+        # CHECK: [[q0:%.+]] = quantum.extract
+        # CHECK: [[q1:%.+]] = pbc.ppr ["X"](4) [[q0]]
+        # CHECK: pbc.ppr ["X"](-4) [[q1]]
+        qp.SX(0)
+        qp.adjoint(qp.SX(0))
+        return qp.expval(qp.Z(0))
+
+    print(test_convert_sx_to_ppr_workflow.mlir_opt)
+
+
+test_convert_sx_to_ppr()
+
+
 def test_commute_ppr():
     """
     Test the `commute_ppr` pass.

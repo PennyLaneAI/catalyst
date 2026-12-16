@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -158,10 +157,8 @@ void applySingleQubitConversion(CustomOp op, ArrayRef<GateConversion> gateConver
     ValueRange inQubits = op.getInQubits();
     PPRotationOp pprOp;
 
-    SmallVector<GateConversion> orderedConversions(gateConversions);
-    if (op.getAdjoint()) {
-        std::reverse(orderedConversions.begin(), orderedConversions.end());
-    }
+    auto orderedConversions = op.getAdjoint() ? llvm::to_vector(llvm::reverse(gateConversions))
+                                              : llvm::to_vector(gateConversions);
 
     for (auto gateConversion : orderedConversions) {
         applyAdjointIfNeeded(gateConversion, op);
@@ -175,7 +172,7 @@ void applySingleQubitConversion(CustomOp op, ArrayRef<GateConversion> gateConver
 }
 
 // Ref: Fig. 5 in [A Game of Surface Codes](https://doi.org/10.22331/q-2019-03-05-128)
-// C(P1, P2) = G0 · G1 · G2
+// C(P1, P2) = G0 followed by G1 and G2
 // G0 = (P1 ⊗ P2)π/4
 // G1 = (P1 ⊗ 1)−π/4
 // G2 = (1 ⊗ P2)−π/4
@@ -215,7 +212,7 @@ LogicalResult controlledConversion(CustomOp op, StringRef P1, StringRef P2,
     return success();
 }
 
-// H = (X)π/2 · (Y)π/4
+// H = (Y)π/4 followed by (X)π/2
 LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
     applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
