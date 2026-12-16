@@ -585,7 +585,7 @@ def test_registered_symbolic_resources_keep_their_own_modifiers():
         request = OpDecompRequest.from_operation(SymbolicRoot(Wire[1]))
         target_specs = walk_reachable_decomp_rule_sets([(request, {ModifierState(False, 1)})])
 
-    targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "2C(SymbolicLeaf){}{wires:1}{}" in targets
     assert "2C(Adjoint(SymbolicLeaf)){}{wires:1}{}" not in targets
 
@@ -604,7 +604,7 @@ def test_modifier_changing_identity_cycle_is_closed():
         request = OpDecompRequest.from_operation(CyclicGate(Wire[1]))
         target_specs = walk_reachable_decomp_rule_sets([(request, {ModifierState()})])
 
-    targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert targets == {
         "CyclicGate{}{wires:1}{}",
         "1C(CyclicGate){}{wires:1}{}",
@@ -632,7 +632,7 @@ def test_indirect_control_cycle_uses_same_ancestor_count():
         )
         target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-    targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "1C(IndirectCycleGate){}{wires:1}{}" in targets
     assert "CycleBridge{}{wires:1}{}" in targets
     assert "2C(IndirectCycleGate){}{wires:1}{}" not in targets
@@ -681,7 +681,7 @@ class TestControlWorkWireCycles:
             )
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {self._borrowed_ctrl_id("WorkWireCycleGate", 1, 1)}
 
     def test_indirect_work_wire_cycle_uses_same_ancestor_counts(self):
@@ -729,7 +729,7 @@ class TestControlWorkWireCycles:
             )
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {
             self._borrowed_ctrl_id("WorkWireRoot", 1, 1),
             self._borrowed_ctrl_id("WorkWireBridge", 2, 2),
@@ -761,7 +761,7 @@ class TestControlWorkWireCycles:
             request = OpDecompRequest.from_operation(TradeGate(Wire[1]), ModifierState(False, 2, 1))
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {
             self._borrowed_ctrl_id("TradeGate", 2, 1),
             self._borrowed_ctrl_id("TradeGate", 1, 2),
@@ -785,7 +785,7 @@ def test_same_base_modifier_transition_reopens_closure():
         request = OpDecompRequest.from_operation(TransitionGate(Wire[1]), ModifierState(True))
         target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-    targets = {target_spec.target.graph_op_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "Adjoint(TransitionGate){}{wires:1}{}" in targets
     assert "TransitionGate{}{wires:1}{}" in targets
 
@@ -805,7 +805,7 @@ def test_request_composes_ambient_work_wires(ambient, expected):
     op = qp.ctrl(RepeatedGate(Wire[1]), Wire[1], work_wires=Wire[1], work_wire_type="zeroed")
     request = OpDecompRequest.from_operation(op, ambient)
 
-    assert request.base.graph_op_id == "RepeatedGate{}{wires:1}{}"
+    assert request.base.serialize() == "RepeatedGate{}{wires:1}{}"
     assert request.modifier_state == expected
 
 
@@ -984,7 +984,7 @@ def test_registered_callable_captures_work_wire_operands(work_wire_type):
         eqn
         for eqn in find_eqns(kernel_jaxpr, decomp_definition_p)
         if eqn.params["frontend_name"] == "callable_ctrl_rule"
-        and eqn.params["target_gate"].graph_op_id == target_id
+        and eqn.params["target_gate"].serialize() == target_id
     ]
     (control,) = find_eqns(rule.params["func_jaxpr"], ctrl_transform_prim)
     assert "work_wires" not in control.params

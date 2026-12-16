@@ -60,9 +60,9 @@ class RuleIdentity:
     ) -> "RuleIdentity":
         """Identify a rule by the graph op ids of its target and resources."""
         return cls(
-            target_gate.graph_op_id,
+            target_gate.serialize(),
             frontend_name,
-            tuple(sorted((signature.graph_op_id, count) for signature, count in resources.items())),
+            tuple(sorted((signature.serialize(), count) for signature, count in resources.items())),
         )
 
 

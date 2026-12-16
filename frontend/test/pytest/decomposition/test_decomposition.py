@@ -430,7 +430,7 @@ class TestGenericUtilities:
             '#quantum.op_signature<"Example", params = [z: f64, a: i1], wires = [left: 1, right: 2], '
             'static = {label = "value"}, uid = 7, adjoint, ctrls = 2>'
         )
-        assert signature.graph_op_id == (
+        assert signature.serialize() == (
             '2C(Adjoint(Example)){a:[i1],z:[f64]}{left:1,right:2}{label = "value"}[7]'
         )
         assert signature.base == OpSignature.build(
@@ -455,7 +455,7 @@ class TestGenericUtilities:
             '#quantum.op_signature<"Example", wires = [wires: 1], static = {label = "value"}, '
             "ctrls = 3, zeroed_work_wires = 2>"
         )
-        assert signature.graph_op_id == (
+        assert signature.serialize() == (
             "3C(Example){}{ctrl_work_wires:2,wires:1}"
             '{ctrl_work_wire_type = "zeroed", label = "value"}'
         )
@@ -526,7 +526,7 @@ class TestGenericUtilities:
         """The graph op id of a modified signature wraps its name and spells its work wires."""
         signature = OpSignature.build("PauliRot", {}, {"wires": 2}, {"pauli_word": "XY"})
 
-        assert signature.with_modifiers(modifiers).graph_op_id == expected
+        assert signature.with_modifiers(modifiers).serialize() == expected
 
     def test_wires_replacement_doesnt_mutate_operator(self):
         """Test that the wires replacement helper does not mutate the incoming operator."""
@@ -688,7 +688,7 @@ class TestGenericUtilities:
         """Test that GraphOpIds are generated correctly by the frontend."""
         # NOTE: use startswith to match ops with uids/extra_data
         # Pylint does not infer str methods on NewType values.
-        assert str.startswith(OpSignature.from_operator(op).graph_op_id, id)
+        assert str.startswith(OpSignature.from_operator(op).serialize(), id)
 
     @pytest.mark.parametrize(
         "op, name",
@@ -699,7 +699,7 @@ class TestGenericUtilities:
     )
     def test_graph_op_id_uses_class_name(self, op, name):
         """Graph IDs use class names, including for display and instance-dependent names."""
-        assert OpSignature.from_operator(op).graph_op_id.partition("{")[0] == name
+        assert OpSignature.from_operator(op).serialize().partition("{")[0] == name
 
     @pytest.mark.parametrize(
         "op, expected_adjoint, expected_controls",
@@ -733,7 +733,7 @@ class TestGenericUtilities:
         assert wrapped.wires == base.wires == (("wires", 1),)
         assert wrapped.params == base.params
         assert wrapped.base == base
-        assert base.graph_op_id == "RX{0:[f64]}{wires:1}{}"
+        assert base.serialize() == "RX{0:[f64]}{wires:1}{}"
 
     @pytest.mark.parametrize(
         "op, caller_adjoint, caller_controls, expected",
@@ -756,7 +756,7 @@ class TestGenericUtilities:
 
         op_id = OpSignature.from_operator(
             op, ModifierState(caller_adjoint, caller_controls)
-        ).graph_op_id
+        ).serialize()
 
         assert op_id == expected
 
@@ -787,7 +787,7 @@ class TestGenericUtilities:
     def test_graph_op_id_spells_control_work_wires(self, op, expected):
         """Test the work wires a controlled operator carries are part of its identity."""
 
-        assert OpSignature.from_operator(op).graph_op_id == expected
+        assert OpSignature.from_operator(op).serialize() == expected
         assert OpSignature.from_operator(op).base == OpSignature.from_operator(op.base).base
 
     @pytest.mark.parametrize(
@@ -803,7 +803,7 @@ class TestGenericUtilities:
         borrowed contribution makes the whole set borrowed, as PennyLane merges them."""
 
         op = qp.ctrl(qp.S(Wire[1]), Wire[1], work_wires=Wire[1], work_wire_type=own_type)
-        op_id = OpSignature.from_operator(op, ModifierState(False, 1, 2, caller_type)).graph_op_id
+        op_id = OpSignature.from_operator(op, ModifierState(False, 1, 2, caller_type)).serialize()
 
         assert op_id == (
             f'2C(S){{}}{{ctrl_work_wires:3,wires:1}}{{ctrl_work_wire_type = "{expected_type}"}}'
@@ -2273,7 +2273,7 @@ class TestModifierState:
         """Names and graph op ids use the same canonical modifier spelling."""
         signature = OpSignature("RX", (("0", ("f64",)),), (("wires", 1),), modifiers=modifiers)
         assert modifiers.wrap_name("RX") == expected_name
-        assert signature.graph_op_id == expected_name + "{0:[f64]}{wires:1}{}"
+        assert signature.serialize() == expected_name + "{0:[f64]}{wires:1}{}"
 
     @pytest.mark.parametrize(
         "modifier, expected",
@@ -2926,24 +2926,24 @@ class TestSymbolicRules:
         modified operator: the base op's id with the modifier folded into its name."""
 
         base = abstractify(qp.S(wires=jnp.array([0])))
-        assert OpSignature.from_operator(base).graph_op_id == "S{}{wires:1}{}"
-        assert OpSignature.from_operator(qp.adjoint(base)).graph_op_id == "Adjoint(S){}{wires:1}{}"
+        assert OpSignature.from_operator(base).serialize() == "S{}{wires:1}{}"
+        assert OpSignature.from_operator(qp.adjoint(base)).serialize() == "Adjoint(S){}{wires:1}{}"
         assert (
-            OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).graph_op_id
+            OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).serialize()
             == "2C(S){}{wires:1}{}"
         )
         # The modifiers a caller applies compose with the operator's own, control outermost.
         assert (
-            OpSignature.from_operator(qp.adjoint(base), ModifierState(control_count=1)).graph_op_id
+            OpSignature.from_operator(qp.adjoint(base), ModifierState(control_count=1)).serialize()
             == "1C(Adjoint(S)){}{wires:1}{}"
         )
         # The base alone is what owns the rules, so its id leaves the modifiers off.
-        assert OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).base.graph_op_id == (
+        assert OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).base.serialize() == (
             "S{}{wires:1}{}"
         )
         # A concrete controlled class is *not* a generic wrapper and keeps its own id.
         assert (
-            OpSignature.from_operator(abstractify(qp.CH(wires=jnp.array([0, 1])))).graph_op_id
+            OpSignature.from_operator(abstractify(qp.CH(wires=jnp.array([0, 1])))).serialize()
             == "CH{}{wires:2}{}"
         )
 

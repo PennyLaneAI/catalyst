@@ -242,7 +242,7 @@ llvm::json::Object ResourceResult::toJson() const {
     // Detail operations
     llvm::json::Object detailedOperationsObject;
     for (const auto &[signature, count] : detailedOperations) {
-        detailedOperationsObject[signature.getGraphOpId()] = countToJson(count);
+        detailedOperationsObject[signature.serialize()] = countToJson(count);
     }
     if (collectDetailedOperations) {
         funcObj["quantum_operations_detailed"] = std::move(detailedOperationsObject);
@@ -278,7 +278,7 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
     for (const auto &[signature, count] : result.detailedOperations) {
         auto countAttr =
             IntegerAttr::get(IntegerType::get(ctx, 64), static_cast<int64_t>(std::llround(count)));
-        opsByGraphOpId.emplace_back(signature.getGraphOpId(),
+        opsByGraphOpId.emplace_back(signature.serialize(),
                                     ArrayAttr::get(ctx, {signature, countAttr}));
     }
     llvm::sort(opsByGraphOpId, llvm::less_first());

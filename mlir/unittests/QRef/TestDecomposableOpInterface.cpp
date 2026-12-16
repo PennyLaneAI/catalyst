@@ -78,7 +78,7 @@ module {
 
     ASSERT_EQ(customOp.getStaticData().size(), 0);
 
-    ASSERT_EQ(customOp.getGraphOpId(), "RX{0:[f64]}{wires:2}{}");
+    ASSERT_EQ(customOp.getSignature().serialize(), "RX{0:[f64]}{wires:2}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, MultiControlledCustomOp) {
@@ -102,7 +102,7 @@ module {
 
     ASSERT_TRUE(op.isModifiable());
     // Two control wires fold as `2C(...)`
-    ASSERT_EQ(op.getGraphOpId(), "2C(PauliX){}{wires:1}{}");
+    ASSERT_EQ(op.getSignature().serialize(), "2C(PauliX){}{wires:1}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, ControlledAdjointCustomOp) {
@@ -126,7 +126,7 @@ module {
 
     ASSERT_TRUE(op.isModifiable());
     // Modifiers fold control-outermost
-    ASSERT_EQ(op.getGraphOpId(), "1C(Adjoint(RX)){0:[f64]}{wires:1}{}");
+    ASSERT_EQ(op.getSignature().serialize(), "1C(Adjoint(RX)){0:[f64]}{wires:1}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, MultiControlledAdjointCustomOp) {
@@ -151,7 +151,7 @@ module {
 
     ASSERT_TRUE(op.isModifiable());
     // Controls + Adjoint folding
-    ASSERT_EQ(op.getGraphOpId(), "2C(Adjoint(RX)){0:[f64]}{wires:1}{}");
+    ASSERT_EQ(op.getSignature().serialize(), "2C(Adjoint(RX)){0:[f64]}{wires:1}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, MultiRZOp) {
@@ -185,7 +185,7 @@ module {
 
     ASSERT_EQ(multiRZ.getStaticData().size(), 0);
 
-    ASSERT_EQ(multiRZ.getGraphOpId(), "MultiRZ{theta:[f64]}{wires:3}{}");
+    ASSERT_EQ(multiRZ.getSignature().serialize(), "MultiRZ{theta:[f64]}{wires:3}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, PauliRotOp) {
@@ -222,7 +222,8 @@ module {
     mlir::DictionaryAttr expectedStaticData = mlir::DictionaryAttr::get(&context, {entry});
     ASSERT_EQ(paulirot.getStaticData(), expectedStaticData);
 
-    ASSERT_EQ(paulirot.getGraphOpId(), "PauliRot{theta:[f64]}{wires:3}{pauli_word = \"XYZ\"}");
+    ASSERT_EQ(paulirot.getSignature().serialize(),
+              "PauliRot{theta:[f64]}{wires:3}{pauli_word = \"XYZ\"}");
 }
 
 TEST(DecomposableOpInterfaceTests, PCPhaseOP) {
@@ -260,7 +261,7 @@ module {
     mlir::DictionaryAttr expectedStaticData = mlir::DictionaryAttr::get(&context, {entry});
     ASSERT_EQ(pcphase.getStaticData(), expectedStaticData);
 
-    ASSERT_EQ(pcphase.getGraphOpId(), "1C(PCPhase){phi:[f64]}{wires:2}{dim = 0 : i64}");
+    ASSERT_EQ(pcphase.getSignature().serialize(), "1C(PCPhase){phi:[f64]}{wires:2}{dim = 0 : i64}");
 }
 
 TEST(DecomposableOpInterfaceTests, GlobalPhaseOp) {
@@ -292,7 +293,7 @@ module {
 
     ASSERT_EQ(gphase.getStaticData().size(), 0);
 
-    ASSERT_EQ(gphase.getGraphOpId(), "GlobalPhase{phi:[f64]}{}{}");
+    ASSERT_EQ(gphase.getSignature().serialize(), "GlobalPhase{phi:[f64]}{}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, ControlledGlobalPhaseOp) {
@@ -327,7 +328,7 @@ module {
     ASSERT_EQ(gphase.getStaticData().size(), 0);
 
     // Controlled unitary: the control wire is folded into the id (control-outermost).
-    ASSERT_EQ(gphase.getGraphOpId(), "1C(GlobalPhase){phi:[f64]}{}{}");
+    ASSERT_EQ(gphase.getSignature().serialize(), "1C(GlobalPhase){phi:[f64]}{}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, QubitUnitaryOp) {
@@ -365,7 +366,8 @@ module {
 
     ASSERT_EQ(unitary.getStaticData().size(), 0);
 
-    ASSERT_EQ(unitary.getGraphOpId(), "1C(QubitUnitary){U:[tensor<4x4xcomplex<f64>>]}{wires:2}{}");
+    ASSERT_EQ(unitary.getSignature().serialize(),
+              "1C(QubitUnitary){U:[tensor<4x4xcomplex<f64>>]}{wires:2}{}");
 }
 
 TEST(DecomposableOpInterfaceTests, OperatorOpQubits) {
@@ -420,7 +422,7 @@ module {
         mlir::DictionaryAttr::get(&context, {arrAttr, stringAttr, intAttr});
     ASSERT_EQ(op.getStaticData(), expectedStaticData);
 
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "testInterfaceOp{angle:[f64],flag:[i1],index:[i64]}{empty:0,wire1:1,wire2:2}{"
               "myStaticArray = [1, 2, 3], myStaticInt = 4 : i64, myStaticString = \"Test\"}");
 }
@@ -455,7 +457,7 @@ module {
     ASSERT_EQ(op.getWireLens(), expectedWires);
     ASSERT_EQ(cast<QuantumGate>(op.getOperation()).getNonCtrlQubitOperands().size(), 3u);
     ASSERT_TRUE(op.isModifiable());
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "1C(MultiControlledX){}{ctrl_work_wires:1,wires:1,work_wires:1}{"
               "ctrl_work_wire_type = \"zeroed\", work_wire_type = \"borrowed\"}");
 }
@@ -490,7 +492,7 @@ module {
     // Ensure the two ops do not have the same GOID
     ASSERT_TRUE(ops[0].isModifiable());
     ASSERT_TRUE(ops[1].isModifiable());
-    ASSERT_NE(ops[0].getGraphOpId(), ops[1].getGraphOpId());
+    ASSERT_NE(ops[0].getSignature().serialize(), ops[1].getSignature().serialize());
 }
 
 TEST(DecomposableOpInterfaceTests, OperatorOpQureg) {
@@ -548,7 +550,7 @@ func.func @testfunc(%first : tensor<1xi64>, %secondthird : tensor<2xi64>) {
         mlir::DictionaryAttr::get(&context, {arrAttr, stringAttr, intAttr});
     ASSERT_EQ(op.getStaticData(), expectedStaticData);
 
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "testOperatorQureg{angle:[f64],flag:[i1],index:[i64]}{a_reg:2,empty:0,z_reg:3}{"
               "myStaticArray = [4, 2.400000e+00, 4], myStaticInt = 8 : i64, "
               "myStaticString = \"string\"}");
@@ -593,7 +595,7 @@ func.func @testfunc(%first : tensor<1xi64>, %secondthird : tensor<2xi64>) {
 
     ASSERT_EQ(op.getStaticData(), mlir::DictionaryAttr::get(&context, {}));
 
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "testOperatorUID{angle:[f64],flag:[i1],index:[i64]}{reg:3}{}[248]");
 }
 
@@ -635,7 +637,7 @@ TEST(DecomposableOpInterfaceTests, OperatorOpMultiIndexedParams) {
 
     ASSERT_EQ(op.getStaticData(), mlir::DictionaryAttr::get(&context, {}));
 
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "testInterfaceOp{multi_index_param:[f64,tensor<2xi64>,f64]}{wire1:1}{}");
 }
 
@@ -672,7 +674,7 @@ module {
                                    mlir::StringAttr::get(&context, "XY"));
     ASSERT_EQ(op.getStaticData(), mlir::DictionaryAttr::get(&context, {pauliWord}));
 
-    ASSERT_EQ(op.getGraphOpId(), "PauliMeasure{}{wires:2}{pauli_word = \"XY\"}");
+    ASSERT_EQ(op.getSignature().serialize(), "PauliMeasure{}{wires:2}{pauli_word = \"XY\"}");
 }
 
 TEST(DecomposableOpInterfaceTests, MeasurementOpMultiParams) {
@@ -709,7 +711,7 @@ module {
     catalyst::qref::WireLens expectedWires = {{"wires", 2}};
     ASSERT_EQ(op.getWireLens(), expectedWires);
 
-    ASSERT_EQ(op.getGraphOpId(),
+    ASSERT_EQ(op.getSignature().serialize(),
               "MeasureMultiParams{angle:[f64],flag:[i1],index:[i64]}{wires:2}{}");
 }
 
@@ -740,5 +742,5 @@ func.func @testfunc(%wires : tensor<2xi64>) {
     catalyst::qref::WireLens expectedWires = {{"wires", 2}};
     ASSERT_EQ(op.getWireLens(), expectedWires);
 
-    ASSERT_EQ(op.getGraphOpId(), "MeasureQreg{}{wires:2}{}");
+    ASSERT_EQ(op.getSignature().serialize(), "MeasureQreg{}{wires:2}{}");
 }

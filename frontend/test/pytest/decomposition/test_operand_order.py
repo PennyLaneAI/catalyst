@@ -169,13 +169,13 @@ class TestOpSignatureLayout:
         op = ZetaAlphaOp(np.float64(0.1), np.float64(0.2), reg=[0, 1])
         assert list(parse_dynamic_shape(op)) == ["zeta", "alpha"]
         assert [name for name, _ in OpSignature.from_operator(op).params] == ["zeta", "alpha"]
-        assert OpSignature.from_operator(op).graph_op_id.startswith("ZetaAlphaOp{alpha:")
+        assert OpSignature.from_operator(op).serialize().startswith("ZetaAlphaOp{alpha:")
 
     def test_wire_lens_in_operand_order(self):
         """``wire_lens`` follows declaration order, while the id string is sorted."""
         op = XAOp(x_wires=[0], a_wires=[1, 2])
         assert list(parse_wire_lens(op).items()) == [("x_wires", 1), ("a_wires", 2)]
-        assert "{a_wires:2,x_wires:1}" in OpSignature.from_operator(op).graph_op_id
+        assert "{a_wires:2,x_wires:1}" in OpSignature.from_operator(op).serialize()
 
     def test_ordered_kwarg_names_keeps_dynamic_shape_order(self):
         """Rule params are laid out in ``dynamic_shape`` (operand) order, not sorted."""

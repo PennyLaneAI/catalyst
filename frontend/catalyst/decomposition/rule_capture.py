@@ -73,7 +73,7 @@ def _convert_decomp_target_spec(
                 except Exception as exc:  # pylint: disable=broad-except
                     warnings.warn(
                         f"Failed to capture the {rule.frontend_name} decomposition rule for "
-                        f"{target_spec.target.graph_op_id}: {exc}",
+                        f"{target_spec.target.serialize()}: {exc}",
                         category=RuleLoweringWarning,
                     )
                     continue
@@ -94,7 +94,7 @@ def _convert_decomp_target_spec(
                         raise
                     warnings.warn(
                         f"Failed to convert the {rule.frontend_name} decomposition rule for "
-                        f"{target_spec.target.graph_op_id}: {exc}",
+                        f"{target_spec.target.serialize()}: {exc}",
                         category=RuleLoweringWarning,
                     )
                     continue
@@ -154,7 +154,7 @@ def capture_and_bind_kernel_rules(
             func_jaxpr=traced_rule.closed_jaxpr,
             target_gate=traced_rule.target_gate,
             resources=tuple(
-                sorted(traced_rule.resources.items(), key=lambda item: item[0].graph_op_id)
+                sorted(traced_rule.resources.items(), key=lambda item: item[0].serialize())
             ),
             frontend_name=traced_rule.frontend_name,
             estimate_decomps=scope.estimate_decomps,

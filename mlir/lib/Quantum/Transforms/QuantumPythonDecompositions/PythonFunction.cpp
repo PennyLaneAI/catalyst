@@ -270,7 +270,7 @@ bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSignatureAttr> reque
                 nb::list requests;
                 llvm::SmallVector<std::string> requestedIds;
                 for (catalyst::quantum::OpSignatureAttr signature : requested) {
-                    requestedIds.push_back(signature.getGraphOpId());
+                    requestedIds.push_back(signature.serialize());
                     tracingContext = requestedIds.back();
                     requests.append(buildRuleRequest(signature));
                 }

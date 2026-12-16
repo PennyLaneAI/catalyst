@@ -64,7 +64,7 @@ TEST_F(OpSignatureAttrTest, BuildFromParts) {
     EXPECT_EQ(signature.getModifiedName(), "MyOp");
 
     // The graph op id sorts every group by name.
-    EXPECT_EQ(signature.getGraphOpId(),
+    EXPECT_EQ(signature.serialize(),
               "MyOp{alpha:[f64,f64],zeta:[f64]}{a_wires:1,x_wires:2}{label = \"hi\"}[42]");
 
     EXPECT_EQ(print(signature), "#quantum.op_signature<\"MyOp\", params = [zeta: f64, alpha: "
@@ -82,7 +82,7 @@ TEST_F(OpSignatureAttrTest, ParameterOrderMatters) {
     auto lhs = OpSignatureAttr::get(&context, "Op", {{"a", {f64()}}, {"b", {f64()}}}, {});
     auto rhs = OpSignatureAttr::get(&context, "Op", {{"b", {f64()}}, {"a", {f64()}}}, {});
     EXPECT_NE(lhs, rhs);
-    EXPECT_EQ(lhs.getGraphOpId(), rhs.getGraphOpId());
+    EXPECT_EQ(lhs.serialize(), rhs.serialize());
 }
 
 TEST_F(OpSignatureAttrTest, Modifiers) {
@@ -96,8 +96,8 @@ TEST_F(OpSignatureAttrTest, Modifiers) {
     EXPECT_EQ(modified.getModifiedName(), "2C(Adjoint(RX))");
 
     // Work wires are spelled as a wire argument and a static argument in the graph op id.
-    EXPECT_EQ(modified.getGraphOpId(), "2C(Adjoint(RX)){0:[f64]}{ctrl_work_wires:1,wires:1}"
-                                       "{ctrl_work_wire_type = \"zeroed\"}");
+    EXPECT_EQ(modified.serialize(), "2C(Adjoint(RX)){0:[f64]}{ctrl_work_wires:1,wires:1}"
+                                    "{ctrl_work_wire_type = \"zeroed\"}");
     EXPECT_EQ(print(modified), "#quantum.op_signature<\"RX\", params = [0: f64], wires = [wires: "
                                "1], adjoint, ctrls = 2, zeroed_work_wires = 1>");
 
@@ -129,7 +129,7 @@ TEST_F(OpSignatureAttrTest, DynamicNumberOfWires) {
     WireLens expectedWires = {{"a", 1}, {"wires", kDynamicNumWires}};
     EXPECT_EQ(signature.getWireLens(), expectedWires);
     EXPECT_EQ(signature.getNumBaseWires(), kDynamicNumWires);
-    EXPECT_EQ(signature.getGraphOpId(), "Measure{}{a:1,wires:?}{}");
+    EXPECT_EQ(signature.serialize(), "Measure{}{a:1,wires:?}{}");
 }
 
 TEST_F(OpSignatureAttrTest, ParseInAnyFieldOrder) {

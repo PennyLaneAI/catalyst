@@ -73,8 +73,8 @@ def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
         Modifiers are part of the signature: `adjoint`, the number of control wires, and the number
         and type of the work wires available to the controls.
 
-        The graph op id, the string identity used by the decomposition graph, is printed from the
-        signature by `getGraphOpId`.
+        `serialize` prints a signature as a string, its graph op id, which identifies the operator
+        in the decomposition graph and in resource results.
 
         Examples:
 
@@ -138,9 +138,10 @@ def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
         /// The name with its modifiers, e.g. `2C(Adjoint(RX))`.
         std::string getModifiedName() const;
 
-        /// The graph op id: the modified name, then the parameters, wire arguments and static data
-        /// each sorted by name, then the UID, e.g. `2C(Adjoint(RX)){0:[f64]}{wires:1}{}`.
-        std::string getGraphOpId() const;
+        /// The signature as a string, its graph op id: the modified name, then the parameters,
+        /// wire arguments and static data each sorted by name, then the UID, e.g.
+        /// `2C(Adjoint(RX)){0:[f64]}{wires:1}{}`.
+        std::string serialize() const;
     }];
 }
 

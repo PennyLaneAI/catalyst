@@ -189,7 +189,7 @@ LogicalResult OpSignatureAttr::verify(function_ref<InFlightDiagnostic()> emitErr
         }
     }
 
-    // Control work wires are modifiers, spelled into the graph op id by `getGraphOpId`.
+    // Control work wires are modifiers, spelled into the graph op id by `serialize`.
     if (wires.contains(catalyst::CTRL_WORK_WIRES) ||
         staticData.contains(catalyst::CTRL_WORK_WIRE_TYPE)) {
         return emitError() << "control work wires must be given as a modifier";
@@ -411,7 +411,7 @@ std::string OpSignatureAttr::getModifiedName() const {
     return wrapModifiers(getName().getValue(), getAdjoint(), getNumCtrls());
 }
 
-std::string OpSignatureAttr::getGraphOpId() const {
+std::string OpSignatureAttr::serialize() const {
     std::string out;
     llvm::raw_string_ostream os(out);
     os << getModifiedName();

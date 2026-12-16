@@ -137,7 +137,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
 
         for (const auto &[signature, scale] : result.detailedOperations) {
             OperatorNode operatorNode;
-            operatorNode.id = signature.getGraphOpId();
+            operatorNode.id = signature.serialize();
 
             auto graphOp = solution.find(operatorNode);
             if (graphOp == solution.end()) {

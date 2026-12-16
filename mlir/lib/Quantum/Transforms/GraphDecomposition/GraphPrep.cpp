@@ -159,24 +159,13 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
     return success();
 }
 
-/**
- * @brief Parse a graphOpId string into an OperatorNode.
- *
- * The graphOpId format is "<name>{params}{wires}{static}[uid]", where <name> already
- * carries any name-wrapped op-level modifiers, e.g. "1C(Adjoint(RX)){0:[f64]}{wires:1}{}".
- */
-OperatorNode parseOperator(llvm::StringRef id) {
-    OperatorNode node;
-
-    node.id = id.str();
-    node.name = GraphPrep::getGraphOpName(id).drop_until([](char c) { return !llvm::isDigit(c); });
-
-    return node;
-}
-
-/// The graph node of an operator signature.
+/// The graph node of an operator signature: the serialized signature, and the modified name
+/// without the number of controls, e.g. `C(Adjoint(RX))`.
 OperatorNode getOperatorNode(OpSignatureAttr signature) {
-    return parseOperator(signature.getGraphOpId());
+    OperatorNode node;
+    node.id = signature.serialize();
+    node.name = llvm::StringRef(signature.getModifiedName()).drop_while(llvm::isDigit).str();
+    return node;
 }
 
 using RuleOperations = llvm::SmallVector<std::pair<OpSignatureAttr, int64_t>>;
@@ -439,11 +428,11 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
             // Python identifies a rule by the graph op ids of its target and resources.
             NamedAttrList resourceIds;
             for (const auto &[signature, count] : *operations) {
-                resourceIds.set(signature.getGraphOpId(),
+                resourceIds.set(signature.serialize(),
                                 IntegerAttr::get(IntegerType::get(context, 64), count));
             }
             NamedAttrList entry;
-            entry.set("target_gate", StringAttr::get(context, target.getGraphOpId()));
+            entry.set("target_gate", StringAttr::get(context, target.serialize()));
             entry.set("frontend_name", name);
             entry.set("resources", resourceIds.getDictionary(context));
             availableRules.push_back(entry.getDictionary(context));

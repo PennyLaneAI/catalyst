@@ -17,7 +17,6 @@
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import cached_property
 from typing import Any
 
 import pennylane2 as qp
@@ -114,8 +113,8 @@ class OpSignature:
     Decomposition rules carry signatures as their ``target_gate`` and in their ``resources``. Two
     operators have the same decomposition rules exactly when they have the same signature, e.g.
     ``PauliRot`` with ``pauli_word="X"`` on one wire and ``pauli_word="XX"`` on two have different
-    rules. The graph op id is printed from the signature, as the compiler prints it from the
-    attribute.
+    rules. A signature serializes to a graph op id, as ``OpSignatureAttr::serialize`` does in the
+    compiler.
 
     Attributes:
         name: the operator's name, without modifiers
@@ -191,10 +190,10 @@ class OpSignature:
         """Return the signature of the operator under ``modifiers``, in place of its own."""
         return replace(self, modifiers=modifiers)
 
-    @cached_property
-    def graph_op_id(self) -> SerializedGraphOpID:
-        """The graph op id: the modified name, then the parameters with their types, the wire
-        arguments with their lengths and the static data, each sorted by name, then the UID::
+    def serialize(self) -> SerializedGraphOpID:
+        """Serialize the signature to its graph op id: the modified name, then the parameters with
+        their types, the wire arguments with their lengths and the static data, each sorted by name,
+        then the UID::
 
             op_name{param_types}{wire_lens}{static_data}[UID]
 

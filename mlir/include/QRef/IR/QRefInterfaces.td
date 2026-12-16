@@ -191,11 +191,6 @@ def DecomposableOp : OpInterface<"DecomposableOp"> {
             "In general, this should be computed by the default here and not overridden.",
             "::catalyst::quantum::OpSignatureAttr", "getSignature", (ins), [{}],
             [{ return ::catalyst::qref::defaultGetSignature($_op.getOperation()); }]
-        >,
-        InterfaceMethod<
-            "Return the operation's ID for use with the graph, printed from its signature.",
-            "std::string", "getGraphOpId", (ins), [{}],
-            [{ return $_op.getSignature().getGraphOpId(); }]
         >
     ];
 }

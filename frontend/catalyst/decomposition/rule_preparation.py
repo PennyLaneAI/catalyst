@@ -389,7 +389,7 @@ def build_decomp_target_spec(
         rule = collected.source_rule
         if modifiers.is_modified and _resources_have_measurement(collected.resource_counts_by_op):
             warnings.warn(
-                f"Skipped the {rule.name} decomposition rule for {target.graph_op_id}: it "
+                f"Skipped the {rule.name} decomposition rule for {target.serialize()}: it "
                 "contains a mid-circuit measurement, which is not supported with adjoint or "
                 "control regions.",
                 category=RuleLoweringWarning,
@@ -554,12 +554,12 @@ def build_registered_decomp_target_spec(
     target = base.with_modifiers(modifiers)
     if not modifiers.is_modified:
         raise ValueError(
-            f"No symbolic rules are registered against the unmodified {target.graph_op_id}"
+            f"No symbolic rules are registered against the unmodified {target.serialize()}"
         )
     if op_cls is None:
         raise ValueError(
             f"The operator class of {op_name!r} is needed to lower the decomposition rules "
-            f"registered against {target.graph_op_id}"
+            f"registered against {target.serialize()}"
         )
     assert issubclass(op_cls, Operator), f"Expected an Operator subclass, got {op_cls}"
 
@@ -667,7 +667,7 @@ def build_registered_decomp_target_spec(
         # the compiler cannot place a mid-circuit measurement in a control or adjoint region.
         if wrap_control and _resources_have_measurement(collected.resource_counts_by_op):
             warnings.warn(
-                f"Skipped the {rule.name} decomposition rule for {target.graph_op_id}: it "
+                f"Skipped the {rule.name} decomposition rule for {target.serialize()}: it "
                 "contains a mid-circuit measurement, which cannot be placed in a control region.",
                 category=RuleLoweringWarning,
             )
@@ -751,7 +751,7 @@ def build_decomp_rule_variants(
         key=lambda s: (s.control_count, s.num_work_wires, s.work_wire_type, s.adjoint),
     )
     for state in ordered_states:
-        target_id = request.base.with_modifiers(state).graph_op_id
+        target_id = request.base.with_modifiers(state).serialize()
         if state.is_modified and request.op_cls is not None:
             _append_decomp_target_spec(
                 target_specs,

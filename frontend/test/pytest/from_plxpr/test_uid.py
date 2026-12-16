@@ -283,6 +283,6 @@ class TestGenerateUID:
 
         for name, signature in signatures.items():
             assert signature.uid == base_uid
-            assert signature.graph_op_id == f"{name}[{base_uid}]"
+            assert signature.serialize() == f"{name}[{base_uid}]"
             # The modifiers peel away to leave one shared base identity.
-            assert signature.base.graph_op_id == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"
+            assert signature.base.serialize() == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"

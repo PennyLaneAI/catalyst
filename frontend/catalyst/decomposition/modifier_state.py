@@ -139,9 +139,9 @@ class ModifierState:
     # never ``Adjoint(1C(Op))``. This is a canonicalization. So the two spellings denote the same
     # operator and MUST map to the same graph node, or the solver would treat them as distinct gates
     # to match a rule against the op.
-    # The parser (``parseOperator``) is a structural round-trip and does NOT re-order, so canonicity
-    # has to be guaranteed here at the producer. We add future modifiers to this tuple at their
-    # canonical depth.
+    # The frontend serializes its own signatures, and nothing re-orders the modifiers after that,
+    # so canonicity has to be guaranteed here at the producer. We add future modifiers to this
+    # tuple at their canonical depth.
     _MODIFIER_CANONICAL_ORDER: ClassVar[tuple[str, ...]] = ("C", "Adjoint")
 
     @classmethod
