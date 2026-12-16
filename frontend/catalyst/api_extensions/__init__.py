@@ -30,6 +30,7 @@ from catalyst.api_extensions.control_flow import (
 from catalyst.api_extensions.differentiation import grad, jacobian, jvp, value_and_grad, vjp
 from catalyst.api_extensions.error_mitigation import (
     exponential_extrapolate,
+    mitigate_with_rem,
     mitigate_with_zne,
     polynomial_extrapolate,
 )
@@ -59,6 +60,7 @@ __all__ = (
     "vjp",
     "jvp",
     "mitigate_with_zne",
+    "mitigate_with_rem",
     "polynomial_extrapolate",
     "exponential_extrapolate",
     "vmap",
