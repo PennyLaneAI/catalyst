@@ -32,7 +32,7 @@ module @wire_mismatch {
 
   // The rule declares a single-wire grouped operand (tensor<1xi64>) for a two-wire target gate.
   func.func private @mismatch_rule(%arg0: !quantum.reg, %arg1: tensor<1xi64>) -> !quantum.reg
-      attributes {target_gate = "MismatchOp", llvm.linkage = #llvm.linkage<internal>} {
+      attributes {target_gate = #quantum.op_signature<"MismatchOp", wires = [wires: 2]>, llvm.linkage = #llvm.linkage<internal>} {
     %0 = stablehlo.slice %arg1 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %extracted = tensor.extract %1[] : tensor<i64>

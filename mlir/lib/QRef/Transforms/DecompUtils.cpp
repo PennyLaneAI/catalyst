@@ -24,7 +24,9 @@ namespace catalyst {
 namespace qref {
 namespace DecompUtils {
 
-Attribute getTargetGate(func::FuncOp func) { return func->getAttr(target_gate_attr_name); }
+quantum::OpSignatureAttr getTargetSignature(func::FuncOp func) {
+    return func->getAttrOfType<quantum::OpSignatureAttr>(target_gate_attr_name);
+}
 
 bool isInDecompRule(Operation *op) {
     while (auto parentOp = op->getParentOp()) {

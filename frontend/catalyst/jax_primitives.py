@@ -685,11 +685,7 @@ def _decomposition_definition_lowering(
     # the compiler from their text.
     ctx.module_context.context.allow_unregistered_dialects = True
     i64 = ir.IntegerType.get_signless(64)
-    func_op.attributes["target_gate"] = (
-        get_mlir_attribute_from_pyval(target_gate)
-        if isinstance(target_gate, str)
-        else ir.Attribute.parse(str(target_gate))
-    )
+    func_op.attributes["target_gate"] = ir.Attribute.parse(str(target_gate))
     func_op.attributes["sym_visibility"] = ir.StringAttr.get("private")
     operations = [
         ir.ArrayAttr.get([ir.Attribute.parse(str(signature)), ir.IntegerAttr.get(i64, count)])

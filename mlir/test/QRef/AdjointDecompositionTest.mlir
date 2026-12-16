@@ -36,7 +36,7 @@ func.func private @adj_h(%q: !quantum.bit) -> !quantum.bit
 
 // -----
 
-/// An adjoint op must NOT fall back to a plain base-name rule.
+/// An adjoint op must NOT use the rule of its base gate.
 ///
 // ALL-LABEL: func.func @no_base_rule_fallback(
 // ALL-SAME:  %[[T:.*]]: f64, %[[Q:.*]]: !quantum.bit
@@ -49,7 +49,7 @@ func.func @no_base_rule_fallback(%q: !quantum.bit, %theta: f64) -> !quantum.bit 
 }
 
 func.func private @plain_rx(%theta: f64, %q: !quantum.bit) -> !quantum.bit
-    attributes {target_gate = "RX", llvm.linkage = #llvm.linkage<internal>} {
+    attributes {target_gate = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
   %o = quantum.custom "PauliX"() %q : !quantum.bit
   return %o : !quantum.bit
 }

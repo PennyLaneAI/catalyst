@@ -68,7 +68,7 @@ func.func @no_base_rule_fallback(%ctrl: !quantum.bit, %q: !quantum.bit, %theta: 
 }
 
 func.func private @plain_rx(%theta: f64, %q: !quantum.bit) -> !quantum.bit
-    attributes {target_gate = "RX", llvm.linkage = #llvm.linkage<internal>} {
+    attributes {target_gate = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
   %o = quantum.custom "PauliX"() %q : !quantum.bit
   return %o : !quantum.bit
 }

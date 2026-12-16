@@ -147,7 +147,7 @@ func::CallOp cloneAndCallRule(PatternRewriter &rewriter, func::FuncOp originalRu
 
 struct DecomposableOpPattern final : public OpInterfaceRewritePattern<DecomposableOp> {
   private:
-    const llvm::DenseMap<Attribute, func::FuncOp> &decompositionRegistry;
+    const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &decompositionRegistry;
     bool inlineRuleBody;
     const llvm::StringSet<llvm::MallocAllocator> &targetGateSet;
     SymbolTable &moduleSymbolTable;
@@ -155,8 +155,8 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
 
   public:
     DecomposableOpPattern(MLIRContext *context,
-                          const llvm::DenseMap<Attribute, func::FuncOp> &registry, bool inlineRule,
-                          const llvm::StringSet<llvm::MallocAllocator> &gateSet,
+                          const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &registry,
+                          bool inlineRule, const llvm::StringSet<llvm::MallocAllocator> &gateSet,
                           SymbolTable &symbolTable)
         : OpInterfaceRewritePattern<DecomposableOp>(context), decompositionRegistry(registry),
           inlineRuleBody(inlineRule), targetGateSet(gateSet), moduleSymbolTable(symbolTable) {};
@@ -185,20 +185,9 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
             return failure();
         }
 
-        // Find the corresponding decomposition rule for the op. A rule for the op's signature
-        // has the highest priority, then a rule that names the op by graph op id. Rules that name
-        // only the gate class (i.e. without distinguishing different static data on the same gate
-        // class) apply to unmodified ops only: a modified op (`Adjoint(Op)`/`C(Op)`) must match
-        // its own rule and never fall back to a plain base-name rule (that would apply the
-        // unmodified decomposition to the modified op).
+        // Find the decomposition rule for the op's signature. A modified op (`Adjoint(Op)`/`C(Op)`)
+        // has its own signature, so it never matches the rule of its base gate.
         func::FuncOp rule = decompositionRegistry.lookup(op.getSignature());
-        if (!rule) {
-            rule =
-                decompositionRegistry.lookup(StringAttr::get(op->getContext(), op.getGraphOpId()));
-        }
-        if (!rule && !isModified) {
-            rule = decompositionRegistry.lookup(StringAttr::get(op->getContext(), gateName));
-        }
         if (!rule) {
             return failure();
         }
@@ -255,8 +244,9 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
 
 void populateDecomposeLoweringPatterns(
     RewritePatternSet &patterns,
-    const llvm::DenseMap<Attribute, func::FuncOp> &decompositionRegistry, bool inlineRuleBody,
-    const llvm::StringSet<llvm::MallocAllocator> &targetGateSet, SymbolTable &moduleSymbolTable) {
+    const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &decompositionRegistry,
+    bool inlineRuleBody, const llvm::StringSet<llvm::MallocAllocator> &targetGateSet,
+    SymbolTable &moduleSymbolTable) {
     patterns.add<DecomposableOpPattern>(patterns.getContext(), decompositionRegistry,
                                         inlineRuleBody, targetGateSet, moduleSymbolTable);
 }

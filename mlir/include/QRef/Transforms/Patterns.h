@@ -25,13 +25,14 @@
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Transforms/DialectConversion.h"
 
+#include "Quantum/IR/QuantumAttrDefs.h"
+
 namespace catalyst {
 namespace qref {
 
-void populateDecomposeLoweringPatterns(mlir::RewritePatternSet &,
-                                       const llvm::DenseMap<mlir::Attribute, mlir::func::FuncOp> &,
-                                       bool, const llvm::StringSet<llvm::MallocAllocator> &,
-                                       mlir::SymbolTable &);
+void populateDecomposeLoweringPatterns(
+    mlir::RewritePatternSet &, const llvm::DenseMap<quantum::OpSignatureAttr, mlir::func::FuncOp> &,
+    bool, const llvm::StringSet<llvm::MallocAllocator> &, mlir::SymbolTable &);
 
 } // namespace qref
 } // namespace catalyst

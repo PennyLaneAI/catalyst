@@ -20,6 +20,8 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Operation.h"
 
+#include "Quantum/IR/QuantumAttrDefs.h"
+
 namespace catalyst {
 namespace qref {
 
@@ -27,9 +29,8 @@ namespace qref {
  * @brief Shared helpers for the graph-decomposition and decompose-lowering passes.
  *
  * A decomposition rule is a `func.func` carrying the `target_gate` attribute: the signature of
- * the operator it decomposes, or the name of a gate for rules that apply to every instance of
- * it. These utilities centralize the attribute names and the queries that identify such rules
- * so the passes agree on a single definition.
+ * the operator it decomposes. These utilities centralize the attribute names and the queries that
+ * identify such rules so the passes agree on a single definition.
  */
 namespace DecompUtils {
 
@@ -39,9 +40,8 @@ inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 /// Attribute holding the target gate set a circuit function should decompose into.
 inline constexpr llvm::StringRef decomp_gateset_attr_name = "decomp_gateset";
 
-/// The target of a decomposition rule, a signature or a gate name, or null if @p func is not a
-/// rule.
-mlir::Attribute getTargetGate(mlir::func::FuncOp func);
+/// The operator a decomposition rule decomposes, or null if @p func is not a rule.
+catalyst::quantum::OpSignatureAttr getTargetSignature(mlir::func::FuncOp func);
 
 /// True if @p op is nested inside a decomposition rule function.
 bool isInDecompRule(mlir::Operation *op);
