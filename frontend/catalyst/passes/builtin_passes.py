@@ -1622,7 +1622,7 @@ def ppr_to_mbqc_setup_inputs():
     Conceptually, each Pauli product is handled by:
 
     - Mapping its Pauli string to the Z basis via per-qubit conjugations
-      (e.g., ``H`` for ``X``; ``S`` and ``H`` sequences for ``Y``).
+      (e.g., ``H`` for ``X``; specialized ``RotXZX`` sequences for ``Y``).
     - Accumulating parity onto the first qubit with a right-to-left CNOT ladder.
     - Emitting the kernel operation:
       - **PPR**: apply an ``RZ`` with an angle derived from the rotation kind.

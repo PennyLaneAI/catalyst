@@ -1622,13 +1622,6 @@
   it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
   conditional is not valid.
   [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
-
-* The `ppr-to-mbqc` pass now maps `Y` Paulis to the `Z` basis exactly using `S` and `Hadamard`
-  gates. Previously, it used two `RotXZX` gates with hard-coded, rounded parameters, which were
-  only accurate to about `5e-3` and could not be decomposed for execution, for example on
-  `null.qubit`.
-  [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
-
 * Fixed memory bugs in the PBC passes.
   [(#2918)](https://github.com/PennyLaneAI/catalyst/pull/2918)
 

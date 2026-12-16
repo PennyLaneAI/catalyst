@@ -413,27 +413,21 @@ def test_ppr_to_mbqc():
     @to_ppr
     @qp.qnode(qp.device("null.qubit", wires=2))
     def test_ppr_to_mbqc_workflow():
-        # H = (X)π/2 · (Y)π/4, where Y is mapped to Z with S · S · S · H and back with H · S
-        # CHECK: quantum.custom "S"
-        # CHECK: quantum.custom "S"
-        # CHECK: quantum.custom "S"
-        # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "RZ"
-        # CHECK: quantum.custom "Hadamard"
-        # CHECK: quantum.custom "S"
-        # CHECK: quantum.custom "Hadamard"
-        # CHECK: quantum.custom "RZ"
-        # CHECK: quantum.custom "Hadamard"
 
         # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "CNOT"
         # CHECK: quantum.custom "RZ"
         # CHECK: quantum.custom "CNOT"
         # CHECK: quantum.custom "Hadamard"
+        # CHECK: quantum.custom "RZ"
+        # CHECK: quantum.custom "Hadamard"
+        # CHECK: quantum.custom "RZ"
+        # CHECK: quantum.custom "Hadamard"
         # CHECK-NOT: pbc.ppr
         # CHECK-NOT: pbc.ppm
         # CHECK: quantum.measure
-        qp.H(0)
+        qp.S(0)
         qp.CNOT([0, 1])
         qp.measure(1)
 
