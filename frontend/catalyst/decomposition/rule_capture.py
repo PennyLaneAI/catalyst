@@ -157,7 +157,6 @@ def capture_and_bind_kernel_rules(
                 sorted(traced_rule.resources.items(), key=lambda item: item[0].graph_op_id)
             ),
             frontend_name=traced_rule.frontend_name,
-            num_wires=None,
             estimate_decomps=scope.estimate_decomps,
         )
 

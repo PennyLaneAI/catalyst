@@ -169,12 +169,24 @@ class TestGateSetOption:
 
     def test_modifier_wrapped_name_is_preserved(self):
         """Test a modifier-wrapped gate-set name (e.g. ``Adjoint(TemporaryAND)`` will be
-        serialized correctly down to the pass options.
+        serialized correctly down to the pass options).
         """
         _, options = graph_decomposition_setup_inputs(
             {"Adjoint(TemporaryAND)", "TemporaryAND"}, **_DUMMY_LIBS
         )
         assert options["gate_set"] == {"Adjoint(TemporaryAND)": 1.0, "TemporaryAND": 1.0}
+
+    def test_gateset_cost(self):
+        """Test that gateset costs are preserved for dict and gateset inputs."""
+        gate_set = qp.decomposition.GateSet(
+            {"RX": 1, "RY": 1, "RZ": 1, "CNOT": 1, "CZ": 50, "GlobalPhase": 0}
+        )
+
+        _, gateset_options = graph_decomposition_setup_inputs(gate_set)
+        assert gateset_options["gate_set"]["CZ"] == 50
+
+        _, dict_options = graph_decomposition_setup_inputs(dict(gate_set))
+        assert dict_options["gate_set"]["CZ"] == 50
 
 
 if __name__ == "__main__":

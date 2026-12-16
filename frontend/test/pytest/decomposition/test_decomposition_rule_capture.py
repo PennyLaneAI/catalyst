@@ -24,6 +24,29 @@ import pytest
 from jax._src.lib.mlir import ir
 from pennylane2.testing import find_eqns
 from pennylane2.typing import Float, Wire
+from test_operators import (
+    CacheLeaf,
+    CacheRoot,
+    ContextLeaf,
+    ContextRoot,
+    CycleBridge,
+    CyclicGate,
+    EstimateMiddle,
+    EstimateRoot,
+    IndirectCycleGate,
+    ParameterizedGate,
+    RepeatedGate,
+    RootA,
+    RootB,
+    SharedLeaf,
+    SymbolicLeaf,
+    SymbolicRoot,
+    TradeGate,
+    TransitionGate,
+    WorkWireBridge,
+    WorkWireCycleGate,
+    WorkWireRoot,
+)
 
 from catalyst import QJIT, CompileOptions, qjit
 from catalyst.decomposition.capture_session import OpDecompRequest, RuleIdentity
@@ -42,13 +65,6 @@ from catalyst.jax_tracer import lower_jaxpr_to_mlir
 from catalyst.utils.exceptions import CompileError
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
-
-
-class RepeatedGate(Operator):
-    """A minimal gate for testing capture-session deduplication."""
-
-    def __init__(self, wires):
-        super().__init__(wires=wires)
 
 
 def test_repeated_gate_captures_only_plain_variant(mocker):
@@ -257,14 +273,6 @@ def test_operator_and_ambient_modifiers_compose():
 def test_adjoint_context_propagates_to_descendants():
     """Distributed adjoint capture propagates its state through reachable resource operations."""
 
-    class ContextRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class ContextLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
     @qp.register_resources({ContextLeaf(wires=Wire[1]): 1})
     def root_rule(wires):
         ContextLeaf(wires)
@@ -298,14 +306,6 @@ def test_precompilation_preserves_traversal(mocker):
     """The trace-time rule traversal should continue past precompiled rules."""
 
     from catalyst.decomposition import rule_capture
-
-    class CacheRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class CacheLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
 
     @qp.register_resources({CacheLeaf(wires=Wire[1]): 1})
     def cacheroot_to_cacheleaf(wires):
@@ -527,14 +527,6 @@ def test_rule_conversion_propagates_compile_error(convert_rules, mocker):
 def test_distributed_control_context_reopens_descendants():
     """A newly demanded control count propagates through distributed-rule resources."""
 
-    class ContextRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class ContextLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
     @qp.register_resources({ContextLeaf(wires=Wire[1]): 1})
     def root_rule(wires):
         ContextLeaf(wires)
@@ -577,14 +569,6 @@ def test_distributed_control_context_reopens_descendants():
 def test_registered_symbolic_resources_keep_their_own_modifiers():
     """Direct symbolic resources use their actual GraphOpID instead of the parent's context."""
 
-    class SymbolicRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class SymbolicLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
     controlled_leaf = qp.ctrl(SymbolicLeaf(Wire[1]), control=[Wire[2], Wire[3]])
 
     @qp.register_resources({controlled_leaf: 1})
@@ -609,10 +593,6 @@ def test_registered_symbolic_resources_keep_their_own_modifiers():
 def test_modifier_changing_identity_cycle_is_closed():
     """A controlled self-cycle captures its first state without growing controls forever."""
 
-    class CyclicGate(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
     controlled_self = qp.ctrl(CyclicGate(Wire[1]), control=[Wire[2]])
 
     @qp.register_resources({controlled_self: 1})
@@ -633,14 +613,6 @@ def test_modifier_changing_identity_cycle_is_closed():
 
 def test_indirect_control_cycle_uses_same_ancestor_count():
     """An intervening uncontrolled operator does not hide increasing controls."""
-
-    class IndirectCycleGate(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class CycleBridge(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
 
     @qp.register_resources({CycleBridge(Wire[1]): 1})
     def controlled_rule(base, **_):
@@ -686,10 +658,6 @@ class TestControlWorkWireCycles:
         """A controlled self-cycle that adds a control work wire on every pass captures its first state
         without growing work wires forever, even though the control count stays the same."""
 
-        class WorkWireCycleGate(Operator):
-            def __init__(self, wires):
-                super().__init__(wires=wires)
-
         def grow_resources(base, control_wires, control_values, work_wires, work_wire_type):
             num_work_wires = len(work_wires) + 1
             if num_work_wires > self._MAX_CYCLE_WORK_WIRES:
@@ -723,14 +691,6 @@ class TestControlWorkWireCycles:
         This mirrors ``C(RZ) -> C(SemiAdder) -> 2C(PauliX) -> 2C(GlobalPhase) -> C(PhaseShift) ->
         C(RZ)``, where ``C(SemiAdder)`` hands its spare work wires to the controls it emits.
         """
-
-        class WorkWireRoot(Operator):
-            def __init__(self, wires):
-                super().__init__(wires=wires)
-
-        class WorkWireBridge(Operator):
-            def __init__(self, wires):
-                super().__init__(wires=wires)
 
         def root_resources(base, control_wires, control_values, work_wires, work_wire_type):
             num_work_wires = len(work_wires) + 1
@@ -779,10 +739,6 @@ class TestControlWorkWireCycles:
         """A rule that trades a control for a work wire, followed by a cycle that only grows work wires,
         is closed against every earlier state of the base, not only the one with most controls."""
 
-        class TradeGate(Operator):
-            def __init__(self, wires):
-                super().__init__(wires=wires)
-
         def trade_resources(base, control_wires, control_values, work_wires, work_wire_type):
             num_work_wires = len(work_wires) + 1
             if num_work_wires > self._MAX_CYCLE_WORK_WIRES:
@@ -814,10 +770,6 @@ class TestControlWorkWireCycles:
 
 def test_same_base_modifier_transition_reopens_closure():
     """A symbolic rule may transition back to another state of the same base identity."""
-
-    class TransitionGate(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
 
     @qp.register_resources({})
     def base_rule(wires):
@@ -952,14 +904,6 @@ def test_distributed_control_carries_work_wires():
     """A distributed control rule takes the work wires in its grouped wire operand, and its
     resources keep the work wires of the target."""
 
-    class ContextRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class ContextLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
     @qp.register_resources({ContextLeaf(wires=Wire[1]): 1})
     def root_rule(wires):
         ContextLeaf(wires)
@@ -1049,8 +993,8 @@ def test_registered_callable_captures_work_wire_operands(work_wire_type):
     assert "callable_ctrl_rule" in circuit.mlir
 
 
-def test_registry_lookup_uses_operator_class(mocker):
-    """An Operator2 whose graph name is shared with an Operator1 uses its own registry rules."""
+def test_registry_lookup_uses_operator_instance(mocker):
+    """An Operator2 instance uses its own rules even when its graph name matches an Operator1."""
 
     from pennylane2.ops.op_math.prod2 import Prod2
 
@@ -1065,7 +1009,7 @@ def test_registry_lookup_uses_operator_class(mocker):
     mlir = str(circuit.mlir)
 
     assert 'frontend_name = "expand_factors"' in mlir
-    assert any(call.args == (Prod2,) for call in lookup.call_args_list)
+    assert any(isinstance(call.args[0], Prod2) for call in lookup.call_args_list)
     assert not any(call.args == (qp.ops.Prod,) for call in lookup.call_args_list)
 
 
@@ -1073,18 +1017,6 @@ def test_shared_descendant_resources_are_collected_once(mocker):
     """Preparation drives traversal without a second resource-discovery probe."""
 
     import catalyst.decomposition.rule_preparation as rule_preparation
-
-    class RootA(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class RootB(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class SharedLeaf(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
 
     @qp.register_resources({SharedLeaf(wires=Wire[1]): 1})
     def root_rule(wires):
@@ -1207,7 +1139,6 @@ def test_estimate_decomps_reuses_declaration_cache():
                 target_gate=OpSignature("RepeatedGate", wires=(("wires", 1),)),
                 resources=(),
                 frontend_name="rule",
-                num_wires=None,
                 estimate_decomps=estimate_decomps,
             )
         return 0
@@ -1229,12 +1160,6 @@ def test_estimate_decomps_reuses_declaration_cache():
 def test_estimate_decomps_preserves_signatures_and_resources(mocker, adjoint, controlled):
     """Custom rule declarations match definitions, including parameters and modifier operands."""
     from catalyst.decomposition import rule_capture
-
-    class ParameterizedGate(Operator):
-        dynamic_argnames = ("theta",)
-
-        def __init__(self, theta, wires):
-            super().__init__(theta=theta, wires=wires)
 
     @qp.register_resources({RepeatedGate(Wire[1]): 2})
     def root_rule(theta, wires):
@@ -1396,14 +1321,6 @@ def test_estimate_decomps_requires_capture_and_collection(capture, collect_rules
 @pytest.mark.parametrize("estimate_api", ["qp.estimate", "resource-estimate"])
 def test_resource_estimate_uses_declarations(tmp_path, estimate_api):
     """The resource estimator solves a transitive rule graph without compiling any rule bodies."""
-
-    class EstimateRoot(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
-
-    class EstimateMiddle(Operator):
-        def __init__(self, wires):
-            super().__init__(wires=wires)
 
     @qp.register_resources({EstimateMiddle(Wire[1]): 2})
     def root_rule(wires):
