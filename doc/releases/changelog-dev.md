@@ -1368,6 +1368,13 @@
 * A `debug.instrumentation` session now shows time taken during link stage
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
+* IR amplification for circuits whose gate parameters are computed from runtime values
+  (e.g. `qp.TrotterProduct` with runtime Hamiltonian coefficients) is drastically reduced.
+  The new `scalarize-tensor-extracts` pass computes gate angles using scalar arithmetic,
+  and the default pipeline fuses remaining elementwise operations. This reduces the
+  number of temporary tensors that require allocations during bufferization.
+  [(#3013)](https://github.com/PennyLaneAI/catalyst/pull/3013)
+
 <h3>Breaking changes 💔</h3>
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
