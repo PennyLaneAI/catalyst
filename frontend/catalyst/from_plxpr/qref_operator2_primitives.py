@@ -30,7 +30,7 @@ from pennylane2.pytrees import unflatten
 # Catalyst's MLIR version and the MLIR version used by JAX. The current JAX version has not
 # yet updated to the latest MLIR, causing compatibility issues. This workaround will be removed
 # once JAX updates to a compatible MLIR version
-from catalyst.decomposition.graph_op_id import (
+from catalyst.decomposition.op_signature import (
     _SPECIAL_LOWERINGS,
     _is_custom_op,
     _is_measurement_op,

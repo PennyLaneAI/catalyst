@@ -59,11 +59,11 @@ from catalyst import qjit
 from catalyst.compiler import _quantum_opt
 from catalyst.decomposition import RuleLoweringWarning
 from catalyst.decomposition.capture_session import RuleIdentity
-from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.on_demand_rules import (
     compile_on_demand_decomposition_rules,
 )
+from catalyst.decomposition.op_signature import OpSignature
 from catalyst.decomposition.precompile_decomposition_rules import (
     precompile_decomp_rules,
 )

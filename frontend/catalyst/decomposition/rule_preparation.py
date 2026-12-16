@@ -32,11 +32,11 @@ from pennylane2.decomposition import DecompositionRule
 from pennylane2.decomposition.utils import to_name
 
 from catalyst.decomposition.capture_session import OpDecompRequest
-from catalyst.decomposition.graph_op_id import (
+from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_signature import (
     CTRL_WORK_WIRES,
     OpSignature,
 )
-from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.rule_arguments import (
     RuleTraceInputs,
     _dummy_work_wires,

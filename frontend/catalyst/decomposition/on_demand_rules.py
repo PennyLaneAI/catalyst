@@ -19,8 +19,8 @@ import warnings
 from pennylane2.core.operator import get_op_class_by_name
 
 from catalyst.decomposition.capture_session import DecompositionScope, OpDecompRequest
-from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_signature import OpSignature
 from catalyst.decomposition.precompiled_rule_loading import _RuleEntry, _validate_rule_entry
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
 

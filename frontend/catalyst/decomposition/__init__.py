@@ -1,4 +1,4 @@
-from .graph_op_id import OpSignature
+from .op_signature import OpSignature
 from .rule_lowering_warning import RuleLoweringWarning
 
 __all__ = (

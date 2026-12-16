@@ -26,7 +26,7 @@ import pytest
 from operator2_dummy_gates import HybridOpArgs, hybrid_op_args_decomp
 from pennylane2.decomposition import add_decomps, local_decomps, register_resources
 
-from catalyst.decomposition.graph_op_id import (
+from catalyst.decomposition.op_signature import (
     OpSignature,
     parse_dynamic_shape,
     parse_wire_lens,

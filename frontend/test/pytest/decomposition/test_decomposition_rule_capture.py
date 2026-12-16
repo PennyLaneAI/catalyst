@@ -50,8 +50,8 @@ from test_operators import (
 
 from catalyst import QJIT, CompileOptions, qjit
 from catalyst.decomposition.capture_session import OpDecompRequest, RuleIdentity
-from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_signature import OpSignature
 from catalyst.decomposition.rule_arguments import RuleTraceInputs
 from catalyst.decomposition.rule_capture import _convert_decomp_target_spec
 from catalyst.decomposition.rule_discovery import walk_reachable_decomp_rule_sets

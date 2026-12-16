@@ -19,7 +19,7 @@ from pennylane2.pytrees import flatten
 from pennylane2.typing import AbstractArray
 from pennylane2.wires import AbstractQubit
 
-from catalyst.decomposition.graph_op_id import OpSignature
+from catalyst.decomposition.op_signature import OpSignature
 from catalyst.from_plxpr.uid import _serialize_static, generate_uid
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator

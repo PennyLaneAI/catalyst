@@ -23,8 +23,8 @@ from collections import deque
 import pennylane2 as qp
 
 from catalyst.decomposition.capture_session import OpDecompRequest
-from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_signature import OpSignature
 from catalyst.decomposition.rule_preparation import DecompTargetSpec, build_decomp_rule_variants
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
