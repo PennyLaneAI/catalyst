@@ -28,6 +28,7 @@ from catalyst.passes import (
     ppm_compilation,
     ppr_to_mbqc,
     ppr_to_ppm,
+    push_single_qubit_cliffords,
     reduce_t_depth,
     to_ppr,
 )
@@ -127,6 +128,38 @@ def test_commute_ppr_max_pauli_size():
 # CHECK-NOT: pbc.ppr ["Y", "X", "X"](-8)
 # CHECK: pbc.ppr ["X", "X"](8)
 test_commute_ppr_max_pauli_size()
+
+
+def test_push_single_qubit_cliffords():
+    """
+    Test the `push_single_qubit_cliffords` pass.
+    The Hadamard gate is pushed past the T and CNOT gates, and all single-qubit Cliffords are
+    absorbed into the observable or discarded.
+    """
+
+    pipe = [("pipe", ["quantum-compilation-stage"])]
+
+    # CHECK-LABEL: public @cir_push_single_qubit_cliffords
+    @qjit(pipelines=pipe, target="mlir")
+    @push_single_qubit_cliffords
+    @to_ppr
+    @qp.qnode(qp.device("null.qubit", wires=2))
+    def cir_push_single_qubit_cliffords():
+        # CHECK: [[q0:%.+]] = quantum.extract {{%.+}}[ 0]
+        # CHECK: [[t:%.+]] = pbc.ppr ["X"](8) [[q0]]
+        # CHECK: [[q1:%.+]] = quantum.extract {{%.+}}[ 1]
+        # CHECK: [[c:%.+]]:2 = pbc.ppr ["X", "X"](4) [[t]], [[q1]]
+        # CHECK-NOT: pbc.ppr
+        # CHECK: quantum.namedobs [[c]]#0[ PauliX]
+        qp.H(0)
+        qp.T(0)
+        qp.CNOT([0, 1])
+        return qp.expval(qp.Z(0))
+
+    print(cir_push_single_qubit_cliffords.mlir_opt)
+
+
+test_push_single_qubit_cliffords()
 
 
 def test_merge_ppr_ppm():

@@ -88,6 +88,7 @@ entry_points = {
         "to_ppr = catalyst.passes:to_ppr",
         "merge_ppr_ppm = catalyst.passes:merge_ppr_ppm",
         "commute_ppr = catalyst.passes:commute_ppr",
+        "push_single_qubit_cliffords = catalyst.passes:push_single_qubit_cliffords",
         "ppm_compilation = catalyst.passes:ppm_compilation",
         "ppr_to_ppm = catalyst.passes:ppr_to_ppm",
         "reduce_t_depth = catalyst.passes:reduce_t_depth",
