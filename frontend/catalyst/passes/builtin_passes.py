@@ -1475,20 +1475,20 @@ def ppm_compilation_setup_inputs(
     Level: After ppm-compilation
     <BLANKLINE>
     Quantum operations:
-    - Total: 25
+    - Total: 20
       - GlobalPhase: 3
-      - PPM-w1: 7
-      - PPM-w2: 6
+      - PPM-w1: 5
+      - PPM-w2: 4
       - PPM-w3: 1
-      - PPR-pi/2-w1: 6
+      - PPR-pi/2-w1: 5
       - PPR-pi/2-w2: 1
       - pbc.fabricate: 1
     Measurement processes:
     - expval(PauliZ): 1
-    Total wires: 9
+    Total wires: 7
     PBC Depths:
-    - Any commuting depth: 12
-    - Qubit disjoint depth: 14
+    - Any commuting depth: 10
+    - Qubit disjoint depth: 11
 
     In the above output, ``PPR-theta-w<int>`` denotes the type of PPR present in the circuit, where
     ``theta`` is the PPR angle (:math:`\theta`) and ``w<int>`` denotes the PPR weight (the number of
@@ -1659,7 +1659,7 @@ def ppr_to_mbqc_setup_inputs():
         @catalyst.passes.to_ppr
         @qp.qnode(qp.device("null.qubit", wires=2))
         def circuit():
-            qp.H(0)
+            qp.S(0)
             qp.CNOT([0, 1])
             return
 
@@ -1673,22 +1673,17 @@ def ppr_to_mbqc_setup_inputs():
         %cst_0 = arith.constant 1.5707963267948966 : f64
         %0 = quantum.alloc( 2) : !quantum.reg
         %1 = quantum.extract %0[ 0] : !quantum.reg -> !quantum.bit
-        %2 = quantum.extract %0[ 1] : !quantum.reg -> !quantum.bit
         %out_qubits = quantum.custom "RZ"(%cst_0) %1 : !quantum.bit
-        %out_qubits_1 = quantum.custom "H"() %out_qubits : !quantum.bit
-        %out_qubits_2 = quantum.custom "RZ"(%cst_0) %out_qubits_1 : !quantum.bit
-        %out_qubits_3 = quantum.custom "H"() %out_qubits_2 : !quantum.bit
-        %out_qubits_4 = quantum.custom "RZ"(%cst_0) %out_qubits_3 : !quantum.bit
-        %out_qubits_5 = quantum.custom "H"() %2 : !quantum.bit
-        %out_qubits_6:2 = quantum.custom "CNOT"() %out_qubits_5, %out_qubits_4 : !quantum.bit, !quantum.bit
-        %out_qubits_7 = quantum.custom "RZ"(%cst_0) %out_qubits_6#1 : !quantum.bit
-        %out_qubits_8:2 = quantum.custom "CNOT"() %out_qubits_6#0, %out_qubits_7 : !quantum.bit, !quantum.bit
-        %out_qubits_9 = quantum.custom "H"() %out_qubits_8#0 : !quantum.bit
-        %out_qubits_10 = quantum.custom "RZ"(%cst) %out_qubits_8#1 : !quantum.bit
-        %out_qubits_11 = quantum.custom "H"() %out_qubits_9 : !quantum.bit
-        %out_qubits_12 = quantum.custom "RZ"(%cst) %out_qubits_11 : !quantum.bit
-        %out_qubits_13 = quantum.custom "H"() %out_qubits_12 : !quantum.bit
-        %mres, %out_qubit = quantum.measure %out_qubits_13 : i1, !quantum.bit
+        %2 = quantum.extract %0[ 1] : !quantum.reg -> !quantum.bit
+        %out_qubits_3 = quantum.custom "Hadamard"() %2 : !quantum.bit
+        %out_qubits_4:2 = quantum.custom "CNOT"() %out_qubits_3, %out_qubits : !quantum.bit, !quantum.bit
+        %out_qubits_5 = quantum.custom "RZ"(%cst_0) %out_qubits_4#1 : !quantum.bit
+        %out_qubits_6:2 = quantum.custom "CNOT"() %out_qubits_4#0, %out_qubits_5 : !quantum.bit, !quantum.bit
+        %out_qubits_7 = quantum.custom "Hadamard"() %out_qubits_6#0 : !quantum.bit
+        %out_qubits_8 = quantum.custom "RZ"(%cst) %out_qubits_6#1 : !quantum.bit
+        %out_qubits_9 = quantum.custom "Hadamard"() %out_qubits_7 : !quantum.bit
+        %out_qubits_10 = quantum.custom "RZ"(%cst) %out_qubits_9 : !quantum.bit
+        %out_qubits_11 = quantum.custom "Hadamard"() %out_qubits_10 : !quantum.bit
         ...
 
     """
