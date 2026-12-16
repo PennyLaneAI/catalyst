@@ -996,6 +996,7 @@ def to_ppr_setup_inputs():
     ``qp.H``,
     ``qp.S``,
     ``qp.T``,
+    ``qp.SX``,
     ``qp.X``,
     ``qp.Y``,
     ``qp.Z``,

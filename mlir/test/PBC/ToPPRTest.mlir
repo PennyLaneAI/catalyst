@@ -179,6 +179,26 @@ func.func @test_adjoint_s_global_phase(%q0 : !quantum.bit) {
     func.return
 }
 
+// CHECK-LABEL: func.func @test_sx
+func.func @test_sx(%q0 : !quantum.bit) -> !quantum.bit {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](4) %arg0
+    // CHECK: return [[Q1]]
+    %0 = quantum.custom "SX"() %q0 : !quantum.bit
+    func.return %0 : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_adjoint_sx
+func.func @test_adjoint_sx(%q0 : !quantum.bit) -> !quantum.bit {
+    // CHECK: [[PHASE:%.+]] = arith.constant 0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](-4) %arg0
+    // CHECK: return [[Q1]]
+    %0 = quantum.custom "SX"() %q0 adj : !quantum.bit
+    func.return %0 : !quantum.bit
+}
+
 // CHECK-LABEL: func.func @test_adjoint_cnot_global_phase
 func.func @test_adjoint_cnot_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
     // CHECK: [[PHASE:%.+]] = arith.constant -0.785

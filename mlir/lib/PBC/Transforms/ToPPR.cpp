@@ -58,6 +58,7 @@ enum class GateEnum {
     H,
     S,
     T,
+    SX,
     CNOT,
     CY,
     CZ,
@@ -83,6 +84,8 @@ GateEnum hashGate(CustomOp op) {
         return GateEnum::S;
     } else if (gateName == "T") {
         return GateEnum::T;
+    } else if (gateName == "SX") {
+        return GateEnum::SX;
     } else if (gateName == "CNOT") {
         return GateEnum::CNOT;
     } else if (gateName == "CY") {
@@ -236,6 +239,15 @@ LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
     applyGateGlobalPhase(op, -llvm::numbers::pi / 8, rewriter);
 
     auto gate = GateConversion({"Z"}, 8);
+    applySingleQubitConversion(op, {gate}, rewriter);
+    return success();
+}
+
+// SX = (X)π/4
+LogicalResult convertSXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 4, rewriter);
+
+    auto gate = GateConversion({"X"}, 4);
     applySingleQubitConversion(op, {gate}, rewriter);
     return success();
 }
@@ -521,7 +533,7 @@ struct PBCGateLowering : public OpInterfaceConversionPattern<QuantumOperation> {
     LogicalResult matchAndRewrite(QuantumOperation operation, ArrayRef<Value> operands,
                                   ConversionPatternRewriter &rewriter) const final {
         StringRef supportedGates =
-            "Supported gates: H, S, T, X, Y, Z, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
+            "Supported gates: H, S, T, SX, X, Y, Z, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
             "RX, RY, RZ, IsingXX, IsingYY, IsingZZ, MultiRZ, PauliRot, and their adjoints.";
         Operation *op = operation.getOperation();
 
@@ -539,6 +551,8 @@ struct PBCGateLowering : public OpInterfaceConversionPattern<QuantumOperation> {
                 return convertSGate(originOp, rewriter);
             case GateEnum::T:
                 return convertTGate(originOp, rewriter);
+            case GateEnum::SX:
+                return convertSXGate(originOp, rewriter);
             case GateEnum::X:
                 return convertXGate(originOp, rewriter);
             case GateEnum::Y:

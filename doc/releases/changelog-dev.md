@@ -1375,6 +1375,9 @@
   rotations.
   [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
 
+* The `to-ppr` pass now supports `SX` gates, which are converted to `(X)π/4`.
+  [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
+
 <h3>Breaking changes 💔</h3>
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
