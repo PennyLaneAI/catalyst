@@ -375,7 +375,7 @@ class UnitaryGate_Op<string mnemonic, list<Trait> traits = []> :
             return getAdjointFlag();
         }
 
-        // Every unitary gate is a frontend operator.
+        // A gate is counted under the signature it has for decomposition.
         ::catalyst::quantum::OpSignatureAttr getResourceSignature() {
             return getSignature();
         }
