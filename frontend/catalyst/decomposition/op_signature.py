@@ -341,7 +341,7 @@ def parse_uid(op: Operator) -> int | None:
     hybrid_args = []
     # Must be the ``wire_lens`` tuple the lowering hashes: pure wire args in operand order
     filtered_wire_lens = tuple(
-        length for name, length in parse_wire_lens(op).items() if name not in op.hybrid_argnames
+        len(wire_arg) for name, wire_arg in op.wire_args.items() if name not in op.hybrid_argnames
     )
     for _, hybrid_argval in op.hybrid_args.items():
         leaves, tree = flatten(replace_wires_with_placeholder_wires(hybrid_argval))

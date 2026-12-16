@@ -351,8 +351,7 @@ LogicalResult loadDecompositionRules(ModuleOp module,
             // of controls, e.g. "C(Adjoint(RX))" for "2C(Adjoint(RX))".
             std::string targetGate;
             if (OpSignatureAttr target = DecompUtils::getTargetSignature(func)) {
-                targetGate =
-                    llvm::StringRef(target.getModifiedName()).drop_while(llvm::isDigit).str();
+                targetGate = getOperatorNode(target).name;
             }
 
             auto fixed = opToFixedDecompName.find(targetGate);
