@@ -316,9 +316,9 @@ LogicalResult convertRotationLikeGate(Operation *op, Value angleValue, ArrayAttr
     std::optional<double> angleOpt = resolveConstant(angleValue);
     if (angleOpt.has_value()) {
         constexpr double PI = llvm::numbers::pi;
-        // We are choosing a very small tolerance to accommodate floating point precision issues.
-        // We choose this because it is a few bits away from the precision allowed by float 64
-        // and we assume the angles have magnitudes on the order of pi.
+        // This absolute tolerance is a few orders of magnitude above float64 precision for angles
+        // of magnitude around π. For much larger angles, rounding errors can exceed it, in which
+        // case the rotation is converted to an arbitrary-angle PPR, which is still exact.
         constexpr double TOLERANCE = 1e-12;
 
         double pprAngle = angleOpt.value() / 2;
