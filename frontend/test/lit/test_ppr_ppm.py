@@ -62,8 +62,7 @@ test_convert_clifford_to_ppr()
 
 def test_convert_sx_to_ppr():
     """
-    Test that the `to_ppr` pass converts `SX` gates and their adjoints on a device that supports
-    `SX` natively.
+    Test that the `to_ppr` pass converts `SX` gates and their adjoints.
     """
 
     pipe = [("pipe", ["quantum-compilation-stage"])]

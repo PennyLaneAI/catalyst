@@ -1139,8 +1139,7 @@
   [(#3398)](https://github.com/PennyLaneAI/catalyst/pull/3398)
 
 * Circuits containing ``CZ``, ``CY`` and ``SX`` gates can now be converted to Pauli product
-  rotations with :func:`~pennylane2.transforms.to_ppr`, without decomposing those gates first if
-  the device supports them natively.
+  rotations with :func:`~pennylane2.transforms.to_ppr`, without decomposing those gates first.
   [(#3009)](https://github.com/PennyLaneAI/catalyst/pull/3009)
   [(#3327)](https://github.com/PennyLaneAI/catalyst/pull/3327)
   [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
@@ -1370,7 +1369,7 @@
 * A `debug.instrumentation` session now shows time taken during link stage
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
-* The `to-ppr` pass now produces fewer Clifford Pauli product rotations.
+* :func:`~pennylane2.transforms.to_ppr` now produces fewer Clifford Pauli product rotations.
   A `Hadamard` gate is converted to `(Y)π/4; (X)π/2`, instead of three π/4 rotations.
   Rotation gates whose angle is a multiple of π/4, i.e., whose PPR angle is a multiple of π/8, no
   longer fall back to arbitrary-angle rotations, but are always converted to π/8, π/4 and π/2

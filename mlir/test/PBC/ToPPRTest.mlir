@@ -387,8 +387,8 @@ func.func @test_rotation_four_pi_no_global_phase(%q0 : !quantum.bit) -> !quantum
 // -----
 
 // Rotation gates whose PPR angle (half the gate angle) is a multiple of π/8 are converted to PPRs
-// with π/8, π/4 and π/2 rotations, where a PPR angle of 3π/8 = π/2 - π/8 and PPR angles larger
-// than π/2 are shifted by π with a global phase.
+// with π/8, π/4 and π/2 rotations, where a PPR angle of 3π/8 = π/2 - π/8 and PPR angles outside
+// [-π/2, π/2] are shifted by multiples of π, with a global phase for odd multiples.
 
 // CHECK-LABEL: func.func @test_rotation_three_pi_over_eight
 func.func @test_rotation_three_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
@@ -448,6 +448,19 @@ func.func @test_rotation_three_pi_over_four(%q0 : !quantum.bit) -> !quantum.bit 
     // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
     // CHECK: quantum.gphase([[PHASE]])
     // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-4) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_nine_pi_over_eight
+func.func @test_rotation_nine_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<7.0685834705770345> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](8) %arg0
     // CHECK-NOT: pbc.ppr
     // CHECK: return [[Q1]]
     %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
