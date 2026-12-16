@@ -366,8 +366,9 @@ func.func @test_rotation_four_pi_no_global_phase(%q0 : !quantum.bit) -> !quantum
 
 // -----
 
-// Rotations by any multiple of π/8 are converted to PPRs with π/8, π/4 and π/2 rotations, where
-// 3π/8 = π/2 - π/8 and angles larger than π/2 are shifted by π with a global phase.
+// Rotation gates whose PPR angle (half the gate angle) is a multiple of π/8 are converted to PPRs
+// with π/8, π/4 and π/2 rotations, where a PPR angle of 3π/8 = π/2 - π/8 and PPR angles larger
+// than π/2 are shifted by π with a global phase.
 
 // CHECK-LABEL: func.func @test_rotation_three_pi_over_eight
 func.func @test_rotation_three_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
