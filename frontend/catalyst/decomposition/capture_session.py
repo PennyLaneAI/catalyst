@@ -21,7 +21,11 @@ import pennylane2 as qp
 from jax.extend.core import ClosedJaxpr
 from pennylane2.core.operator import abstractify
 
-from catalyst.decomposition.graph_op_id import GraphOpID, OpSignature
+from catalyst.decomposition.graph_op_id import (
+    OpSignature,
+    parse_is_custom_op,
+    parse_wire_lens,
+)
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.type_utils import SerializedGraphOpID
 
@@ -35,9 +39,9 @@ class RuleIdentity:
     """Dataclass with information needed to distinguish unique decomposition rules.
 
     Attributes:
-        target_gate: The GraphOpID of the gate this decomposition rule applies to
+        target_gate: The graph op id of the gate this decomposition rule applies to
         frontend_name: the name used to identify this decomposition rule in the frontend
-        resources: sorted pairs of GraphOpIDs and integer resource counts for the rule.
+        resources: sorted pairs of graph op ids and integer resource counts for the rule.
     """
 
     target_gate: SerializedGraphOpID
@@ -113,25 +117,25 @@ class OpDecompRequest:
         with qp.capture.pause():
             op = abstractify(op)
 
-        graph_op_id = GraphOpID(op)
-        base = graph_op_id.op
+        base, modifiers = ModifierState.peel_modifiers(op)
+        signature = OpSignature.from_operator(base)
         static_data = {
             name: getattr(base, name) for name in (*base.compilable_argnames, *base.static_argnames)
         }
         return cls(
-            base=graph_op_id.signature().base,
-            op_name=graph_op_id.get_operator_name(),
+            base=signature,
+            op_name=signature.name,
             op_cls=type(base),
             dynamic_shape={
-                name: types
-                for name, types in graph_op_id.dynamic_shape.items()
+                name: list(types)
+                for name, types in signature.params
                 if name not in base.hybrid_argnames
             },
-            wire_lens=dict(graph_op_id.wire_lens),
+            wire_lens=parse_wire_lens(base),
             static_data=static_data,
             extra_data=base.hybrid_args,
-            is_custom_op=graph_op_id.is_custom_op,
-            modifier_state=modifier_context.compose(graph_op_id.modifiers),
+            is_custom_op=parse_is_custom_op(base),
+            modifier_state=modifier_context.compose(modifiers),
         )
 
 

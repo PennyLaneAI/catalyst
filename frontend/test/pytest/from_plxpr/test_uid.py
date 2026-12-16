@@ -19,7 +19,7 @@ from pennylane2.pytrees import flatten
 from pennylane2.typing import AbstractArray
 from pennylane2.wires import AbstractQubit
 
-from catalyst.decomposition.graph_op_id import GraphOpID
+from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.from_plxpr.uid import _serialize_static, generate_uid
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -278,14 +278,11 @@ class TestGenerateUID:
                 "2C(Adjoint(StaticOp)){}{wires:1}{}": qp.ctrl(qp.adjoint(base), control=[1, 2]),
             }
 
-        graph_op_ids = {name: GraphOpID(op) for name, op in variants.items()}
-        base_uid = graph_op_ids["StaticOp{}{wires:1}{}"].uid
+        signatures = {name: OpSignature.from_operator(op) for name, op in variants.items()}
+        base_uid = signatures["StaticOp{}{wires:1}{}"].uid
 
-        for name, graph_op_id in graph_op_ids.items():
-            assert graph_op_id.uid == base_uid
-            assert graph_op_id.getGraphOpId() == f"{name}[{base_uid}]"
+        for name, signature in signatures.items():
+            assert signature.uid == base_uid
+            assert signature.graph_op_id == f"{name}[{base_uid}]"
             # The modifiers peel away to leave one shared base identity.
-            assert (
-                graph_op_id.signature().base.graph_op_id
-                == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"
-            )
+            assert signature.base.graph_op_id == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"

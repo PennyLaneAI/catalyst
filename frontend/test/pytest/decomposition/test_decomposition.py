@@ -59,7 +59,7 @@ from catalyst import qjit
 from catalyst.compiler import _quantum_opt
 from catalyst.decomposition import RuleLoweringWarning
 from catalyst.decomposition.capture_session import RuleIdentity
-from catalyst.decomposition.graph_op_id import GraphOpID, OpSignature
+from catalyst.decomposition.graph_op_id import OpSignature
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.on_demand_rules import (
     compile_on_demand_decomposition_rules,
@@ -688,7 +688,7 @@ class TestGenericUtilities:
         """Test that GraphOpIds are generated correctly by the frontend."""
         # NOTE: use startswith to match ops with uids/extra_data
         # Pylint does not infer str methods on NewType values.
-        assert str.startswith(GraphOpID(op).getGraphOpId(), id)
+        assert str.startswith(OpSignature.from_operator(op).graph_op_id, id)
 
     @pytest.mark.parametrize(
         "op, name",
@@ -699,7 +699,7 @@ class TestGenericUtilities:
     )
     def test_graph_op_id_uses_class_name(self, op, name):
         """Graph IDs use class names, including for display and instance-dependent names."""
-        assert GraphOpID(op).getGraphOpId().partition("{")[0] == name
+        assert OpSignature.from_operator(op).graph_op_id.partition("{")[0] == name
 
     @pytest.mark.parametrize(
         "op, expected_adjoint, expected_controls",
@@ -715,7 +715,7 @@ class TestGenericUtilities:
         ],
     )
     def test_peel_modifiers(self, op, expected_adjoint, expected_controls):
-        """Test GraphOpID separates a symbolic operator into its base and the modifiers on it."""
+        """Test peel_modifiers splits a symbolic operator into its base and its modifiers."""
 
         base, modifiers = ModifierState.peel_modifiers(op)
 
@@ -726,15 +726,14 @@ class TestGenericUtilities:
         """Test the identity components of a symbolic operator are the base operator's, since the
         base is what the compiler names and what owns the decomposition rules."""
 
-        wrapped = GraphOpID(qp.ctrl(qp.adjoint(qp.RX(Float, Wire[1])), Wire[2]))
-        base = GraphOpID(qp.RX(Float, Wire[1]))
+        wrapped = OpSignature.from_operator(qp.ctrl(qp.adjoint(qp.RX(Float, Wire[1])), Wire[2]))
+        base = OpSignature.from_operator(qp.RX(Float, Wire[1]))
 
-        assert wrapped.operator_name == base.operator_name == "RX"
-        assert wrapped.wire_lens == base.wire_lens == {"wires": 1}
-        assert wrapped.dynamic_shape == base.dynamic_shape
-        assert wrapped.is_custom_op == base.is_custom_op
-        assert wrapped.signature().base == base.signature()
-        assert base.getGraphOpId() == "RX{0:[f64]}{wires:1}{}"
+        assert wrapped.name == base.name == "RX"
+        assert wrapped.wires == base.wires == (("wires", 1),)
+        assert wrapped.params == base.params
+        assert wrapped.base == base
+        assert base.graph_op_id == "RX{0:[f64]}{wires:1}{}"
 
     @pytest.mark.parametrize(
         "op, caller_adjoint, caller_controls, expected",
@@ -755,7 +754,9 @@ class TestGenericUtilities:
         """Test the modifiers the caller applies compose with the ones the operator carried rather
         than wrapping an already-wrapped id a second time."""
 
-        op_id = GraphOpID(op).getGraphOpId(ModifierState(caller_adjoint, caller_controls))
+        op_id = OpSignature.from_operator(
+            op, ModifierState(caller_adjoint, caller_controls)
+        ).graph_op_id
 
         assert op_id == expected
 
@@ -786,8 +787,8 @@ class TestGenericUtilities:
     def test_graph_op_id_spells_control_work_wires(self, op, expected):
         """Test the work wires a controlled operator carries are part of its identity."""
 
-        assert GraphOpID(op).getGraphOpId() == expected
-        assert GraphOpID(op).signature().base == GraphOpID(op.base).signature().base
+        assert OpSignature.from_operator(op).graph_op_id == expected
+        assert OpSignature.from_operator(op).base == OpSignature.from_operator(op.base).base
 
     @pytest.mark.parametrize(
         "own_type, caller_type, expected_type",
@@ -802,7 +803,7 @@ class TestGenericUtilities:
         borrowed contribution makes the whole set borrowed, as PennyLane merges them."""
 
         op = qp.ctrl(qp.S(Wire[1]), Wire[1], work_wires=Wire[1], work_wire_type=own_type)
-        op_id = GraphOpID(op).getGraphOpId(ModifierState(False, 1, 2, caller_type))
+        op_id = OpSignature.from_operator(op, ModifierState(False, 1, 2, caller_type)).graph_op_id
 
         assert op_id == (
             f'2C(S){{}}{{ctrl_work_wires:3,wires:1}}{{ctrl_work_wire_type = "{expected_type}"}}'
@@ -903,7 +904,9 @@ class TestGenericUtilities:
         collected = next(rule for rule in collected_rules if rule.source_rule.name == "to_rx_cliff")
         basis_change = qp.ops.ChangeOpBasis2(qp.H(Wire[1]), qp.RX(Float, Wire[1]), qp.H(Wire[1]))
         assert collected.resource_counts_by_op == {basis_change: 1}
-        assert collected.resource_counts_by_signature == {GraphOpID(basis_change).signature(): 1}
+        assert collected.resource_counts_by_signature == {
+            OpSignature.from_operator(basis_change): 1
+        }
 
     def test_collect_symbolic_resources_preserves_change_op_basis(self):
         """Registered symbolic rules retain the same basis-change node as the captured body."""
@@ -927,7 +930,9 @@ class TestGenericUtilities:
         (collected,) = collected_rules
         assert collected.source_rule is symbolic_rule
         assert collected.resource_counts_by_op == {basis_change: 1}
-        assert collected.resource_counts_by_signature == {GraphOpID(basis_change).signature(): 1}
+        assert collected.resource_counts_by_signature == {
+            OpSignature.from_operator(basis_change): 1
+        }
 
 
 class TestCollectedResources:
@@ -955,14 +960,15 @@ class TestCollectedResources:
                 failing_rule, "compute_resources", side_effect=ValueError("resource failure")
             )
         else:
-            original_signature = GraphOpID.signature
+            original_from_operator = OpSignature.from_operator
 
-            def signature(graph_op_id, *args, **kwargs):
-                if graph_op_id.operator_name == "PauliZ":
+            def from_operator(*args, **kwargs):
+                signature = original_from_operator(*args, **kwargs)
+                if signature.name == "PauliZ":
                     raise ValueError("resource failure")
-                return original_signature(graph_op_id, *args, **kwargs)
+                return signature
 
-            mocker.patch.object(GraphOpID, "signature", autospec=True, side_effect=signature)
+            mocker.patch.object(OpSignature, "from_operator", side_effect=from_operator)
 
         kwargs = prepare_dynamic_op_kwargs({}, {"reg": 2})
         lookup_name = "NoParams" if kind == "distributed" else symbolic_op_name("NoParams", kind)
@@ -2920,21 +2926,24 @@ class TestSymbolicRules:
         modified operator: the base op's id with the modifier folded into its name."""
 
         base = abstractify(qp.S(wires=jnp.array([0])))
-        assert GraphOpID(base).getGraphOpId() == "S{}{wires:1}{}"
-        assert GraphOpID(qp.adjoint(base)).getGraphOpId() == "Adjoint(S){}{wires:1}{}"
-        assert GraphOpID(qp.ctrl(base, control=[1, 2])).getGraphOpId() == "2C(S){}{wires:1}{}"
+        assert OpSignature.from_operator(base).graph_op_id == "S{}{wires:1}{}"
+        assert OpSignature.from_operator(qp.adjoint(base)).graph_op_id == "Adjoint(S){}{wires:1}{}"
+        assert (
+            OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).graph_op_id
+            == "2C(S){}{wires:1}{}"
+        )
         # The modifiers a caller applies compose with the operator's own, control outermost.
         assert (
-            GraphOpID(qp.adjoint(base)).getGraphOpId(ModifierState(control_count=1))
+            OpSignature.from_operator(qp.adjoint(base), ModifierState(control_count=1)).graph_op_id
             == "1C(Adjoint(S)){}{wires:1}{}"
         )
         # The base alone is what owns the rules, so its id leaves the modifiers off.
-        assert GraphOpID(qp.ctrl(base, control=[1, 2])).signature().base.graph_op_id == (
+        assert OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).base.graph_op_id == (
             "S{}{wires:1}{}"
         )
         # A concrete controlled class is *not* a generic wrapper and keeps its own id.
         assert (
-            GraphOpID(abstractify(qp.CH(wires=jnp.array([0, 1])))).getGraphOpId()
+            OpSignature.from_operator(abstractify(qp.CH(wires=jnp.array([0, 1])))).graph_op_id
             == "CH{}{wires:2}{}"
         )
 

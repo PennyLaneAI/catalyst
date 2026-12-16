@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Python implementation of Graph Operator ID."""
+"""Operator signatures, and their serialization to graph op ids."""
 
 import re
 from collections.abc import Mapping, Sequence
@@ -57,7 +57,7 @@ def _is_custom_op(op_cls, avals_in):
     """Return whether an operator lowers to ``qref.custom`` rather than ``qref.operator``.
 
     Callers reached through a special lowering are handled before this is consulted, so it does
-    not exclude ``_SPECIAL_LOWERINGS``; :meth:`GraphOpID.parse_is_custom_op` adds that itself.
+    not exclude ``_SPECIAL_LOWERINGS``; :func:`parse_is_custom_op` adds that itself.
     """
     if _is_measurement_op(op_cls):
         return False
@@ -82,13 +82,13 @@ def _is_op_or_wires(item) -> bool:
 
 
 def format_static_data_dict_for_id(static_data):
-    """Format the static-data group of a GraphOpID with MLIR's attribute printer."""
+    """Format the static-data group of a graph op id with MLIR's attribute printer."""
     with mlir_build_context():
         return str(get_mlir_attribute_from_pyval(static_data))
 
 
 def format_dynamic_params_for_id(dynamic_shape):
-    """Format the dynamic-parameter group of a GraphOpID."""
+    """Format the dynamic-parameter group of a graph op id."""
 
     def handle_item(item):
         match item:
@@ -111,8 +111,11 @@ def format_dynamic_params_for_id(dynamic_shape):
 class OpSignature:
     """An abstract operator instance, the frontend form of the compiler's ``#quantum.op_signature``.
 
-    Decomposition rules carry signatures as their ``target_gate`` and in their ``resources``. The
-    graph op id is printed from the signature, as the compiler prints it from the attribute.
+    Decomposition rules carry signatures as their ``target_gate`` and in their ``resources``. Two
+    operators have the same decomposition rules exactly when they have the same signature, e.g.
+    ``PauliRot`` with ``pauli_word="X"`` on one wire and ``pauli_word="XX"`` on two have different
+    rules. The graph op id is printed from the signature, as the compiler prints it from the
+    attribute.
 
     Attributes:
         name: the operator's name, without modifiers
@@ -151,6 +154,34 @@ class OpSignature:
             modifiers,
         )
 
+    @classmethod
+    def from_operator(
+        cls, op: Operator, modifiers: ModifierState = ModifierState()
+    ) -> "OpSignature":
+        """Return the signature of an abstract operator instance.
+
+        ``modifiers`` are the ones the *caller* applies on top of the operator, e.g. a rule being
+        distributed over adjoint. They compose with the modifiers the operator carries itself, so
+        an already-symbolic operator is spelled canonically instead of being wrapped twice. The
+        base operator, the one that owns the decomposition rules, is the signature's ``base``.
+
+        NOTE: do not modify this method without also modifying the corresponding DecomposableOp
+        interface in MLIR.
+        """
+        assert isinstance(
+            op, Operator
+        ), f"Graph-based decomposition expects an Operator instance, got {op} of type {type(op)}"
+        op, own_modifiers = ModifierState.peel_modifiers(op)
+        return cls.build(
+            # Match Operator lowering and OperatorRegistry, including when op.name differs.
+            type(op).__name__,
+            parse_dynamic_shape(op),
+            parse_wire_lens(op),
+            parse_static_data(op),
+            uid=parse_uid(op),
+            modifiers=modifiers.compose(own_modifiers),
+        )
+
     @property
     def base(self) -> "OpSignature":
         """The signature of the unmodified operator."""
@@ -162,7 +193,15 @@ class OpSignature:
 
     @cached_property
     def graph_op_id(self) -> SerializedGraphOpID:
-        """The graph op id, with the modified name and every group sorted by name.
+        """The graph op id: the modified name, then the parameters with their types, the wire
+        arguments with their lengths and the static data, each sorted by name, then the UID::
+
+            op_name{param_types}{wire_lens}{static_data}[UID]
+
+        For example, an operator ``HybridOpArg`` with one float parameter ``angle``, one wire
+        argument ``cwires``, the static data ``label="hello"`` and a UID of 10 has the graph op id
+        ``HybridOpArg{angle:[tensor<f64>]}{cwires:1}{label = "hello"}[10]``. The static data is
+        spelled by MLIR's attribute printer, as it reads inside the ``static_data`` of the op.
 
         Work wires available to the controls are spelled as a ``ctrl_work_wires`` wire-group entry
         together with a ``ctrl_work_wire_type`` static-data entry. Without work wires neither
@@ -220,188 +259,107 @@ def _print_name(name: str) -> str:
     return str(ir.StringAttr.get(name))
 
 
-class GraphOpID:
+def parse_is_custom_op(op: Operator) -> bool:
+    """Return whether an operator instance lowers to ``qref.custom``.
+
+    Defers to the same :func:`_is_custom_op` the lowering uses, so the two cannot drift. The
+    lowering dispatches a special-lowered operator before reaching that check, so the extra
+    ``_SPECIAL_LOWERINGS`` exclusion is applied here instead.
     """
-    A parser object to compute the graph operator id for an abstract operator2 instance `op`.
+    return _is_custom_op(type(op), tuple(op.dynamic_args.values())) and not issubclass(
+        type(op), tuple(_SPECIAL_LOWERINGS.keys())
+    )
 
-    The format of the computed graph op ID string is as follows:
-        op_name{param_shaped_type_dictionary}{wire_lens_dictionary}{static_data_dictionary}[UID]
 
-    The types in the dynamic shape dictionary should be represented as a list of MLIR-style type annotations.
-    The UID is computed from the shapes, dtypes and pytree structures of the `hybrid_args` of
-    the Operator instance.
-
-    For example, an Operator instance with class name `HybridOpArg`, taking in one float param
-    argument named `angle`, one wire argument named `cwires`, one static data argument
-    `label="hello"`, and a computed UID of 10 would be parsed to the following graph op ID:
-        HybridOpArg{angle:[tensor<f64>]}{cwires:1}{label = "hello"}[10]
-
-    The static data group is spelled by MLIR's own attribute printer, applied to the attributes the
-    data lowers to, so each entry reads as it would inside the `static_data` dictionary on the op.
-
-    The defining trait of a graph op ID is that it has unique correspondence to decomposition rules.
-    In other words, different graph op IDs have different sets of decomposition rules.
-
-    For example,
-        PauliRot{angle:[f64]}{wires:1}{pauli_word = "X"}
-    and
-        PauliRot{angle:[f64]}{wires:2}{pauli_word = "XX"}
-    will have different decomposition rules.
-
-    Note that this function should not be updated without updating the corresponding methods on the
-    DecomposableOp interface in mlir/lib/quantum/IR/QuantumInterfaces.cpp and the corresponding
-    DecomposableOp interface in mlir/include/QRef/IR/QRefInterfaces.h.
-    """
-
-    def __init__(self, op: Operator):
-        """Create a new GraphOpId."""
-        assert isinstance(
-            op, Operator
-        ), f"Graph-based decomposition expects an Operator instance, got {op} of type {type(op)}"
-        op, self.modifiers = ModifierState.peel_modifiers(op)
-        self.op = op
-        self.is_custom_op = self.parse_is_custom_op()
-
-        # Match Operator lowering and OperatorRegistry, including when op.name differs.
-        self.operator_name = type(op).__name__
-        self.dynamic_shape = self.parse_dynamic_shape()
-        self.wire_lens = self.parse_wire_lens()
-        self.static_data = self.parse_static_data()
-        self.extra_data, self.uid = self.parse_extra_data()
-
-    def parse_dynamic_shape(self) -> dict:
-        """Return a dictionary of dynamic arg names to list of dtypes."""
-        # enters as {name: dtype}, we want the format {name: list[dtype]}
-        if self.is_custom_op:
-            return {str(i): ["f64"] for i in range(len(self.op.dynamic_args))}
-        elif isinstance(self.op, qp.QubitUnitary):
-            # `qref.unitary` always takes a complex matrix, so a real one is converted on the way
-            # in and the id must spell the converted type, not the one the user passed.
-            name, matrix = next(iter(self.op.dynamic_args.items()))
-            spec = qp.typing.AbstractArray(qp.math.shape(matrix), complex)
-            return {name: [convert_item_to_mlir_type(spec, is_special_lowering=True)]}
-        elif issubclass(type(self.op), tuple(_SPECIAL_LOWERINGS.keys())):  # special cases
-            return {
-                argname: [convert_item_to_mlir_type(argtype, is_special_lowering=True)]
-                for argname, argtype in self.op.dynamic_args.items()
-            }
-        else:
-            # Same traversal as ``_process_params``: dynamic args, then the numeric leaves of
-            # non-wire hybrid args, in declaration order (i.e. operand order). Do not sort.
-            dynamic_shape = {
-                argname: [convert_item_to_mlir_type(argtype)]
-                for argname, argtype in self.op.dynamic_args.items()
-            }
-            for argname, value in self.op.hybrid_args.items():
-                if argname in self.op.wire_argnames:  # do not include wires
-                    continue
-                # skip operators
-                leaves, _ = flatten(value, is_leaf=_is_op_or_wires)
-                params = [leaf for leaf in leaves if not _is_op_or_wires(leaf)]
-                if params:
-                    dynamic_shape[argname] = [convert_item_to_mlir_type(param) for param in params]
-            return dynamic_shape
-
-    def parse_wire_lens(self) -> dict[str, int]:
-        """Return a dictionary of wire arg names to lengths, in operand order."""
-        # Same traversal as ``_process_qubits``: pure wire args (empty ones included), then the
-        # hybrid args that carry qubits, in declaration order (i.e. operand order). Do not sort.
-        wire_lens = {
-            wire_name: len(wire_arg)
-            for wire_name, wire_arg in self.op.wire_args.items()
-            if wire_name not in self.op.hybrid_argnames
-        }
-        for argname, value in self.op.hybrid_args.items():
-            # Descend through nested operators: their wires are qubit operands of this operator.
-            leaves, _ = flatten(value, is_leaf=_is_wires)
-            count = sum(len(leaf) for leaf in leaves if _is_wires(leaf))
-            if count:
-                wire_lens[argname] = count
-        return wire_lens
-
-    def parse_static_data(self) -> dict[str, Any]:
-        """Return a dictionary of (compiler-)static data names to values."""
-        if isinstance(self.op, qp.QubitUnitary):
-            # `unitary_check` is a validation-only flag, the lowering drops it so we must too
-            return {}
+def parse_dynamic_shape(op: Operator) -> dict[str, list[str]]:
+    """Return the parameter names of an operator instance with their MLIR types, in operand
+    order."""
+    if parse_is_custom_op(op):
+        return {str(i): ["f64"] for i in range(len(op.dynamic_args))}
+    if isinstance(op, qp.QubitUnitary):
+        # `qref.unitary` always takes a complex matrix, so a real one is converted on the way
+        # in and the signature must spell the converted type, not the one the user passed.
+        name, matrix = next(iter(op.dynamic_args.items()))
+        spec = qp.typing.AbstractArray(qp.math.shape(matrix), complex)
+        return {name: [convert_item_to_mlir_type(spec, is_special_lowering=True)]}
+    if issubclass(type(op), tuple(_SPECIAL_LOWERINGS.keys())):  # special cases
         return {
-            static_argname: getattr(self.op, static_argname)
-            for static_argname in self.op.compilable_argnames
+            argname: [convert_item_to_mlir_type(argtype, is_special_lowering=True)]
+            for argname, argtype in op.dynamic_args.items()
         }
+    # Same traversal as ``_process_params``: dynamic args, then the numeric leaves of
+    # non-wire hybrid args, in declaration order (i.e. operand order). Do not sort.
+    dynamic_shape = {
+        argname: [convert_item_to_mlir_type(argtype)]
+        for argname, argtype in op.dynamic_args.items()
+    }
+    for argname, value in op.hybrid_args.items():
+        if argname in op.wire_argnames:  # do not include wires
+            continue
+        # skip operators
+        leaves, _ = flatten(value, is_leaf=_is_op_or_wires)
+        params = [leaf for leaf in leaves if not _is_op_or_wires(leaf)]
+        if params:
+            dynamic_shape[argname] = [convert_item_to_mlir_type(param) for param in params]
+    return dynamic_shape
 
-    def parse_extra_data(self):
-        """Return the UID computed from this Operator instance."""
-        if self.op.static_args or self.op.hybrid_args:
-            hybrid_lens = []
-            hybrid_trees = []
-            hybrid_args = []
-            # Must be the ``wire_lens`` tuple the lowering hashes: pure wire args in operand order
-            filtered_wire_lens = tuple(
-                length
-                for name, length in self.wire_lens.items()
-                if name not in self.op.hybrid_argnames
-            )
-            for _, hybrid_argval in self.op.hybrid_args.items():
-                leaves, tree = flatten(replace_wires_with_placeholder_wires(hybrid_argval))
-                leaves = post_process_concretize_leaves(leaves)
-                hybrid_lens.append(len(leaves))
-                hybrid_trees.append(tree)
-                hybrid_args.extend(leaves)
-            uid = generate_uid(
-                *tuple(self.op.dynamic_args.values()),  # dynamic args
-                *(None,) * sum(filtered_wire_lens),
-                # non hybrid wires, unused during uid generation, so just give empty values
-                *hybrid_args,
-                op_cls=type(self.op),
-                wire_lens=filtered_wire_lens,
-                hybrid_lens=tuple(hybrid_lens),
-                hybrid_trees=tuple(hybrid_trees),
-                static_args=self.op.static_args,
-            )
-            return self.op.static_args | self.op.hybrid_args, uid
-        else:
-            return {}, -1  # uid is unsigned, so use -1 for invalid uid
 
-    def parse_is_custom_op(self) -> bool:
-        """
-        Return whether the Operator instance is considered a custom op in MLIR.
+def parse_wire_lens(op: Operator) -> dict[str, int]:
+    """Return the wire argument names of an operator instance with their lengths, in operand
+    order."""
+    # Same traversal as ``_process_qubits``: pure wire args (empty ones included), then the
+    # hybrid args that carry qubits, in declaration order (i.e. operand order). Do not sort.
+    wire_lens = {
+        wire_name: len(wire_arg)
+        for wire_name, wire_arg in op.wire_args.items()
+        if wire_name not in op.hybrid_argnames
+    }
+    for argname, value in op.hybrid_args.items():
+        # Descend through nested operators: their wires are qubit operands of this operator.
+        leaves, _ = flatten(value, is_leaf=_is_wires)
+        count = sum(len(leaf) for leaf in leaves if _is_wires(leaf))
+        if count:
+            wire_lens[argname] = count
+    return wire_lens
 
-        Defers to the same :func:`_is_custom_op` the lowering uses, so the two cannot drift. The
-        lowering dispatches a special-lowered operator before reaching that check, so the extra
-        ``_SPECIAL_LOWERINGS`` exclusion is applied here instead.
-        """
-        return _is_custom_op(
-            type(self.op), tuple(self.op.dynamic_args.values())
-        ) and not issubclass(type(self.op), tuple(_SPECIAL_LOWERINGS.keys()))
 
-    def get_operator_name(self) -> str:
-        """Return the name of the operator."""
-        return self.operator_name
+def parse_static_data(op: Operator) -> dict[str, Any]:
+    """Return the (compiler-)static data names of an operator instance with their values."""
+    if isinstance(op, qp.QubitUnitary):
+        # `unitary_check` is a validation-only flag, the lowering drops it so we must too
+        return {}
+    return {
+        static_argname: getattr(op, static_argname) for static_argname in op.compilable_argnames
+    }
 
-    def signature(self, modifiers: ModifierState = ModifierState()) -> OpSignature:
-        """Return the operator's signature.
 
-        ``modifiers`` are the ones the *caller* applies on top of the operator, e.g. a rule being
-        distributed over adjoint. They compose with the modifiers the operator carries itself, so
-        an already-symbolic operator is spelled canonically instead of being wrapped twice. The
-        base operator, the one that owns the decomposition rules, is the signature's ``base``.
-
-        NOTE: do not modify this method without also modifying the corresponding DecomposableOp
-        interface in MLIR.
-        """
-        uid = None
-        if self.extra_data:
-            assert self.uid >= 0, f"Failed to compute UID for operator {self.op}"
-            uid = self.uid
-        return OpSignature.build(
-            self.get_operator_name(),
-            self.dynamic_shape,
-            self.wire_lens,
-            self.static_data,
-            uid=uid,
-            modifiers=modifiers.compose(self.modifiers),
-        )
-
-    def getGraphOpId(self, modifiers: ModifierState = ModifierState()) -> SerializedGraphOpID:
-        """Return the GraphOpId of the operator's :meth:`signature` under ``modifiers``."""
-        return self.signature(modifiers).graph_op_id
+def parse_uid(op: Operator) -> int | None:
+    """Return the UID of an operator instance, or None if it has no static or hybrid args."""
+    if not (op.static_args or op.hybrid_args):
+        return None
+    hybrid_lens = []
+    hybrid_trees = []
+    hybrid_args = []
+    # Must be the ``wire_lens`` tuple the lowering hashes: pure wire args in operand order
+    filtered_wire_lens = tuple(
+        length for name, length in parse_wire_lens(op).items() if name not in op.hybrid_argnames
+    )
+    for _, hybrid_argval in op.hybrid_args.items():
+        leaves, tree = flatten(replace_wires_with_placeholder_wires(hybrid_argval))
+        leaves = post_process_concretize_leaves(leaves)
+        hybrid_lens.append(len(leaves))
+        hybrid_trees.append(tree)
+        hybrid_args.extend(leaves)
+    uid = generate_uid(
+        *tuple(op.dynamic_args.values()),  # dynamic args
+        *(None,) * sum(filtered_wire_lens),
+        # non hybrid wires, unused during uid generation, so just give empty values
+        *hybrid_args,
+        op_cls=type(op),
+        wire_lens=filtered_wire_lens,
+        hybrid_lens=tuple(hybrid_lens),
+        hybrid_trees=tuple(hybrid_trees),
+        static_args=op.static_args,
+    )
+    assert uid >= 0, f"Failed to compute UID for operator {op}"
+    return uid

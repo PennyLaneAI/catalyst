@@ -34,7 +34,6 @@ from pennylane2.decomposition.utils import to_name
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.graph_op_id import (
     CTRL_WORK_WIRES,
-    GraphOpID,
     OpSignature,
 )
 from catalyst.decomposition.modifier_state import ModifierState
@@ -268,7 +267,7 @@ def collect_resources_for_op(
             # A distributed rule produces modified gates, so each signature is generated in its
             # modified form straight from the resource op instance.
             resource_counts_by_signature = {
-                GraphOpID(op).signature(modifiers): count
+                OpSignature.from_operator(op, modifiers): count
                 for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
@@ -455,7 +454,7 @@ def collect_symbolic_resources(
 
     Args:
         op_cls (type): the base operator's class
-        op_name (str): the base operator's GraphOpID name
+        op_name (str): the base operator's name
         kwargs (dict): the arguments to build the base operator with
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         kind (str): ``"adjoint"`` or ``"control"``
@@ -493,7 +492,7 @@ def collect_symbolic_resources(
             # these signatures carry no added modifier; a resource that is itself symbolic is
             # spelled the way the compiler spells it (see :meth:`ModifierState.peel_modifiers`).
             resource_counts_by_signature = {
-                GraphOpID(op).signature(): count for op, count in resources.gate_counts.items()
+                OpSignature.from_operator(op): count for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
                 CollectedRule(
@@ -605,13 +604,13 @@ def build_registered_decomp_target_spec(
     #       spelling.
     #  - Under ctrl, every other produced op additionally gains the control modifier.
     if kind == "adjoint":
-        probe_base = GraphOpID(probe_args["base"]).signature()
+        probe_base = OpSignature.from_operator(probe_args["base"])
         for collected in collected_rules:
             if _adjoint_folds_to_base(collected.resource_counts_by_signature, probe_base):
                 collected.resource_counts_by_signature = {base.with_modifiers(controls): 1}
             elif wrap_control:
                 collected.resource_counts_by_signature = {
-                    GraphOpID(op).signature(controls): count
+                    OpSignature.from_operator(op, controls): count
                     for op, count in collected.resource_counts_by_op.items()
                 }
 
