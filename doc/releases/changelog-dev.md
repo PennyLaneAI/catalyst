@@ -1374,7 +1374,7 @@
   Rotation gates whose angle is a multiple of π/4 are now always converted to π/8, π/4 and π/2
   rotations, where previously angles such as `RZ(3π/2)` or `RZ(3π/4)` were converted to
   arbitrary-angle rotations (`pbc.ppr.arbitrary`).
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
 
 <h3>Breaking changes 💔</h3>
 
@@ -1627,7 +1627,7 @@
   gates. Previously, it used two `RotXZX` gates with hard-coded, rounded parameters, which were
   only accurate to about `5e-3` and could not be decomposed for execution, for example on
   `null.qubit`.
-  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+  [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
 
 * Fixed memory bugs in the PBC passes.
   [(#2918)](https://github.com/PennyLaneAI/catalyst/pull/2918)
