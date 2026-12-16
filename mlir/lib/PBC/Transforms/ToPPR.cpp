@@ -57,6 +57,7 @@ enum class GateEnum {
     H,
     S,
     T,
+    SX,
     CNOT,
     CY,
     CZ,
@@ -82,6 +83,8 @@ GateEnum hashGate(CustomOp op) {
         return GateEnum::S;
     } else if (gateName == "T") {
         return GateEnum::T;
+    } else if (gateName == "SX") {
+        return GateEnum::SX;
     } else if (gateName == "CNOT") {
         return GateEnum::CNOT;
     } else if (gateName == "CY") {
@@ -147,13 +150,17 @@ void applyGateGlobalPhase(CustomOp op, double phase, ConversionPatternRewriter &
 //===----------------------------------------------------------------------===//
 
 // C(P) = G(Angle)
-void applySingleQubitConversion(CustomOp op, const ArrayRef<GateConversion> &gateConversions,
+// The gate conversions are given in circuit order, and are reversed for adjoint gates.
+void applySingleQubitConversion(CustomOp op, ArrayRef<GateConversion> gateConversions,
                                 ConversionPatternRewriter &rewriter) {
     Location loc = op->getLoc();
     ValueRange inQubits = op.getInQubits();
     PPRotationOp pprOp;
 
-    for (auto gateConversion : gateConversions) {
+    auto orderedConversions = op.getAdjoint() ? llvm::to_vector(llvm::reverse(gateConversions))
+                                              : llvm::to_vector(gateConversions);
+
+    for (auto gateConversion : orderedConversions) {
         applyAdjointIfNeeded(gateConversion, op);
 
         pprOp = PPRotationOp::create(rewriter, loc, gateConversion.pauliOperators,
@@ -165,7 +172,7 @@ void applySingleQubitConversion(CustomOp op, const ArrayRef<GateConversion> &gat
 }
 
 // Ref: Fig. 5 in [A Game of Surface Codes](https://doi.org/10.22331/q-2019-03-05-128)
-// C(P1, P2) = G0 · G1 · G2
+// C(P1, P2) = G0 followed by G1 and G2
 // G0 = (P1 ⊗ P2)π/4
 // G1 = (P1 ⊗ 1)−π/4
 // G2 = (1 ⊗ P2)−π/4
@@ -205,14 +212,13 @@ LogicalResult controlledConversion(CustomOp op, StringRef P1, StringRef P2,
     return success();
 }
 
-// H = (Z · X · Z)π/4
+// H = (Y)π/4 followed by (X)π/2
 LogicalResult convertHGate(CustomOp op, ConversionPatternRewriter &rewriter) {
     applyGateGlobalPhase(op, -llvm::numbers::pi / 2, rewriter);
 
-    auto Z0 = GateConversion({"Z"}, 4);
-    auto X1 = GateConversion({"X"}, 4);
-    auto Z2 = GateConversion({"Z"}, 4);
-    applySingleQubitConversion(op, {Z0, X1, Z2}, rewriter);
+    auto Y0 = GateConversion({"Y"}, 4);
+    auto X1 = GateConversion({"X"}, 2);
+    applySingleQubitConversion(op, {Y0, X1}, rewriter);
     return success();
 }
 
@@ -230,6 +236,15 @@ LogicalResult convertTGate(CustomOp op, ConversionPatternRewriter &rewriter) {
     applyGateGlobalPhase(op, -llvm::numbers::pi / 8, rewriter);
 
     auto gate = GateConversion({"Z"}, 8);
+    applySingleQubitConversion(op, {gate}, rewriter);
+    return success();
+}
+
+// SX = (X)π/4
+LogicalResult convertSXGate(CustomOp op, ConversionPatternRewriter &rewriter) {
+    applyGateGlobalPhase(op, -llvm::numbers::pi / 4, rewriter);
+
+    auto gate = GateConversion({"X"}, 4);
     applySingleQubitConversion(op, {gate}, rewriter);
     return success();
 }
@@ -310,49 +325,59 @@ LogicalResult convertRotationLikeGate(Operation *op, Value angleValue, ArrayAttr
     std::optional<double> angleOpt = resolveConstant(angleValue);
     if (angleOpt.has_value()) {
         constexpr double PI = llvm::numbers::pi;
-        constexpr double SPECIFIC_ANGLES[6] = {PI / 2, PI / 4, PI / 8, -PI / 8, -PI / 4, -PI / 2};
-        constexpr int8_t SPECIFIC_DENOMINATORS[6] = {2, 4, 8, -8, -4, -2};
-        // We are choosing a very small tolerance to accommodate floating point precision issues.
-        // We choose this because it is a few bits away from the precision allowed by float 64
-        // and we assume the angles have magnitudes on the order of pi.
+        // This absolute tolerance is a few orders of magnitude above float64 precision for angles
+        // of magnitude around π. For much larger angles, rounding errors can exceed it, in which
+        // case the rotation is converted to an arbitrary-angle PPR, which is still exact.
         constexpr double TOLERANCE = 1e-12;
 
         double pprAngle = angleOpt.value() / 2;
-        double angle = std::fmod(pprAngle, PI);
-        // exp(-i(angle + kπ)P) = (-1)^k exp(-i angle P), so removing an odd number k of half
-        // turns from the angle requires a global phase of π.
-        int64_t halfTurns = std::llround((pprAngle - angle) / PI);
+        int64_t eighths = std::llround(pprAngle / (PI / 8));
 
-        bool isHalfTurn = PI - std::abs(angle) < TOLERANCE;
-
-        if (std::abs(angle) < TOLERANCE || isHalfTurn) {
-            // If the angle is 0 or ±π, the rotation is ±I and we can erase the operation.
-            if (isHalfTurn) {
-                halfTurns++;
+        if (std::abs(pprAngle - eighths * (PI / 8)) < TOLERANCE) {
+            // exp(-i(angle + kπ)P) = (-1)^k exp(-i angle P), so removing an odd number k of half
+            // turns from the angle requires a global phase of π. Reduce the angle to [-π/2, π/2].
+            int64_t remainder = eighths % 8;
+            bool flipSign = ((eighths - remainder) / 8) % 2 != 0;
+            if (remainder > 4) {
+                remainder -= 8;
+                flipSign = !flipSign;
+            } else if (remainder < -4) {
+                remainder += 8;
+                flipSign = !flipSign;
             }
-            if (halfTurns % 2 != 0) {
+            if (flipSign) {
                 applyGlobalPhase(loc, PI, rewriter);
             }
-            rewriter.replaceOp(op, inQubits);
-            return success();
-        }
 
-        for (auto [i, specificAngle] : llvm::enumerate(SPECIFIC_ANGLES)) {
-            if (std::abs(angle - specificAngle) < TOLERANCE) {
-                int8_t rotationKind = SPECIFIC_DENOMINATORS[i];
-                if (isAdjoint) {
-                    rotationKind = -rotationKind;
-                }
-                if (halfTurns % 2 != 0) {
-                    applyGlobalPhase(loc, PI, rewriter);
-                }
-
-                auto pprOp =
-                    PPRotationOp::create(rewriter, loc, pauliProduct, rotationKind, inQubits);
-
-                rewriter.replaceOp(op, pprOp.getOutQubits());
-                return success();
+            int8_t sign = (remainder < 0) != isAdjoint ? -1 : 1;
+            SmallVector<int8_t, 2> rotationKinds;
+            switch (std::abs(remainder)) {
+            case 0:
+                break;
+            case 1:
+                rotationKinds = {8};
+                break;
+            case 2:
+                rotationKinds = {4};
+                break;
+            case 3:
+                // 3π/8 = π/2 - π/8, using a Pauli rotation instead of an additional Clifford one.
+                rotationKinds = {-8, 2};
+                break;
+            case 4:
+                rotationKinds = {2};
+                break;
             }
+
+            ValueRange outQubits = inQubits;
+            for (int8_t rotationKind : rotationKinds) {
+                auto pprOp =
+                    PPRotationOp::create(rewriter, loc, pauliProduct,
+                                         static_cast<int8_t>(sign * rotationKind), outQubits);
+                outQubits = pprOp.getOutQubits();
+            }
+            rewriter.replaceOp(op, outQubits);
+            return success();
         }
     }
 
@@ -505,7 +530,7 @@ struct PBCGateLowering : public OpInterfaceConversionPattern<QuantumOperation> {
     LogicalResult matchAndRewrite(QuantumOperation operation, ArrayRef<Value> operands,
                                   ConversionPatternRewriter &rewriter) const final {
         StringRef supportedGates =
-            "Supported gates: H, S, T, X, Y, Z, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
+            "Supported gates: H, S, T, SX, X, Y, Z, I, CNOT, CY, CZ, PPR_2, PPR_4, PPR_8, "
             "RX, RY, RZ, IsingXX, IsingYY, IsingZZ, MultiRZ, PauliRot, and their adjoints.";
         Operation *op = operation.getOperation();
 
@@ -523,6 +548,8 @@ struct PBCGateLowering : public OpInterfaceConversionPattern<QuantumOperation> {
                 return convertSGate(originOp, rewriter);
             case GateEnum::T:
                 return convertTGate(originOp, rewriter);
+            case GateEnum::SX:
+                return convertSXGate(originOp, rewriter);
             case GateEnum::X:
                 return convertXGate(originOp, rewriter);
             case GateEnum::Y:

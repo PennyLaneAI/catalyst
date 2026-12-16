@@ -60,6 +60,31 @@ def test_convert_clifford_to_ppr():
 test_convert_clifford_to_ppr()
 
 
+def test_convert_sx_to_ppr():
+    """
+    Test that the `to_ppr` pass converts `SX` gates and their adjoints.
+    """
+
+    pipe = [("pipe", ["quantum-compilation-stage"])]
+
+    # CHECK-LABEL: public @test_convert_sx_to_ppr_workflow
+    @qjit(pipelines=pipe, target="mlir")
+    @to_ppr
+    @qp.qnode(qp.device("lightning.qubit", wires=1))
+    def test_convert_sx_to_ppr_workflow():
+        # CHECK: [[q0:%.+]] = quantum.extract
+        # CHECK: [[q1:%.+]] = pbc.ppr ["X"](4) [[q0]]
+        # CHECK: pbc.ppr ["X"](-4) [[q1]]
+        qp.SX(0)
+        qp.adjoint(qp.SX(0))
+        return qp.expval(qp.Z(0))
+
+    print(test_convert_sx_to_ppr_workflow.mlir_opt)
+
+
+test_convert_sx_to_ppr()
+
+
 def test_commute_ppr():
     """
     Test the `commute_ppr` pass.
@@ -78,9 +103,8 @@ def test_commute_ppr():
         # CHECK: [[q0:%.+]] = quantum.extract [[reg]][ 0]
         # CHECK: [[q1:%.+]] = quantum.extract [[reg]][ 1]
         # CHECK: [[rx8:%.+]] = pbc.ppr ["X"](8) [[q0]]
-        # CHECK: [[rz4:%.+]] = pbc.ppr ["Z"](4) [[rx8]]
-        # CHECK: [[rx4:%.+]] = pbc.ppr ["X"](4) [[rz4]]
-        # CHECK: {{%.+}} = pbc.ppr ["Z"](4) [[rx4]]
+        # CHECK: [[ry4:%.+]] = pbc.ppr ["Y"](4) [[rx8]]
+        # CHECK: {{%.+}} = pbc.ppr ["X"](2) [[ry4]]
         # CHECK: [[rz8:%.+]] = pbc.ppr ["Z"](8) [[q1]]
         # CHECK: {{%.+}} = pbc.ppr ["Z"](4) [[rz8]]
         qp.H(0)
@@ -414,9 +438,6 @@ def test_ppr_to_mbqc():
     @to_ppr
     @qp.qnode(qp.device("null.qubit", wires=2))
     def test_ppr_to_mbqc_workflow():
-        # CHECK: quantum.custom "Hadamard"
-        # CHECK: quantum.custom "RZ"
-        # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "RZ"
 
         # CHECK: quantum.custom "Hadamard"
@@ -424,10 +445,14 @@ def test_ppr_to_mbqc():
         # CHECK: quantum.custom "RZ"
         # CHECK: quantum.custom "CNOT"
         # CHECK: quantum.custom "Hadamard"
+        # CHECK: quantum.custom "RZ"
+        # CHECK: quantum.custom "Hadamard"
+        # CHECK: quantum.custom "RZ"
+        # CHECK: quantum.custom "Hadamard"
         # CHECK-NOT: pbc.ppr
         # CHECK-NOT: pbc.ppm
         # CHECK: quantum.measure
-        qp.H(0)
+        qp.S(0)
         qp.CNOT([0, 1])
         qp.measure(1)
 

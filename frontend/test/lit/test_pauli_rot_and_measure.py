@@ -324,9 +324,8 @@ def test_clifford_t_ppr_ppm_combined():
         qp.pauli_measure("YZ", wires=[1, 2])
 
     # CHECK: pbc.ppr ["Z"](4)
-    # CHECK: pbc.ppr ["Z"](4)
-    # CHECK: pbc.ppr ["X"](4)
-    # CHECK: pbc.ppr ["Z"](4)
+    # CHECK: pbc.ppr ["Y"](4)
+    # CHECK: pbc.ppr ["X"](2)
     # CHECK: pbc.ppr ["Z"](8)
     # CHECK: pbc.ppr ["Y", "Z"](4)
     # CHECK: pbc.ppm ["Y", "Z"]

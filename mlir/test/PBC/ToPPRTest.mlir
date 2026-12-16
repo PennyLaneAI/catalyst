@@ -24,11 +24,10 @@ func.func @test_clifford_t_to_ppr(%q1 : !quantum.bit, %q2 : !quantum.bit){
     // CHECK: [[C0:%.+]] = arith.constant -0.785
     // CHECK: [[C1:%.+]] = arith.constant -1.570
     // CHECK: quantum.gphase([[C1]])
-    // CHECK: [[q1_0_0:%.+]] = pbc.ppr ["Z"](4) [[q1]]
-    // CHECK: [[q1_0_1:%.+]] = pbc.ppr ["X"](4) [[q1_0_0]]
-    // CHECK: [[q1_0_2:%.+]] = pbc.ppr ["Z"](4) [[q1_0_1]]
+    // CHECK: [[q1_0_0:%.+]] = pbc.ppr ["Y"](4) [[q1]]
+    // CHECK: [[q1_0_1:%.+]] = pbc.ppr ["X"](2) [[q1_0_0]]
     // CHECK: quantum.gphase([[C0]])
-    // CHECK: [[q1_1:%.+]] = pbc.ppr ["Z"](4) [[q1_0_2]]
+    // CHECK: [[q1_1:%.+]] = pbc.ppr ["Z"](4) [[q1_0_1]]
     // CHECK: quantum.gphase([[C]])
     // CHECK: [[q1_2:%.+]] = pbc.ppr ["Z"](8) [[q1_1]]
     // CHECK: quantum.gphase([[C2]])
@@ -90,12 +89,11 @@ func.func public @test_clifford_t_to_ppr_1() -> (tensor<i1>, tensor<i1>) {
     // CHECK: [[q0_0:%.+]] = quantum.extract [[q0]][ 0]
     %2 = quantum.extract %0[ 0] : !quantum.reg -> !quantum.bit
     // CHECK: quantum.gphase([[C0]])
-    // CHECK: [[q0_1_0:%.+]] = pbc.ppr ["Z"](4) [[q0_0]]
-    // CHECK: [[q0_1_1:%.+]] = pbc.ppr ["X"](4) [[q0_1_0]]
-    // CHECK: [[q0_1_2:%.+]] = pbc.ppr ["Z"](4) [[q0_1_1]]
+    // CHECK: [[q0_1_0:%.+]] = pbc.ppr ["Y"](4) [[q0_0]]
+    // CHECK: [[q0_1_1:%.+]] = pbc.ppr ["X"](2) [[q0_1_0]]
     %out_qubits_0 = quantum.custom "Hadamard"() %2 : !quantum.bit
     // CHECK: quantum.gphase([[C]])
-    // CHECK: [[q0_2:%.+]] = pbc.ppr ["Z"](8) [[q0_1_2]]
+    // CHECK: [[q0_2:%.+]] = pbc.ppr ["Z"](8) [[q0_1_1]]
     %out_qubits_1 = quantum.custom "T"() %out_qubits_0 : !quantum.bit
     // CHECK: quantum.gphase([[C2]])
     // CHECK: [[q_3:%.+]]:2 = pbc.ppr ["Z", "X"](4) [[q0_2]], [[q1_1]]
@@ -181,6 +179,26 @@ func.func @test_adjoint_s_global_phase(%q0 : !quantum.bit) {
     func.return
 }
 
+// CHECK-LABEL: func.func @test_sx
+func.func @test_sx(%q0 : !quantum.bit) -> !quantum.bit {
+    // CHECK: [[PHASE:%.+]] = arith.constant -0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](4) %arg0
+    // CHECK: return [[Q1]]
+    %0 = quantum.custom "SX"() %q0 : !quantum.bit
+    func.return %0 : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_adjoint_sx
+func.func @test_adjoint_sx(%q0 : !quantum.bit) -> !quantum.bit {
+    // CHECK: [[PHASE:%.+]] = arith.constant 0.785
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](-4) %arg0
+    // CHECK: return [[Q1]]
+    %0 = quantum.custom "SX"() %q0 adj : !quantum.bit
+    func.return %0 : !quantum.bit
+}
+
 // CHECK-LABEL: func.func @test_adjoint_cnot_global_phase
 func.func @test_adjoint_cnot_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit) {
     // CHECK: [[PHASE:%.+]] = arith.constant -0.785
@@ -188,6 +206,19 @@ func.func @test_adjoint_cnot_global_phase(%q0 : !quantum.bit, %q1 : !quantum.bit
     // CHECK: pbc.ppr ["Z", "X"](-4)
     %0:2 = quantum.custom "CNOT"() %q0, %q1 adj : !quantum.bit, !quantum.bit
     func.return
+}
+
+// The PPRs of an adjoint gate are applied in reverse order.
+
+// CHECK-LABEL: func.func @test_adjoint_hadamard
+func.func @test_adjoint_hadamard(%q0 : !quantum.bit) -> !quantum.bit {
+    // CHECK: [[PHASE:%.+]] = arith.constant 1.570
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](-2) %arg0
+    // CHECK: [[Q2:%.+]] = pbc.ppr ["Y"](-4) [[Q1]]
+    // CHECK: return [[Q2]]
+    %0 = quantum.custom "Hadamard"() %q0 adj : !quantum.bit
+    func.return %0 : !quantum.bit
 }
 
 // -----
@@ -355,12 +386,181 @@ func.func @test_rotation_four_pi_no_global_phase(%q0 : !quantum.bit) -> !quantum
 
 // -----
 
+// Rotation gates whose PPR angle (half the gate angle) is a multiple of π/8 are converted to PPRs
+// with π/8, π/4 and π/2 rotations, where a PPR angle of 3π/8 = π/2 - π/8 and PPR angles outside
+// [-π/2, π/2] are shifted by multiples of π, with a global phase for odd multiples.
+
+// CHECK-LABEL: func.func @test_rotation_three_pi_over_eight
+func.func @test_rotation_three_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<2.356194490192345> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK-NOT: pbc.ppr.arbitrary
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-8) %arg0
+    // CHECK: [[Q2:%.+]] = pbc.ppr ["Z"](2) [[Q1]]
+    // CHECK: return [[Q2]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_adjoint_rotation_three_pi_over_eight
+func.func @test_adjoint_rotation_three_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<2.356194490192345> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](8) %arg0
+    // CHECK: [[Q2:%.+]] = pbc.ppr ["X"](-2) [[Q1]]
+    // CHECK: return [[Q2]]
+    %rx = quantum.custom "RX"(%theta) %q0 adj : !quantum.bit
+    func.return %rx : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_five_pi_over_eight
+func.func @test_rotation_five_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<3.9269908169872414> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Y"](8) %arg0
+    // CHECK: [[Q2:%.+]] = pbc.ppr ["Y"](-2) [[Q1]]
+    // CHECK: return [[Q2]]
+    %ry = quantum.custom "RY"(%theta) %q0 : !quantum.bit
+    func.return %ry : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_five_pi_over_eight
+func.func @test_rotation_minus_five_pi_over_eight(%q0 : !quantum.bit, %q1 : !quantum.bit) -> (!quantum.bit, !quantum.bit) {
+    %cst = stablehlo.constant dense<-3.9269908169872414> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]]:2 = pbc.ppr ["Z", "Z"](-8) %arg0, %arg1
+    // CHECK: [[Q2:%.+]]:2 = pbc.ppr ["Z", "Z"](2) [[Q1]]#0, [[Q1]]#1
+    // CHECK: return [[Q2]]#0, [[Q2]]#1
+    %zz:2 = quantum.custom "IsingZZ"(%theta) %q0, %q1 : !quantum.bit, !quantum.bit
+    func.return %zz#0, %zz#1 : !quantum.bit, !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_three_pi_over_four
+func.func @test_rotation_three_pi_over_four(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<4.71238898038469> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-4) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_nine_pi_over_eight
+func.func @test_rotation_nine_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<7.0685834705770345> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](8) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_seven_pi_over_eight
+func.func @test_rotation_seven_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<5.497787143782138> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-8) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.paulirot ["Z"](%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_pi_over_eight
+func.func @test_rotation_minus_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-0.78539816339744828> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-8) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_pi_over_four
+func.func @test_rotation_minus_pi_over_four(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-1.5707963267948966> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](-4) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rx = quantum.custom "RX"(%theta) %q0 : !quantum.bit
+    func.return %rx : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_three_pi_over_eight
+func.func @test_rotation_minus_three_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-2.356194490192345> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Y"](8) %arg0
+    // CHECK: [[Q2:%.+]] = pbc.ppr ["Y"](-2) [[Q1]]
+    // CHECK: return [[Q2]]
+    %ry = quantum.custom "RY"(%theta) %q0 : !quantum.bit
+    func.return %ry : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_pi_over_two
+func.func @test_rotation_minus_pi_over_two(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-3.1415926535897931> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK-NOT: quantum.gphase
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-2) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_adjoint_rotation_minus_three_pi_over_four
+func.func @test_adjoint_rotation_minus_three_pi_over_four(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-4.71238898038469> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["Z"](-4) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rz = quantum.custom "RZ"(%theta) %q0 adj : !quantum.bit
+    func.return %rz : !quantum.bit
+}
+
+// CHECK-LABEL: func.func @test_rotation_minus_seven_pi_over_eight
+func.func @test_rotation_minus_seven_pi_over_eight(%q0 : !quantum.bit) -> !quantum.bit {
+    %cst = stablehlo.constant dense<-5.497787143782138> : tensor<f64>
+    %theta = tensor.extract %cst[] : tensor<f64>
+    // CHECK: [[PHASE:%.+]] = arith.constant 3.14159
+    // CHECK: quantum.gphase([[PHASE]])
+    // CHECK: [[Q1:%.+]] = pbc.ppr ["X"](8) %arg0
+    // CHECK-NOT: pbc.ppr
+    // CHECK: return [[Q1]]
+    %rx = quantum.custom "RX"(%theta) %q0 : !quantum.bit
+    func.return %rx : !quantum.bit
+}
+
+// -----
+
 func.func @test_dce_rules(%q1 : !quantum.bit) -> !quantum.bit {
     // CHECK-NOT: quantum.custom
     // CHECK: quantum.gphase
-    // CHECK: pbc.ppr ["Z"](4)
-    // CHECK: pbc.ppr ["X"](4)
-    // CHECK: pbc.ppr ["Z"](4)
+    // CHECK: pbc.ppr ["Y"](4)
+    // CHECK: pbc.ppr ["X"](2)
     %q1_0 = quantum.custom "H"() %q1 : !quantum.bit
     func.return %q1_0 : !quantum.bit
 }

@@ -206,11 +206,12 @@ def test_convert_clifford_to_ppr():
     ppm_specs_output = qp.analyze(test_convert_clifford_to_ppr_workflow, level=1)().resources
 
     gate_types = ppm_specs_output.quantum_operations
-    assert gate_types.get("PPR-pi/4-w1", 0) == 6
+    assert gate_types.get("PPR-pi/2-w1", 0) == 1
+    assert gate_types.get("PPR-pi/4-w1", 0) == 4
     assert gate_types.get("PPR-pi/4-w2", 0) == 1
     assert gate_types.get("PPR-pi/8-w1", 0) == 1
-    assert ppm_specs_output.any_commuting_depth == 4
-    assert ppm_specs_output.qubit_disjoint_depth == 6
+    assert ppm_specs_output.any_commuting_depth == 3
+    assert ppm_specs_output.qubit_disjoint_depth == 5
 
 
 def test_convert_cz_to_ppr():
@@ -262,11 +263,12 @@ def test_commute_ppr():
     gate_types = ppm_specs_output.quantum_operations
 
     assert gate_types.get("PPM-w1", 0) == 2
-    assert gate_types.get("PPR-pi/4-w1", 0) == 6
+    assert gate_types.get("PPR-pi/2-w1", 0) == 1
+    assert gate_types.get("PPR-pi/4-w1", 0) == 4
     assert gate_types.get("PPR-pi/4-w2", 0) == 1
     assert gate_types.get("PPR-pi/8-w1", 0) == 1
     assert ppm_specs_output.any_commuting_depth == 5
-    assert ppm_specs_output.qubit_disjoint_depth == 7
+    assert ppm_specs_output.qubit_disjoint_depth == 6
 
 
 def test_merge_ppr_ppm():
@@ -323,7 +325,8 @@ def test_ppr_to_ppm_auto_corrected():
     gate_types = specs_output.resources.quantum_operations
 
     assert gate_types["GlobalPhase"] == 4
-    assert gate_types["PPR-pi/4-w1"] == 6
+    assert gate_types["PPR-pi/2-w1"] == 1
+    assert gate_types["PPR-pi/4-w1"] == 4
     assert gate_types["PPR-pi/4-w2"] == 1
     assert gate_types["PPR-pi/8-w1"] == 1
 
@@ -351,7 +354,8 @@ def test_ppr_to_ppm_inject_magic_state():
     specs_output = qp.analyze(test_ppr_to_ppm_workflow, level=1)()
     gate_types = specs_output.resources.quantum_operations
 
-    assert gate_types["PPR-pi/4-w1"] == 6
+    assert gate_types["PPR-pi/2-w1"] == 1
+    assert gate_types["PPR-pi/4-w1"] == 4
     assert gate_types["PPR-pi/4-w2"] == 1
     assert gate_types["PPR-pi/8-w1"] == 1
     assert gate_types["PPM-w1"] == 2
@@ -379,7 +383,8 @@ def test_ppr_to_ppm_pauli_corrected():
 
     specs_output = qp.analyze(test_ppr_to_ppm_workflow, level=1)()
     gate_types = specs_output.resources.quantum_operations
-    assert gate_types["PPR-pi/4-w1"] == 6
+    assert gate_types["PPR-pi/2-w1"] == 1
+    assert gate_types["PPR-pi/4-w1"] == 4
     assert gate_types["PPR-pi/4-w2"] == 1
     assert gate_types["PPR-pi/8-w1"] == 1
     assert gate_types["PPM-w1"] == 2
