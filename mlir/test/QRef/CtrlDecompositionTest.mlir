@@ -56,9 +56,11 @@ func.func private @ctrl_u(%q: !quantum.bit, %ctrl: !quantum.bit, %cv: i1) -> (!q
 
 // -----
 
-// ALL-LABEL: func.func @no_base_rule_fallback(
+/// A controlled op must NOT use the rule of its base gate.
+///
+// ALL-LABEL: func.func @modified_op_ignores_base_rule(
 // ALL-SAME:  %[[T:.*]]: f64, %[[Q:.*]]: !quantum.bit, %[[C:.*]]: !quantum.bit
-func.func @no_base_rule_fallback(%ctrl: !quantum.bit, %q: !quantum.bit, %theta: f64) -> (!quantum.bit, !quantum.bit) {
+func.func @modified_op_ignores_base_rule(%ctrl: !quantum.bit, %q: !quantum.bit, %theta: f64) -> (!quantum.bit, !quantum.bit) {
   %true = arith.constant true
   // ALL: %[[O:.*]], %[[OC:.*]] = quantum.custom "RX"(%[[T]]) %[[Q]] ctrls(%[[C]]) ctrlvals(%{{.*}}) : !quantum.bit ctrls !quantum.bit
   // ALL-NOT: PauliX

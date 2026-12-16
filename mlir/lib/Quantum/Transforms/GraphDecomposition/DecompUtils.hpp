@@ -34,7 +34,8 @@ namespace quantum {
  */
 namespace DecompUtils {
 
-/// Attribute marking a `func.func` as a decomposition rule for the named target gate.
+/// Attribute marking a `func.func` as a decomposition rule. It holds the signature of the
+/// operator the rule decomposes.
 inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 
 /// Attribute holding the target gate set a circuit function should decompose into.

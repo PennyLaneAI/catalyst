@@ -68,8 +68,8 @@ def convert_item_to_mlir_type(item, is_special_lowering=False):
 def get_dummy_values_for_dynamic_shape(arg):
     """Given a container of python or MLIR types, replace the types with corresponding dummy values.
 
-    The types are expected to be formatted for ``GraphOpId``s. Lists/Tuples must contain homogeneous
-    data types (this is true for any operator).
+    The types are expected to be formatted as in operator signatures. Lists/Tuples must contain
+    homogeneous data types (this is true for any operator).
     """
     match arg:
         case str():
@@ -121,7 +121,7 @@ def replace_wires_with_placeholder_wires(node):
 
     Wire labels never affect which decomposition rules apply to an operator: at lowering time
     wires always show up as (abstract) qubit operands. Replacing them with placeholders makes
-    operators that only differ in their (concrete) wire labels reduce to the same ``GraphOpId``.
+    operators that only differ in their (concrete) wire labels reduce to the same signature.
 
     Note that the result is a deep copy.
     """

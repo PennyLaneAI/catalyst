@@ -131,7 +131,7 @@ class ModifierState:
         return body
 
     # Canonical nesting order for op-level modifiers, listed OUTERMOST first. The compiler's
-    # ``wrapModifiers`` (mlir/lib/Quantum/IR/QuantumInterfaces.cpp) folds modifiers into a graphOpId
+    # ``wrapModifiers`` (mlir/lib/Quantum/IR/QuantumAttrDefs.cpp) folds modifiers into a graphOpId
     # in this exact order:
     # 1. control outermost
     # 2. adjoint innermost

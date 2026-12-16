@@ -684,8 +684,8 @@ class TestGenericUtilities:
             ),
         ],
     )
-    def test_GraphOpId(self, op, id):
-        """Test that GraphOpIds are generated correctly by the frontend."""
+    def test_serialize(self, op, id):
+        """Test that the frontend serializes signatures to the expected graph op ids."""
         # NOTE: use startswith to match ops with uids/extra_data
         # Pylint does not infer str methods on NewType values.
         assert str.startswith(OpSignature.from_operator(op).serialize(), id)

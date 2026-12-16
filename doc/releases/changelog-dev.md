@@ -137,24 +137,30 @@
   }
   ```
 
-  These fields also make up the operator's `graphOpId`, which the graph-decomposition pass uses
-  to identify it (see the graph-decomposition entry below). Decomposition-rule
-  functions carry the `graphOpId` of the operator they decompose in their `target_gate`
-  attribute, and their gate counts in the `resources` attribute, keyed by `graphOpId`:
+  These fields also make up the operator's signature, a `#quantum.op_signature` attribute, which
+  the graph-decomposition pass uses to identify it (see the graph-decomposition entry below).
+  Decomposition-rule functions carry the signature of the operator they decompose in their
+  `target_gate` attribute, and the signatures of the operators they produce, with their counts,
+  in their `resources` attribute:
 
   ```mlir
   func.func private @__builtin_sparse_state_isometry(%arg0: !qref.reg<?>,
       %arg1: tensor<4xcomplex<f64>>, %arg2: tensor<7xi64>) attributes {
     ...,
-    // Abbreviated: the first {...} is {coefficients:[tensor<4xcomplex<f64>>]}, and the second is
-    // {enumeration_wires:2,identification_wires:0,mcx_cache_wires:1,qrom_work_wires:1,wires:3}
-    target_gate = "SumOfSlatersPrep{...}{...}{indices = [0, 3, 5, 6]}"}
+    target_gate = #quantum.op_signature<"SumOfSlatersPrep",
+        params = [coefficients: tensor<4xcomplex<f64>>],
+        wires = [enumeration_wires: 2, identification_wires: 0, mcx_cache_wires: 1,
+                 qrom_work_wires: 1, wires: 3],
+        static = {indices = [0, 3, 5, 6]}>}
   func.func private @__builtin_alternating_block_encodings(%arg0: !qref.reg<?>,
       %arg1: tensor<f64>, %arg2: tensor<f64>, %arg3: tensor<3xi64>) attributes {
     ...,
-    resources = {operations = {"Hadamard{}{wires:1}{}" = 1 : i64,
-                               "PCPhase{phi:[f64]}{wires:1}{dim = 1 : i64}" = 2 : i64}},
-    target_gate = "QSVT{}{UA:1,projectors:2}{}[1122369414372265340]"}
+    resources = {operations = [
+        [#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 1],
+        [#quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 1],
+                               static = {dim = 1 : i64}>, 2]]},
+    target_gate = #quantum.op_signature<"QSVT", wires = [UA: 1, projectors: 2],
+                                        uid = 1122369414372265340>}
   ```
 
 * The graph-based decomposition system has been greatly improved, in part thanks to the operator

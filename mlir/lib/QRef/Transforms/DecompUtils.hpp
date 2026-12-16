@@ -34,13 +34,15 @@ namespace qref {
  */
 namespace DecompUtils {
 
-/// Attribute marking a `func.func` as a decomposition rule for the named target gate.
+/// Attribute marking a `func.func` as a decomposition rule. It holds the signature of the
+/// operator the rule decomposes.
 inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 
 /// Attribute holding the target gate set a circuit function should decompose into.
 inline constexpr llvm::StringRef decomp_gateset_attr_name = "decomp_gateset";
 
-/// The operator a decomposition rule decomposes, or null if @p func is not a rule.
+/// The operator a decomposition rule decomposes, or null if @p func does not target an operator
+/// signature.
 catalyst::quantum::OpSignatureAttr getTargetSignature(mlir::func::FuncOp func);
 
 /// True if @p op is nested inside a decomposition rule function.

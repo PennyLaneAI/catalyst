@@ -62,9 +62,9 @@ def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
     let description = [{
         An operator signature names a frontend operator and the abstract types of its arguments:
         the types of its dynamic parameters, the number of wires in each wire argument, the values
-        of its static arguments, and the modifiers applied to it. It is the compiler's form of a
-        PennyLane signature, a fully abstract operator instance. Two operators have the same
-        decomposition rules exactly when they have the same signature.
+        of its static arguments, an optional UID, and the modifiers applied to it. It is the
+        compiler's form of a PennyLane signature, a fully abstract operator instance. Two operators
+        have the same decomposition rules exactly when they have the same signature.
 
         Parameters keep their operand order, which is the order the operator's decomposition rules
         take them in. Wire arguments are kept in name order, which is the order rules take them in.

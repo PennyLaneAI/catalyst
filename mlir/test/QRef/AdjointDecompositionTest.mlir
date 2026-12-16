@@ -38,9 +38,9 @@ func.func private @adj_h(%q: !quantum.bit) -> !quantum.bit
 
 /// An adjoint op must NOT use the rule of its base gate.
 ///
-// ALL-LABEL: func.func @no_base_rule_fallback(
+// ALL-LABEL: func.func @modified_op_ignores_base_rule(
 // ALL-SAME:  %[[T:.*]]: f64, %[[Q:.*]]: !quantum.bit
-func.func @no_base_rule_fallback(%q: !quantum.bit, %theta: f64) -> !quantum.bit {
+func.func @modified_op_ignores_base_rule(%q: !quantum.bit, %theta: f64) -> !quantum.bit {
   // ALL: %[[O:.*]] = quantum.custom "RX"(%[[T]]) %[[Q]] adj : !quantum.bit
   // ALL-NOT: PauliX
   // ALL: return %[[O]]

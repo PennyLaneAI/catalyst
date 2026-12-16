@@ -567,7 +567,7 @@ def test_distributed_control_context_reopens_descendants():
 
 
 def test_registered_symbolic_resources_keep_their_own_modifiers():
-    """Direct symbolic resources use their actual GraphOpID instead of the parent's context."""
+    """Direct symbolic resources use their own signature instead of the parent's context."""
 
     controlled_leaf = qp.ctrl(SymbolicLeaf(Wire[1]), control=[Wire[2], Wire[3]])
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Test that graph-decomposition succeeds when using graphOpIds
+// Test that graph-decomposition applies a rule whose target_gate is an operator signature
 
 // RUN: catalyst --tool=opt --pass-pipeline='builtin.module(graph-decomposition{gate-set=testPauliX=1.0})' %s | FileCheck %s --check-prefixes=ALL,CALL
 
