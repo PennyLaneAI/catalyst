@@ -23,6 +23,7 @@ Each batch describes one target and its tracing inputs. Argument handling lives 
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypedDict
 
 import jax.numpy as jnp
 import pennylane2 as qp
@@ -49,12 +50,28 @@ from catalyst.decomposition.rule_arguments import (
     unpack_rule_operands,
 )
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
-from catalyst.decomposition.type_utils import _RuleBuilderArgs
 from catalyst.utils.exceptions import CompileError
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 _NON_INVERTIBLE_RESOURCE_TYPES = (qp.ops.MidMeasure, qp.ops.PauliMeasure)
+
+
+class _RuleBuilderArgs(TypedDict):
+    """Shared builder arguments.
+
+    Typed keys keep operator names and signatures distinct when unpacking ``**common`` in
+    `build_decomp_rule_variants`.
+    """
+
+    op_name: str
+    base: OpSignature
+    dynamic_shape: dict
+    wire_lens: dict
+    static_data: dict
+    extra_data: dict
+    is_custom_op: bool
+    op_cls: type | None
 
 
 @dataclass

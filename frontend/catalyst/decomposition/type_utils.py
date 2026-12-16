@@ -17,7 +17,7 @@
 import copy
 import itertools
 import re
-from typing import TYPE_CHECKING, NewType, TypedDict
+from typing import NewType
 
 import jax.numpy as jnp
 import numpy as np
@@ -29,27 +29,8 @@ from pennylane2.pytrees import flatten, unflatten
 
 from catalyst.jax_extras.lowering import mlir_build_context
 
-if TYPE_CHECKING:
-    from catalyst.decomposition.graph_op_id import OpSignature
-
 # Distinguish graph IDs from names for static checking; this does not validate the string.
 SerializedGraphOpID = NewType("SerializedGraphOpID", str)
-
-
-class _RuleBuilderArgs(TypedDict):
-    """Shared builder arguments.
-
-    Typed keys keep operator names and signatures distinct when unpacking ``**common`` in `build_decomp_rule_variants`.
-    """
-
-    op_name: str
-    base: "OpSignature"
-    dynamic_shape: dict
-    wire_lens: dict
-    static_data: dict
-    extra_data: dict
-    is_custom_op: bool
-    op_cls: type | None
 
 
 _MLIR_DTYPES_TO_PY_DTYPES = {
