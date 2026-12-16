@@ -1368,6 +1368,14 @@
 * A `debug.instrumentation` session now shows time taken during link stage
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
+* The `to-ppr` pass now produces fewer Clifford Pauli product rotations.
+  A `Hadamard` gate is converted to one π/4 and one π/2 (Pauli) rotation, `(Y)π/4` followed by
+  `(X)π/2`, instead of three π/4 rotations.
+  Rotation gates whose angle is a multiple of π/4 are now always converted to π/8, π/4 and π/2
+  rotations, where previously angles such as `RZ(3π/2)` or `RZ(3π/4)` were converted to
+  arbitrary-angle rotations (`pbc.ppr.arbitrary`).
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 <h3>Breaking changes 💔</h3>
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
@@ -1614,6 +1622,12 @@
   it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
   conditional is not valid.
   [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
+
+* The `ppr-to-mbqc` pass now maps `Y` Paulis to the `Z` basis exactly using `S` and `Hadamard`
+  gates. Previously, it used two `RotXZX` gates with hard-coded, rounded parameters, which were
+  only accurate to about `5e-3` and could not be decomposed for execution, for example on
+  `null.qubit`.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
 
 * Fixed memory bugs in the PBC passes.
   [(#2918)](https://github.com/PennyLaneAI/catalyst/pull/2918)

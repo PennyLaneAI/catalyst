@@ -26,14 +26,13 @@ func.func @test_ppr_to_mbqc_0(%q1 : !quantum.bit) -> (i1, i1, i1) {
     // CHECK: [[q1_3:%.+]] = quantum.custom "RZ"([[pi]]) [[q1_2]]
     %1 = pbc.ppr ["Z"] (2) %0 : !quantum.bit
 
-    // CHECK: [[a1:%.+]] = arith.constant 1.13
-    // CHECK: [[a2:%.+]] = arith.constant 0.00
-    // CHECK: [[a3:%.+]] = arith.constant 2.80
-    // CHECK: [[q1_4:%.+]] = quantum.custom "RotXZX"([[a1]], [[a2]], [[a3]]) [[q1_3]]
+    // CHECK: [[q1_4_0:%.+]] = quantum.custom "S"() [[q1_3]]
+    // CHECK: [[q1_4_1:%.+]] = quantum.custom "S"() [[q1_4_0]]
+    // CHECK: [[q1_4_2:%.+]] = quantum.custom "S"() [[q1_4_1]]
+    // CHECK: [[q1_4:%.+]] = quantum.custom "Hadamard"() [[q1_4_2]]
     // CHECK: [[q1_5:%.+]] = quantum.custom "RZ"([[pi]]) [[q1_4]]
-    // CHECK: [[a4:%.+]] = arith.constant 1.23
-    // CHECK: [[a5:%.+]] = arith.constant 9.75
-    // CHECK: [[q1_6:%.+]] = quantum.custom "RotXZX"([[a4]], [[a2]], [[a5]]) [[q1_5]]
+    // CHECK: [[q1_5_0:%.+]] = quantum.custom "Hadamard"() [[q1_5]]
+    // CHECK: [[q1_6:%.+]] = quantum.custom "S"() [[q1_5_0]]
     %2 = pbc.ppr ["Y"] (2) %1 : !quantum.bit
 
     // CHECK: [[q1_7:%.+]] = quantum.custom "Hadamard"() [[q1_6]]
@@ -45,9 +44,13 @@ func.func @test_ppr_to_mbqc_0(%q1 : !quantum.bit) -> (i1, i1, i1) {
     // CHECK: [[q1_10:%.+]] = quantum.custom "RZ"([[pi2]]) [[q1_9]]
     %4 = pbc.ppr ["Z"] (4) %3 : !quantum.bit
 
-    // CHECK: [[q1_11:%.+]] = quantum.custom "RotXZX"([[a1]], [[a2]], [[a3]]) [[q1_10]]
+    // CHECK: [[q1_11_0:%.+]] = quantum.custom "S"() [[q1_10]]
+    // CHECK: [[q1_11_1:%.+]] = quantum.custom "S"() [[q1_11_0]]
+    // CHECK: [[q1_11_2:%.+]] = quantum.custom "S"() [[q1_11_1]]
+    // CHECK: [[q1_11:%.+]] = quantum.custom "Hadamard"() [[q1_11_2]]
     // CHECK: [[q1_12:%.+]] = quantum.custom "RZ"([[pi2]]) [[q1_11]]
-    // CHECK: [[q1_13:%.+]] = quantum.custom "RotXZX"([[a4]], [[a2]], [[a5]]) [[q1_12]]
+    // CHECK: [[q1_12_0:%.+]] = quantum.custom "Hadamard"() [[q1_12]]
+    // CHECK: [[q1_13:%.+]] = quantum.custom "S"() [[q1_12_0]]
     %5 = pbc.ppr ["Y"] (4) %4 : !quantum.bit
 
     // CHECK: [[q1_14:%.+]] = quantum.custom "Hadamard"() [[q1_13]]
@@ -59,9 +62,13 @@ func.func @test_ppr_to_mbqc_0(%q1 : !quantum.bit) -> (i1, i1, i1) {
     // CHECK: [[q1_17:%.+]] = quantum.custom "RZ"([[pi4]]) [[q1_16]]
     %7 = pbc.ppr ["Z"] (8) %6 : !quantum.bit
 
-    // CHECK: [[q1_18:%.+]] = quantum.custom "RotXZX"([[a1]], [[a2]], [[a3]]) [[q1_17]]
+    // CHECK: [[q1_18_0:%.+]] = quantum.custom "S"() [[q1_17]]
+    // CHECK: [[q1_18_1:%.+]] = quantum.custom "S"() [[q1_18_0]]
+    // CHECK: [[q1_18_2:%.+]] = quantum.custom "S"() [[q1_18_1]]
+    // CHECK: [[q1_18:%.+]] = quantum.custom "Hadamard"() [[q1_18_2]]
     // CHECK: [[q1_19:%.+]] = quantum.custom "RZ"([[pi4]]) [[q1_18]]
-    // CHECK: [[q1_20:%.+]] = quantum.custom "RotXZX"([[a4]], [[a2]], [[a5]]) [[q1_19]]
+    // CHECK: [[q1_19_0:%.+]] = quantum.custom "Hadamard"() [[q1_19]]
+    // CHECK: [[q1_20:%.+]] = quantum.custom "S"() [[q1_19_0]]
     %8 = pbc.ppr ["Y"] (8) %7 : !quantum.bit
 
     // CHECK: [[q1_21:%.+]] = quantum.custom "Hadamard"() [[q1_20]]
@@ -69,9 +76,12 @@ func.func @test_ppr_to_mbqc_0(%q1 : !quantum.bit) -> (i1, i1, i1) {
     // CHECK: [[q1_23:%.+]] = quantum.custom "Hadamard"() [[q1_22]]
     %m1, %9 = pbc.ppm ["X"] %8 : i1, !quantum.bit
 
-    // CHECK: [[m2:%.+]], [[q1_23:%.+]] = quantum.measure [[q1_22]]
+    // CHECK: [[m2:%.+]], [[q1_23_0:%.+]] = quantum.measure [[q1_23]]
     %m2, %10 = pbc.ppm ["Z"] %9 : i1, !quantum.bit
-    // CHECK: [[q1_24:%.+]] = quantum.custom "RotXZX"([[a1]], [[a2]], [[a3]]) [[q1_23]]
+    // CHECK: [[q1_24_0:%.+]] = quantum.custom "S"() [[q1_23_0]]
+    // CHECK: [[q1_24_1:%.+]] = quantum.custom "S"() [[q1_24_0]]
+    // CHECK: [[q1_24_2:%.+]] = quantum.custom "S"() [[q1_24_1]]
+    // CHECK: [[q1_24:%.+]] = quantum.custom "Hadamard"() [[q1_24_2]]
     // CHECK: [[m3:%.+]], [[q1_25:%.+]] = quantum.measure [[q1_24]]
     %m3, %11 = pbc.ppm ["Y"] %10 : i1, !quantum.bit
 
@@ -124,15 +134,15 @@ func.func @test_ppr_to_mbqc_3(%q0: !quantum.bit, %q1: !quantum.bit, %q2: !quantu
 
     // CHECK: func.func @test_ppr_to_mbqc_3([[q0:%.+]]: !quantum.bit, [[q1:%.+]]: !quantum.bit, [[q2:%.+]]: !quantum.bit, [[q3:%.+]]: !quantum.bit)
     // H (qubit 0)
-    // I (qubit 1) skip
-    // RotXZX (qubit 2)
+    // Z (qubit 1) skip
+    // S, S, S, H (qubit 2)
     // H (qubit 3)
 
     // CHECK: [[q0_0:%.+]] = quantum.custom "Hadamard"() [[q0]]
-    // CHECK: [[a1:%.+]] = arith.constant 1.13
-    // CHECK: [[a2:%.+]] = arith.constant 0.00
-    // CHECK: [[a3:%.+]] = arith.constant 2.80
-    // CHECK: [[q0_1:%.+]] = quantum.custom "RotXZX"([[a1]], [[a2]], [[a3]]) [[q2]]
+    // CHECK: [[q0_1_0:%.+]] = quantum.custom "S"() [[q2]]
+    // CHECK: [[q0_1_1:%.+]] = quantum.custom "S"() [[q0_1_0]]
+    // CHECK: [[q0_1_2:%.+]] = quantum.custom "S"() [[q0_1_1]]
+    // CHECK: [[q0_1:%.+]] = quantum.custom "Hadamard"() [[q0_1_2]]
     // CHECK: [[q0_2:%.+]] = quantum.custom "Hadamard"() [[q3]]
 
     // CNOT(3, 2)
@@ -156,14 +166,13 @@ func.func @test_ppr_to_mbqc_3(%q0: !quantum.bit, %q1: !quantum.bit, %q2: !quantu
     // CHECK: [[q0_9:%.+]]:2 = quantum.custom "CNOT"() [[q0_3]]#0, [[q0_8]]#0
 
     // H (qubit 0)
-    // I (qubit 1) skip
-    // RotXZX (qubit 2)
+    // Z (qubit 1) skip
+    // H, S (qubit 2)
     // H (qubit 3)
 
     // CHECK: [[q0_10:%.+]] = quantum.custom "Hadamard"() [[q0_7]]#1
-    // CHECK: [[a5:%.+]] = arith.constant 1.23
-    // CHECK: [[a6:%.+]] = arith.constant 9.75
-    // CHECK: [[q0_11:%.+]] = quantum.custom "RotXZX"([[a5]], [[a2]], [[a6]]) [[q0_9]]#1
+    // CHECK: [[q0_11_0:%.+]] = quantum.custom "Hadamard"() [[q0_9]]#1
+    // CHECK: [[q0_11:%.+]] = quantum.custom "S"() [[q0_11_0]]
     // CHECK: [[q0_12:%.+]] = quantum.custom "Hadamard"() [[q0_9]]#0
     %0, %1, %2, %3 = pbc.ppr ["X", "Z", "Y", "X"](4) %q0, %q1, %q2, %q3 : !quantum.bit, !quantum.bit, !quantum.bit, !quantum.bit
 
@@ -175,8 +184,8 @@ func.func @test_ppr_to_mbqc_3(%q0: !quantum.bit, %q1: !quantum.bit, %q2: !quantu
 func.func @test_ppr_to_mbqc_4(%q0: !quantum.bit, %q1: !quantum.bit, %q2: !quantum.bit, %q3: !quantum.bit) -> (i1, !quantum.bit, !quantum.bit, !quantum.bit, !quantum.bit) {
 
     // H (qubit 0)
-    // I (qubit 1) skip
-    // RotXZX (qubit 2)
+    // H (qubit 1)
+    // H (qubit 2)
     // H (qubit 3)
 
     // CNOT(3, 2)
@@ -190,8 +199,8 @@ func.func @test_ppr_to_mbqc_4(%q0: !quantum.bit, %q1: !quantum.bit, %q2: !quantu
     // CNOT(3, 2)
 
     // H (qubit 0)
-    // I (qubit 1) skip
-    // RotXZX (qubit 2)
+    // H (qubit 1)
+    // H (qubit 2)
     // H (qubit 3)
 
     // CHECK: "Hadamard"

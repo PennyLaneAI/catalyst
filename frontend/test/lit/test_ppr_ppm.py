@@ -78,9 +78,8 @@ def test_commute_ppr():
         # CHECK: [[q0:%.+]] = quantum.extract [[reg]][ 0]
         # CHECK: [[q1:%.+]] = quantum.extract [[reg]][ 1]
         # CHECK: [[rx8:%.+]] = pbc.ppr ["X"](8) [[q0]]
-        # CHECK: [[rz4:%.+]] = pbc.ppr ["Z"](4) [[rx8]]
-        # CHECK: [[rx4:%.+]] = pbc.ppr ["X"](4) [[rz4]]
-        # CHECK: {{%.+}} = pbc.ppr ["Z"](4) [[rx4]]
+        # CHECK: [[ry4:%.+]] = pbc.ppr ["Y"](4) [[rx8]]
+        # CHECK: {{%.+}} = pbc.ppr ["X"](2) [[ry4]]
         # CHECK: [[rz8:%.+]] = pbc.ppr ["Z"](8) [[q1]]
         # CHECK: {{%.+}} = pbc.ppr ["Z"](4) [[rz8]]
         qp.H(0)
@@ -414,10 +413,17 @@ def test_ppr_to_mbqc():
     @to_ppr
     @qp.qnode(qp.device("null.qubit", wires=2))
     def test_ppr_to_mbqc_workflow():
+        # H = (X)π/2 · (Y)π/4, where Y is mapped to Z with S · S · S · H and back with H · S
+        # CHECK: quantum.custom "S"
+        # CHECK: quantum.custom "S"
+        # CHECK: quantum.custom "S"
         # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "RZ"
         # CHECK: quantum.custom "Hadamard"
+        # CHECK: quantum.custom "S"
+        # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "RZ"
+        # CHECK: quantum.custom "Hadamard"
 
         # CHECK: quantum.custom "Hadamard"
         # CHECK: quantum.custom "CNOT"
