@@ -1369,11 +1369,9 @@
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
 * The `to-ppr` pass now produces fewer Clifford Pauli product rotations.
-  A `Hadamard` gate is converted to one π/4 and one π/2 (Pauli) rotation, `(Y)π/4` followed by
-  `(X)π/2`, instead of three π/4 rotations.
+  A `Hadamard` gate is converted to `(Y)π/4; (X)π/2`, instead of three π/4 rotations.
   Rotation gates whose angle is a multiple of π/4, i.e., whose PPR angle is a multiple of π/8, are
-  now always converted to π/8, π/4 and π/2 rotations, where previously angles such as `RZ(3π/2)`
-  or `RZ(3π/4)` were converted to arbitrary-angle rotations (`pbc.ppr.arbitrary`).
+  now always converted to π/8, π/4 and π/2 rotations.
   [(#3606)](https://github.com/PennyLaneAI/catalyst/pull/3606)
 
 <h3>Breaking changes 💔</h3>
@@ -1622,6 +1620,7 @@
   it into a `pbc.ppm` or commuting a Clifford PPR past a non-Clifford PPR when either is
   conditional is not valid.
   [(#3560)](https://github.com/PennyLaneAI/catalyst/pull/3560)
+
 * Fixed memory bugs in the PBC passes.
   [(#2918)](https://github.com/PennyLaneAI/catalyst/pull/2918)
 
