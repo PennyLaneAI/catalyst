@@ -1799,11 +1799,12 @@
 <h3>Internal changes ⚙️</h3>
 
 * The compiler identifies an operator by a `#quantum.op_signature` attribute, which holds its name,
-  the types of its parameters, the number of wires in each wire argument, its static data and its
-  modifiers. Decomposition rules give their target gate and resources as signatures, and
-  `decompose-lowering` matches rules to operations by signature. Resource analysis counts
-  operations by signature, including PBC, MBQC and mid-circuit measurement operations. Graph op
-  ids are printed from signatures.
+  the shapes and types of its parameters, the size of each wire argument, its static data, an
+  optional UID and its modifiers. Decomposition rules give their target gate and resources as
+  signatures, and `decompose-lowering` matches rules to operations by signature. Resource analysis
+  counts operations by signature, including PBC, MBQC and mid-circuit measurement operations. A
+  graph op id is now only the serialized form of a signature, the key of an operator in the
+  decomposition graph and in resource results. In the frontend, `OpSignature` replaces `GraphOpID`.
   [(#3566)](https://github.com/PennyLaneAI/catalyst/pull/3566)
 
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which
