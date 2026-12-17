@@ -33,8 +33,8 @@ func.func public @circuit() attributes {quantum.node} {
 
 // resource-estimate only reads the target gate and resources of a rule.
 func.func private @test_op_to_test_mcm(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {
-    target_gate = "testOp{}{wires:2}{}",
-    resources = {operations = {"testMCM{}{wires:2}{}" = 2 : i64}}
+    target_gate = #quantum.op_signature<"testOp", wires = [wires: 2]>,
+    resources = {operations = [[#quantum.op_signature<"testMCM", wires = [wires: 2]>, 2]]}
 } {
     return %q0, %q1 : !quantum.bit, !quantum.bit
 }

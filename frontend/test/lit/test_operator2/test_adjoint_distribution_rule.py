@@ -48,8 +48,8 @@ def test_distribution_rule_synthesized_from_base():
 
         print(c.mlir)
     # CHECK: func.func private @__builtin_base_rule{{(_[0-9]+)?}}
-    # CHECK-SAME:   resources = {operations = {"Adjoint(SingleParam){x:[tensor<f64>]}{reg:2}{}" = 2 : i64}
-    # CHECK:   target_gate = "Adjoint(NoParams){}{reg:2}{}"
+    # CHECK-SAME:   resources = {operations = {{\[\[}}#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2], adjoint>, 2]]
+    # CHECK:   target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
     # CHECK: qref.adjoint {
 
 

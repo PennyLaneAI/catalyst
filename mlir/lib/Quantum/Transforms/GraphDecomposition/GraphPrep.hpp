@@ -24,6 +24,8 @@
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/Support/LLVM.h"
 
+#include "Quantum/IR/QuantumAttrDefs.h"
+
 #include "DGBuilder.hpp"
 
 namespace catalyst {
@@ -48,15 +50,15 @@ struct PrepOptions {
 /**
  * @brief Prepare a decomposition graph from a module.
  *
- * Gathers rules for the target gateset in addition to the passed in opIDs and builds a
- * DecompositionGraph. Parsed library functions remain in ruleLibrary until the solver selects
- * which rules to materialize.
+ * Gathers rules for the target gateset in addition to the passed in operator signatures and
+ * builds a DecompositionGraph. Parsed library functions remain in ruleLibrary until the solver
+ * selects which rules to materialize.
  *
  * Returns nullptr on failure.
  */
 std::unique_ptr<DecompGraph::Solver::DecompositionGraph>
-prepareGraph(mlir::ModuleOp module, llvm::ArrayRef<std::string> opIDs, const PrepOptions &opts,
-             mlir::OwningOpRef<mlir::ModuleOp> &ruleLibrary);
+prepareGraph(mlir::ModuleOp module, llvm::ArrayRef<OpSignatureAttr> signatures,
+             const PrepOptions &opts, mlir::OwningOpRef<mlir::ModuleOp> &ruleLibrary);
 
 /// The name in a graphOpId, with its op-level modifiers, e.g. "2C(RX)" in
 /// "2C(RX){0:[f64]}{wires:1}{}".

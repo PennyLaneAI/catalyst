@@ -77,18 +77,18 @@ func.func private @helper(%angle: f64) -> f64 {
 }
 
 func.func private @__builtin_collision(%angle: f64, %q: !quantum.bit) -> !quantum.bit
-    attributes {target_gate = "CollisionGate{0:[f64]}{wires:1}{}",
+    attributes {target_gate = #quantum.op_signature<"CollisionGate", params = [0: f64], wires = [wires: 1]>,
                 frontend_name = "collision_to_rx",
-                resources = {operations = {"RX{0:[f64]}{wires:1}{}" = 1 : i64}}} {
+                resources = {operations = [[#quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>, 1]]}} {
     %neg = func.call @helper(%angle) : (f64) -> f64
     %out = quantum.custom "RX"(%neg) %q : !quantum.bit
     return %out : !quantum.bit
 }
 
 func.func private @unused(%q: !quantum.bit) -> !quantum.bit
-    attributes {target_gate = "RX{0:[f64]}{wires:1}{}",
+    attributes {target_gate = #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>,
                 frontend_name = "rx_to_collision",
-                resources = {operations = {"CollisionGate{0:[f64]}{wires:1}{}" = 1 : i64}}} {
+                resources = {operations = [[#quantum.op_signature<"CollisionGate", params = [0: f64], wires = [wires: 1]>, 1]]}} {
     %out = func.call @unused_helper(%q) : (!quantum.bit) -> !quantum.bit
     return %out : !quantum.bit
 }

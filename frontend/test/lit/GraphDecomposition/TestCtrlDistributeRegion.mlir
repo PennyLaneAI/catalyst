@@ -29,8 +29,8 @@ func.func @distribute_ctrl_region(%q0: !quantum.bit, %q1: !quantum.bit) -> (!qua
 // myCZ decomposes to a single controlled testT, expressed as a `quantum.ctrl` region over testT.
 // ALL-LABEL: func.func private @cz_region
 func.func private @cz_region(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {
-    target_gate = "myCZ{}{wires:2}{}",
-    resources = {operations = {"1C(testT){}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"myCZ", wires = [wires: 2]>,
+    resources = {operations = [[#quantum.op_signature<"testT", wires = [wires: 1], ctrls = 1>, 1]]} } {
   %true = arith.constant true
   %oc, %oq = quantum.ctrl(%q0) ctrlvals(%true) (%q1) : !quantum.bit -> !quantum.bit {
   ^bb0(%arg0: !quantum.bit):

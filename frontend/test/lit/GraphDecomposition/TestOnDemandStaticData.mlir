@@ -47,5 +47,5 @@ func.func private @__builtin_controlled_phase_shifts() {
 }
 
 // The rules come back keyed on the ids the compiler prints for the ops, `dim` included.
-// ALL-DAG: target_gate = "PCPhase{phi:[f64]}{wires:2}{dim = 2 : i64}"
-// ALL-DAG: target_gate = "PCPhase{phi:[f64]}{wires:2}{dim = 1 : i64}"
+// ALL-DAG: target_gate = #quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}>
+// ALL-DAG: target_gate = #quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 1 : i64}>

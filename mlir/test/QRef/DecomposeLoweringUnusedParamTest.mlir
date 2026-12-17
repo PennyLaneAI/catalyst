@@ -33,7 +33,7 @@ module @unused_param {
 
   // CHECK: func.func private @unused_param_rule_0
   func.func private @unused_param_rule(%arg0: !quantum.reg, %arg1: tensor<f64>, %arg2: tensor<1xi64>)
-      -> !quantum.reg attributes {target_gate = "UnusedParamOp", llvm.linkage = #llvm.linkage<internal>} {
+      -> !quantum.reg attributes {target_gate = #quantum.op_signature<"UnusedParamOp", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     // %arg1 (the parameter) is intentionally unused by this rule body.
     %0 = stablehlo.slice %arg2 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>

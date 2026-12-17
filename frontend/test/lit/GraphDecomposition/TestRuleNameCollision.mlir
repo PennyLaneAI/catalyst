@@ -25,15 +25,15 @@ func.func @circuit(%q: !quantum.bit) -> !quantum.bit {
 }
 
 // CHECK-LABEL: func.func {{.*}}@__builtin_h_to_rz_ry()
-// CHECK-SAME: target_gate = "Unrelated{}{wires:1}{}"
+// CHECK-SAME: target_gate = #quantum.op_signature<"Unrelated", wires = [wires: 1]>
 func.func private @__builtin_h_to_rz_ry() attributes {
     frontend_name = "h_to_rz_ry",
-    resources = {operations = {}},
-    target_gate = "Unrelated{}{wires:1}{}"
+    resources = {operations = []},
+    target_gate = #quantum.op_signature<"Unrelated", wires = [wires: 1]>
 } {
     return
 }
 
 // CHECK-LABEL: func.func {{.*}}@__builtin_h_to_rz_ry_0(
 // CHECK-SAME: frontend_name = "h_to_rz_ry"
-// CHECK-SAME: target_gate = "testHadamard{}{wires:1}{}"
+// CHECK-SAME: target_gate = #quantum.op_signature<"testHadamard", wires = [wires: 1]>

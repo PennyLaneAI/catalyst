@@ -32,7 +32,7 @@ func.func @circuit() {
 }
 
 // ALL: @fixed_decomp
-func.func private @fixed_decomp(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate = "testHadamard{}{wires:1}{}", frontend_name = "fixed_decomp", resources = { operations = { "testRX{0:[f64]}{wires:1}{}"=2, "testRZ{0:[f64]}{wires:1}{}"=1}}} {
+func.func private @fixed_decomp(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"testHadamard", wires = [wires: 1]>, frontend_name = "fixed_decomp", resources = { operations = [ [#quantum.op_signature<"testRX", params = [0: f64], wires = [wires: 1]>, 2], [#quantum.op_signature<"testRZ", params = [0: f64], wires = [wires: 1]>, 1]]}} {
     %cst = arith.constant 1.5707963267948966 : f64
     %q1 = quantum.custom "testRX"(%cst) %q0 : !quantum.bit
     %q2 = quantum.custom "testRZ"(%cst) %q1 : !quantum.bit
@@ -41,7 +41,7 @@ func.func private @fixed_decomp(%q0 : !quantum.bit) -> !quantum.bit attributes {
 }
 
 // ALL: @cheaper_decomp
-func.func private @cheaper_decomp(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate = "testHadamard{}{wires:1}{}", frontend_name = "cheaper_decomp", resources = { operations = { "testRX{0:[f64]}{wires:1}{}"}} } {
+func.func private @cheaper_decomp(%q0 : !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"testHadamard", wires = [wires: 1]>, frontend_name = "cheaper_decomp", resources = { operations = [[#quantum.op_signature<"testRX", params = [0: f64], wires = [wires: 1]>, 1]]} } {
     %cst = arith.constant 1.5707963267948966 : f64
     %q1 = quantum.custom "testRX"(%cst) %q0 : !quantum.bit
     return %q1 : !quantum.bit

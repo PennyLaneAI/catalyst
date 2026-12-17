@@ -30,24 +30,24 @@ func.func @circuit(%q: !quantum.bit) -> !quantum.bit {
 
 // Adjoint(testRot) -> testRZ (cost 1).
 func.func private @dedicated(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "Adjoint(testRot){}{wires:1}{}", frontend_name = "dedicated",
-    resources = {operations = {"testRZ{}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"testRot", wires = [wires: 1], adjoint>, frontend_name = "dedicated",
+    resources = {operations = [[#quantum.op_signature<"testRZ", wires = [wires: 1]>, 1]]} } {
   %o = quantum.custom "testRZ"() %q : !quantum.bit
   return %o : !quantum.bit
 }
 
 // Adjoint(testRot) -> Adjoint(testRZ) Adjoint(testRZ) -> testRZ testRZ (cost 2).
 func.func private @distribute(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "Adjoint(testRot){}{wires:1}{}", frontend_name = "distribute",
-    resources = {operations = {"Adjoint(testRZ){}{wires:1}{}" = 2 : i64}} } {
+    target_gate = #quantum.op_signature<"testRot", wires = [wires: 1], adjoint>, frontend_name = "distribute",
+    resources = {operations = [[#quantum.op_signature<"testRZ", wires = [wires: 1], adjoint>, 2]]} } {
   %a = quantum.custom "testRZ"() %q adj : !quantum.bit
   %b = quantum.custom "testRZ"() %a adj : !quantum.bit
   return %b : !quantum.bit
 }
 
 func.func private @adj_rz(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "Adjoint(testRZ){}{wires:1}{}",
-    resources = {operations = {"testRZ{}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"testRZ", wires = [wires: 1], adjoint>,
+    resources = {operations = [[#quantum.op_signature<"testRZ", wires = [wires: 1]>, 1]]} } {
   %o = quantum.custom "testRZ"() %q : !quantum.bit
   return %o : !quantum.bit
 }

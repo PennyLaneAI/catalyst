@@ -43,8 +43,8 @@ func.func @decompose_to_adjoint(%q: !quantum.bit) -> !quantum.bit {
 }
 
 func.func private @s_to_adjt(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = "testS{}{wires:1}{}",
-    resources = {operations = {"Adjoint(testT){}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"testS", wires = [wires: 1]>,
+    resources = {operations = [[#quantum.op_signature<"testT", wires = [wires: 1], adjoint>, 1]]} } {
   %o = quantum.custom "testT"() %q adj : !quantum.bit
   return %o : !quantum.bit
 }

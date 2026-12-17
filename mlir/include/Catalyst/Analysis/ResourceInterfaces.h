@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #pragma once
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/OpDefinition.h"
+
+#include "Quantum/IR/QuantumAttrDefs.h"
 
 #include "Catalyst/Analysis/ResourceInterfaces.h.inc"

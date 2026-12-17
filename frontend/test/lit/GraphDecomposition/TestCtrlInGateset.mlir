@@ -47,8 +47,8 @@ func.func @decompose_to_ctrl(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.
 }
 
 func.func private @cz_to_ct(%q0: !quantum.bit, %q1: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {
-    target_gate = "myCZ{}{wires:2}{}",
-    resources = {operations = {"1C(testT){}{wires:1}{}" = 1 : i64}} } {
+    target_gate = #quantum.op_signature<"myCZ", wires = [wires: 2]>,
+    resources = {operations = [[#quantum.op_signature<"testT", wires = [wires: 1], ctrls = 1>, 1]]} } {
   %true = arith.constant true
   %oq, %oc = quantum.custom "testT"() %q1 ctrls(%q0) ctrlvals(%true) : !quantum.bit ctrls !quantum.bit
   return %oc, %oq : !quantum.bit, !quantum.bit
