@@ -143,7 +143,7 @@ class HybridLeafSource(Enum):
     """Where a reconstructed hybrid argument gets each leaf."""
 
     ORDINARY_PARAMETER = auto()
-    OPERATOR_PARAMETER = auto()
+    FORWARDED_PARAMETER = auto()
     WIRE = auto()
     STATIC = auto()
 
@@ -157,15 +157,15 @@ class HybridArgumentSpec:
     original_leaves: list
     leaf_sources: list[HybridLeafSource]
 
-    def rebuild(self, ordinary_parameters, operator_parameters, wires):
+    def rebuild(self, ordinary_parameters, forwarded_parameters, wires):
         """Replace abstract leaves with the rule's parameter and wire inputs."""
         reconstructed_leaves = []
         wire_offset = 0
         for leaf, source in zip(self.original_leaves, self.leaf_sources, strict=True):
             if source == HybridLeafSource.ORDINARY_PARAMETER:
                 reconstructed_leaves.append(next(ordinary_parameters))
-            elif source == HybridLeafSource.OPERATOR_PARAMETER:
-                reconstructed_leaves.append(next(operator_parameters))
+            elif source == HybridLeafSource.FORWARDED_PARAMETER:
+                reconstructed_leaves.append(next(forwarded_parameters))
             elif source == HybridLeafSource.WIRE:
                 wire_slice = wires[wire_offset : wire_offset + len(leaf)]
                 reconstructed_leaves.append(Wires(wire_slice))
@@ -207,7 +207,7 @@ def flatten_hybrid_args(extra_data) -> tuple:
         ... }
         >>> specs, parameters, static = flatten_hybrid_args(extra_data)
         >>> {spec.name: [source.name for source in spec.leaf_sources] for spec in specs}
-        {'unitary': ['OPERATOR_PARAMETER', 'WIRE'], 'data': ['ORDINARY_PARAMETER']}
+        {'unitary': ['FORWARDED_PARAMETER', 'WIRE'], 'data': ['ORDINARY_PARAMETER']}
         >>> [parameter.shape for parameter in parameters]
         [(2,), ()]
         >>> static
@@ -215,7 +215,7 @@ def flatten_hybrid_args(extra_data) -> tuple:
     """
     argument_specs = []
     ordinary_parameters = []
-    operator_parameters = []
+    forwarded_parameters = []
     static_arguments = {}
 
     numeric_types = (np.ndarray, np.generic, Array, AbstractArray)
@@ -239,8 +239,8 @@ def flatten_hybrid_args(extra_data) -> tuple:
                 if isinstance(leaf, numeric_types):
                     parameter = abstractify(leaf)
                     if is_operator:
-                        source = HybridLeafSource.OPERATOR_PARAMETER
-                        operator_parameters.append(parameter)
+                        source = HybridLeafSource.FORWARDED_PARAMETER
+                        forwarded_parameters.append(parameter)
                     else:
                         source = HybridLeafSource.ORDINARY_PARAMETER
                         ordinary_parameters.append(parameter)
@@ -263,8 +263,8 @@ def flatten_hybrid_args(extra_data) -> tuple:
         else:
             static_arguments[argument_name] = argument
 
-    # Match gate lowering: ordinary parameters precede operator parameters.
-    parameters = ordinary_parameters + operator_parameters
+    # Match gate lowering: ordinary parameters precede forwarded parameters.
+    parameters = ordinary_parameters + forwarded_parameters
     return argument_specs, parameters, static_arguments
 
 
@@ -344,13 +344,13 @@ def unpack_rule_operands(
     num_ordinary_parameters = sum(
         spec.leaf_sources.count(HybridLeafSource.ORDINARY_PARAMETER) for spec in hybrid_specs
     )
-    num_operator_parameters = sum(
-        spec.leaf_sources.count(HybridLeafSource.OPERATOR_PARAMETER) for spec in hybrid_specs
+    num_forwarded_parameters = sum(
+        spec.leaf_sources.count(HybridLeafSource.FORWARDED_PARAMETER) for spec in hybrid_specs
     )
     ordinary_parameters = iter(operands[idx : idx + num_ordinary_parameters])
     idx += num_ordinary_parameters
-    operator_parameters = iter(operands[idx : idx + num_operator_parameters])
-    idx += num_operator_parameters
+    forwarded_parameters = iter(operands[idx : idx + num_forwarded_parameters])
+    idx += num_forwarded_parameters
 
     grouped_wires = operands[idx]
     idx += 1
@@ -361,7 +361,7 @@ def unpack_rule_operands(
 
     for spec in hybrid_specs:
         named[spec.name] = spec.rebuild(
-            ordinary_parameters, operator_parameters, wires=named.get(spec.name, ())
+            ordinary_parameters, forwarded_parameters, wires=named.get(spec.name, ())
         )
 
     work_wires = named.pop(CTRL_WORK_WIRES, None)
