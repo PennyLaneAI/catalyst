@@ -14,18 +14,14 @@
 
 """Type handling utilities for decomposition rule lowering."""
 
-import copy
-import itertools
 import re
 from typing import NewType, TypedDict
 
 import jax.numpy as jnp
 import numpy as np
-import pennylane2 as qp
 from jax._src.interpreters.mlir import dtype_to_ir_type
 from jax._src.lib.mlir import ir
 from jax.core import ShapedArray
-from pennylane2.pytrees import flatten, unflatten
 
 from catalyst.jax_extras.lowering import mlir_build_context
 
@@ -122,59 +118,3 @@ def get_dummy_values_for_dynamic_shape(arg):
                 pass
 
     raise TypeError(f"Unexpected type in container when creating dummy values: {type(arg)}")
-
-
-def _is_wires(node):
-    """Return whether ``node`` is a container of wires, abstract or concrete."""
-    return isinstance(node, (qp.typing.AbstractWires, qp.wires.Wires))
-
-
-def replace_wires_with_placeholder_wires(node):
-    """
-    Return a copy of the pytree ``node`` in which every wire container (abstract or concrete,
-    including the ones nested inside ``Operator2`` instances) is replaced by placeholder wires
-    labelled with negative integers.
-
-    Wire labels never affect which decomposition rules apply to an operator: at lowering time
-    wires always show up as (abstract) qubit operands. Replacing them with placeholders makes
-    operators that only differ in their (concrete) wire labels reduce to the same ``GraphOpId``.
-
-    Note that the result is a deep copy.
-    """
-    # Wires is a pytree itself, so it has to be marked as a leaf to be replaced as a whole.
-    leaves, tree = flatten(copy.deepcopy(node), is_leaf=_is_wires)
-
-    # NOTE: Run an accumulator to generate unique negative wire labels
-    # as some operators like qp.ctrl(qp.H(Wire[1]), Wire[1]) would
-    # fail to unflatten as without this change they would have duplicate wire labels
-    counter = itertools.count(-1, -1)
-    new_leaves = []
-    for leaf in leaves:
-        if _is_wires(leaf):
-            new_wires = qp.wires.Wires([next(counter) for _ in range(len(leaf))])
-            new_leaves.append(new_wires)
-        else:
-            new_leaves.append(leaf)
-
-    leaves = new_leaves
-
-    return unflatten(leaves, tree)
-
-
-def post_process_concretize_leaves(leaves):
-    """
-    Given a list of pytree leaf values, change all `AbstractArray`s to `ShapedArray`s of the same
-    shape and dtype, and change all negative integers to `AbstractQubit()`s.
-    """
-    out_leaves = []
-    for leaf in leaves:
-        if isinstance(leaf, int) and leaf < 0:
-            out_leaves.append(qp.wires.AbstractQubit())
-        elif isinstance(leaf, qp.typing.AbstractArray):
-            out_leaves.append(
-                ShapedArray(shape=leaf.shape, dtype=leaf.dtype, weak_type=leaf._weak_type)
-            )
-        else:
-            out_leaves.append(leaf)
-
-    return out_leaves

@@ -94,7 +94,6 @@ from catalyst.decomposition.type_utils import (
     SerializedGraphOpID,
     convert_item_to_mlir_type,
     get_dummy_values_for_dynamic_shape,
-    replace_wires_with_placeholder_wires,
 )
 from catalyst.passes import graph_decomposition
 from catalyst.utils.exceptions import CompileError
@@ -397,17 +396,6 @@ class TestGenericUtilities:
         assert np.all(combined_wires < 0)
         assert len(np.unique(combined_wires)) == 5
 
-    def test_wires_replacement_doesnt_create_overlapping_wire_labels(self):
-        """Test that the helper does not create overlapping wire labels which create
-        validation failures when the operator is unflattened.
-
-        NOTE: Regression test for the accumulator change made in #3214.
-        """
-
-        op = qp.ctrl(qp.S(Wire[1]), Wire[1])
-        new_op = replace_wires_with_placeholder_wires(op)
-        assert new_op == qp.ctrl(qp.S(-2), -1)
-
     def test_build_graph_op_id(self):
         """The shared builder canonicalizes every frontend identity component."""
         op_id = build_graph_op_id(
@@ -535,28 +523,6 @@ class TestGenericUtilities:
 
         assert modifiers.wrap_id(build_graph_op_id(*components)) == expected
         assert build_graph_op_id(*components, modifiers=modifiers) == expected
-
-    def test_wires_replacement_doesnt_mutate_operator(self):
-        """Test that the wires replacement helper does not mutate the incoming operator."""
-
-        original_wires = qp.wires.Wires([0])
-        op = qp.RX(0.5, original_wires)
-        original_op_wires = op.wires
-
-        # NOTE: PennyLane re-wraps wire arguments on construction, so the stored wires are
-        # a different object than original wires.
-        original_wire_arg = op.arguments["wires"]
-
-        new_op = replace_wires_with_placeholder_wires(op)
-
-        # Check that the new op received the placeholder wires
-        assert new_op.wires == qp.wires.Wires([-1])
-        assert new_op is not op
-
-        # Check original operator is not mutated
-        assert op.wires == original_wires
-        assert op.wires is original_op_wires
-        assert op.arguments["wires"] is original_wire_arg
 
     @pytest.mark.parametrize(
         "input, dtype, shape",
