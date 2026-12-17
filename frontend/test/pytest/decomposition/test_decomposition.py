@@ -187,14 +187,14 @@ class TestGenericUtilities:
         ]
 
     @pytest.mark.parametrize("x64", [False, True])
-    def test_rule_call_operands_promotes_wire_dtype(self, x64):
-        """Grouped wire descriptors preserve concatenation's integer promotion."""
+    def test_rule_call_operands_canonicalizes_wire_dtype(self, x64):
+        """Grouped wire descriptors respect JAX's integer precision setting."""
         with jax.experimental.enable_x64(x64):
             trace_inputs = RuleTraceInputs(
                 call_args=(),
                 call_kwargs={
-                    "wires": jnp.array([0, 1], dtype=jnp.int16),
-                    "work_wires": jnp.array([2], dtype=int),
+                    "wires": AbstractWires(2),
+                    "work_wires": AbstractWires(1),
                 },
                 kwarg_names=["wires", "work_wires"],
                 wire_lens={"wires": 2, "work_wires": 1},
@@ -3504,7 +3504,7 @@ class TestCustomRuleApplication:
             qp.pow(qp.X(0), 0.5)
             return qp.expval(qp.Z(0))
 
-        assert circuit() == pytest.approx(0.0)
+        assert qp.math.allclose(circuit(), 0.0, rtol=0, atol=1e-12)
 
     def test_on_demand_decomposition_preserves_tuple_static_data(self):
         """On-demand decomposition deserializes MLIR ArrayAttr static_data as tuples so operators

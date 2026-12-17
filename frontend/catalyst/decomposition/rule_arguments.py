@@ -289,10 +289,7 @@ def rule_call_operands(trace_inputs: RuleTraceInputs) -> list[AbstractArray]:
     """
     param_names = [name for name in trace_inputs.kwarg_names if name not in trace_inputs.wire_lens]
     wire_arrays = [trace_inputs.call_kwargs[name] for name in trace_inputs.wire_lens]
-    wire_dtype = (
-        np.result_type(*(array.dtype for array in wire_arrays)) if wire_arrays else np.dtype(int)
-    )
-    wire_dtype = jax.dtypes.canonicalize_dtype(wire_dtype)
+    wire_dtype = jax.dtypes.canonicalize_dtype(np.int64)
     grouped_wires = AbstractArray((sum(array.shape[0] for array in wire_arrays),), wire_dtype)
     operands = [
         *trace_inputs.call_args,
