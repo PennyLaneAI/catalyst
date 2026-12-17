@@ -1,7 +1,8 @@
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(rt_rsdecomp SHARED RSDecomp.cpp Rings.cpp)
+add_library(rt_rsdecomp SHARED RSDecomp.cpp Rings.cpp CatalyticLibrary.cpp CatalyticIndex.cpp
+                               CatalyticSynth.cpp)
 
 # Boost targets are already defined by the parent runtime/lib/CMakeLists.txt.
 # rt_rsdecomp is a SHARED library, so PUBLIC linking ensures Boost symbols

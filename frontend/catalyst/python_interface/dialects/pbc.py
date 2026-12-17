@@ -67,6 +67,9 @@ class LogicalInitKind(StrEnum):
     MinusI = "minus_i"  # |-Y⟩ = (|0⟩ - i|1⟩) / sqrt(2) Non-magic / Magic state
     Magic = "magic"  # |m⟩  = |0⟩ + e^{iπ/4}|1⟩      Magic state
     MagicConj = "magic_conj"  # |m̅⟩  = |0⟩ + e^{-iπ/4}|1⟩     Magic state
+    CatalystGamma3 = "catalyst_gamma3"  # |Γ3⟩ catalyst state
+    CatalystBPlus = "catalyst_b_plus"  # |B+⟩ catalyst state
+    CatalystBMinus = "catalyst_b_minus"  # |B-⟩ catalyst state
 
 
 @irdl_attr_definition

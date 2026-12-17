@@ -172,6 +172,7 @@ target_sources(runner_tests_rsdecomp_runtime PRIVATE
     Test_RSDecompNormalForms.cpp
     Test_RSDecompNormSolver.cpp
     Test_RSDecomp.cpp
+    Test_CatalyticSynth.cpp
 )
 target_link_libraries(runner_tests_rsdecomp_runtime PRIVATE
     Catch2WithMain
