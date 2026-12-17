@@ -12,25 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Prepare dummy arguments and pack decomposition-rule operands.
+"""Prepare abstract arguments and pack decomposition-rule operands.
 
 Argument order matches the operation's parameter and wire operands. Hybrid argument
 specifications rebuild nested values from those operands inside the rule trace.
 """
 
-import itertools
 from dataclasses import dataclass
 from enum import Enum, auto
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pennylane2 as qp
 from jax import Array
+from pennylane2.core.operator import abstractify
+from pennylane2.typing import AbstractArray, AbstractWires
 from pennylane2.wires import Wires
 
 from catalyst.decomposition.graph_op_id import CTRL_WORK_WIRES
-from catalyst.decomposition.type_utils import get_dummy_values_for_dynamic_shape
+from catalyst.decomposition.type_utils import abstract_array_from_mlir_str
 from catalyst.utils.exceptions import CompileError
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -38,7 +38,7 @@ Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 @dataclass(kw_only=True)
 class RuleTraceInputs:
-    """Dummy arguments and operand layout shared by a target's prepared rules.
+    """Abstract arguments and operand layout shared by a target's prepared rules.
 
     :func:`rule_call_operands` describes these inputs as positional and named parameters,
     numeric hybrid leaves, one grouped base-wire operand, then optional control wires and values.
@@ -47,23 +47,23 @@ class RuleTraceInputs:
     or both be ``None``.
 
     Attributes:
-        call_args: Positional dummy arguments used to trace custom-operation rules.
-        call_kwargs: Named dummy parameters and wires used to trace general rules.
+        call_args: Positional parameter specifications used to trace custom-operation rules.
+        call_kwargs: Named parameter specifications and wire counts used to trace general rules.
         kwarg_names: Stable parameter-first, wire-second ordering for flattened keyword operands.
         wire_lens: Qubit argument lengths, in operand order, used to split the grouped wire
             operand.
-        ctrl_wires: Optional dummy control-wire tensor for a controlled target.
-        ctrl_values: Optional dummy control-value tensor for a controlled target.
+        ctrl_wires: Optional control-wire operand specification for a controlled target.
+        ctrl_values: Optional control-value operand specification for a controlled target.
         hybrid_leaves: Numeric hybrid leaves passed as rule operands instead of being closed over.
     """
 
-    call_args: tuple[Array | np.float64, ...]
-    call_kwargs: dict[str, Array]
+    call_args: tuple[AbstractArray, ...]
+    call_kwargs: dict[str, AbstractArray | AbstractWires]
     kwarg_names: list[str]
     wire_lens: dict[str, int]
-    ctrl_wires: Array | None = None
-    ctrl_values: Array | None = None
-    hybrid_leaves: tuple[Array, ...] = ()
+    ctrl_wires: AbstractArray | None = None
+    ctrl_values: AbstractArray | None = None
+    hybrid_leaves: tuple[AbstractArray, ...] = ()
 
 
 def build_base_op(op_cls, kwargs, is_custom_op):
@@ -81,7 +81,7 @@ def build_base_op(op_cls, kwargs, is_custom_op):
     Returns:
         Operator: the base operator, built without binding its primitive
     """
-    args, kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
+    args, kwargs = prepare_rule_arguments(kwargs, is_custom_op)
     with qp.capture.pause():
         return op_cls(*args, **kwargs)
 
@@ -141,7 +141,7 @@ class HybridLeafSource(Enum):
     """Where a reconstructed hybrid argument gets each leaf."""
 
     ORDINARY_PARAMETER = auto()
-    OPERATOR_PARAMETER = auto()
+    FORWARDED_PARAMETER = auto()
     WIRE = auto()
     STATIC = auto()
 
@@ -155,15 +155,15 @@ class HybridArgumentSpec:
     original_leaves: list
     leaf_sources: list[HybridLeafSource]
 
-    def rebuild(self, ordinary_parameters, operator_parameters, wires):
+    def rebuild(self, ordinary_parameters, forwarded_parameters, wires):
         """Replace abstract leaves with the rule's parameter and wire inputs."""
         reconstructed_leaves = []
         wire_offset = 0
         for leaf, source in zip(self.original_leaves, self.leaf_sources, strict=True):
             if source == HybridLeafSource.ORDINARY_PARAMETER:
                 reconstructed_leaves.append(next(ordinary_parameters))
-            elif source == HybridLeafSource.OPERATOR_PARAMETER:
-                reconstructed_leaves.append(next(operator_parameters))
+            elif source == HybridLeafSource.FORWARDED_PARAMETER:
+                reconstructed_leaves.append(next(forwarded_parameters))
             elif source == HybridLeafSource.WIRE:
                 wire_slice = wires[wire_offset : wire_offset + len(leaf)]
                 reconstructed_leaves.append(Wires(wire_slice))
@@ -177,25 +177,25 @@ class HybridArgumentSpec:
 
 
 def _is_wire_leaf(value):
-    return isinstance(value, (Wires, qp.typing.AbstractWires))
+    return isinstance(value, (Wires, AbstractWires))
 
 
 def flatten_hybrid_args(extra_data) -> tuple:
     """Record how to rebuild hybrid arguments from a decomposition rule's inputs.
 
     Track each argument's parameters, wires, and fixed values so nested operators can be
-    rebuilt with the supplied inputs. Create dummy numeric arrays for tracing; dummy wires
-    are created separately by ``prepare_dynamic_op_kwargs``.
+    rebuilt with the supplied inputs. Numeric inputs are described by abstract arrays;
+    wire counts are prepared separately by ``prepare_dynamic_op_kwargs``.
 
     Args:
         extra_data (dict): Hybrid arguments with dynamic values already abstractified.
 
     Returns:
-        tuple: Reconstruction specs, dummy numeric arrays, and fully static arguments.
-        Ordinary parameters come before nested-operator parameters in the dummy arrays.
+        tuple: Reconstruction specs, abstract numeric arrays, and fully static arguments.
+        Ordinary parameters come before nested-operator parameters in the abstract arrays.
 
     Example:
-        Here, ``dummies`` contains the data array followed by the RX angle. The RX wire
+        Here, ``parameters`` contains the data specification followed by the RX angle. The RX wire
         is recorded in ``specs`` and supplied separately when rebuilding the operator.
 
         >>> extra_data = {
@@ -203,20 +203,20 @@ def flatten_hybrid_args(extra_data) -> tuple:
         ...     "data": qp.typing.Float[2],
         ...     "label": "rotation",
         ... }
-        >>> specs, dummies, static = flatten_hybrid_args(extra_data)
+        >>> specs, parameters, static = flatten_hybrid_args(extra_data)
         >>> {spec.name: [source.name for source in spec.leaf_sources] for spec in specs}
-        {'unitary': ['OPERATOR_PARAMETER', 'WIRE'], 'data': ['ORDINARY_PARAMETER']}
-        >>> [dummy.shape for dummy in dummies]
+        {'unitary': ['FORWARDED_PARAMETER', 'WIRE'], 'data': ['ORDINARY_PARAMETER']}
+        >>> [parameter.shape for parameter in parameters]
         [(2,), ()]
         >>> static
         {'label': 'rotation'}
     """
     argument_specs = []
-    ordinary_parameter_dummies = []
-    operator_parameter_dummies = []
+    ordinary_parameters = []
+    forwarded_parameters = []
     static_arguments = {}
 
-    numeric_types = (np.ndarray, np.generic, jnp.ndarray, qp.typing.AbstractArray)
+    numeric_types = (np.ndarray, np.generic, Array, AbstractArray)
 
     for argument_name, argument in extra_data.items():
         # Keep the complete structure so we can rebuild the argument.
@@ -235,13 +235,13 @@ def flatten_hybrid_args(extra_data) -> tuple:
 
             for leaf in part_leaves:
                 if isinstance(leaf, numeric_types):
-                    dummy_parameter = jnp.zeros(leaf.shape, dtype=leaf.dtype)
+                    parameter = abstractify(leaf)
                     if is_operator:
-                        source = HybridLeafSource.OPERATOR_PARAMETER
-                        operator_parameter_dummies.append(dummy_parameter)
+                        source = HybridLeafSource.FORWARDED_PARAMETER
+                        forwarded_parameters.append(parameter)
                     else:
                         source = HybridLeafSource.ORDINARY_PARAMETER
-                        ordinary_parameter_dummies.append(dummy_parameter)
+                        ordinary_parameters.append(parameter)
                 elif _is_wire_leaf(leaf):
                     source = HybridLeafSource.WIRE
                 else:
@@ -261,12 +261,12 @@ def flatten_hybrid_args(extra_data) -> tuple:
         else:
             static_arguments[argument_name] = argument
 
-    # Match gate lowering: ordinary parameters precede operator parameters.
-    dummy_parameters = ordinary_parameter_dummies + operator_parameter_dummies
-    return argument_specs, dummy_parameters, static_arguments
+    # Match gate lowering: ordinary parameters precede forwarded parameters.
+    parameters = ordinary_parameters + forwarded_parameters
+    return argument_specs, parameters, static_arguments
 
 
-def rule_call_operands(trace_inputs: RuleTraceInputs) -> list[jax.ShapeDtypeStruct]:
+def rule_call_operands(trace_inputs: RuleTraceInputs) -> list[AbstractArray]:
     """Describe the shape and dtype of each positional operand used to trace a rule.
 
     The order is positional parameters, named parameters, numeric hybrid leaves, one grouped
@@ -280,21 +280,15 @@ def rule_call_operands(trace_inputs: RuleTraceInputs) -> list[jax.ShapeDtypeStru
     keyword arguments alphabetically.
 
     Args:
-        trace_inputs (RuleTraceInputs): the rule's dummy arguments and operand layout
+        trace_inputs (RuleTraceInputs): the rule's abstract arguments and operand layout
 
     Returns:
         list: operand descriptors in the layout consumed by :func:`unpack_rule_operands`
     """
     param_names = [name for name in trace_inputs.kwarg_names if name not in trace_inputs.wire_lens]
     wire_arrays = [trace_inputs.call_kwargs[name] for name in trace_inputs.wire_lens]
-    wire_dtype = (
-        jnp.result_type(*wire_arrays)
-        if wire_arrays
-        else jax.dtypes.canonicalize_dtype(np.dtype(int))
-    )
-    grouped_wires = jax.ShapeDtypeStruct(
-        (sum(array.shape[0] for array in wire_arrays),), wire_dtype
-    )
+    wire_dtype = jax.dtypes.canonicalize_dtype(np.int64)
+    grouped_wires = AbstractArray((sum(array.shape[0] for array in wire_arrays),), wire_dtype)
     operands = [
         *trace_inputs.call_args,
         *(trace_inputs.call_kwargs[name] for name in param_names),
@@ -305,7 +299,7 @@ def rule_call_operands(trace_inputs: RuleTraceInputs) -> list[jax.ShapeDtypeStru
         operands.append(trace_inputs.ctrl_wires)
     if trace_inputs.ctrl_values is not None:
         operands.append(trace_inputs.ctrl_values)
-    return [jax.ShapeDtypeStruct(operand.shape, operand.dtype) for operand in operands]
+    return abstractify(operands)
 
 
 def unpack_rule_operands(
@@ -348,13 +342,13 @@ def unpack_rule_operands(
     num_ordinary_parameters = sum(
         spec.leaf_sources.count(HybridLeafSource.ORDINARY_PARAMETER) for spec in hybrid_specs
     )
-    num_operator_parameters = sum(
-        spec.leaf_sources.count(HybridLeafSource.OPERATOR_PARAMETER) for spec in hybrid_specs
+    num_forwarded_parameters = sum(
+        spec.leaf_sources.count(HybridLeafSource.FORWARDED_PARAMETER) for spec in hybrid_specs
     )
     ordinary_parameters = iter(operands[idx : idx + num_ordinary_parameters])
     idx += num_ordinary_parameters
-    operator_parameters = iter(operands[idx : idx + num_operator_parameters])
-    idx += num_operator_parameters
+    forwarded_parameters = iter(operands[idx : idx + num_forwarded_parameters])
+    idx += num_forwarded_parameters
 
     grouped_wires = operands[idx]
     idx += 1
@@ -365,7 +359,7 @@ def unpack_rule_operands(
 
     for spec in hybrid_specs:
         named[spec.name] = spec.rebuild(
-            ordinary_parameters, operator_parameters, wires=named.get(spec.name, ())
+            ordinary_parameters, forwarded_parameters, wires=named.get(spec.name, ())
         )
 
     work_wires = named.pop(CTRL_WORK_WIRES, None)
@@ -378,13 +372,13 @@ def unpack_rule_operands(
     return params, named, ctrl_wires, ctrl_values, work_wires
 
 
-def prepare_dummy_rule_arguments(kwargs, is_custom_op: bool):
-    """Prepare dummy positional and keyword arguments for a rule or resource function.
+def prepare_rule_arguments(kwargs, is_custom_op: bool):
+    """Prepare positional and keyword arguments for a rule or resource function.
 
     Custom-op dynamic params are keyed positionally ("0", "1", ...) but the rule callables expect
     them by their real argnames, so they are passed positionally with only "wires" kept as keyword.
-    Custom-op params are always scalar f64, so scalar ``0.0`` dummies are used (a shape-(1,) array
-    would instead lower the gate through the general ``qref.operator`` path rather than ``qref.custom``).
+    Custom-op params are always scalar f64, so scalar specifications are used. A shape-(1,) array
+    would lower the gate through the general ``qref.operator`` path rather than ``qref.custom``.
 
     Args:
         kwargs (dict): the prepared rule kwargs
@@ -395,37 +389,27 @@ def prepare_dummy_rule_arguments(kwargs, is_custom_op: bool):
         dict: the keyword arguments to call the rule with
     """
     if is_custom_op:
-        # stand-in values with shape & dtype information
-        args = tuple(np.float64(0.0) for key in kwargs if key != "wires")
+        args = tuple(AbstractArray((), np.float64) for key in kwargs if key != "wires")
         return args, {"wires": kwargs["wires"]}
     return (), kwargs
 
 
-def prepare_dynamic_op_kwargs(dynamic_shape, wire_lens) -> dict[str, Array]:
-    """Build the dummy arguments an operator's decomposition rules are called with.
+def prepare_dynamic_op_kwargs(
+    dynamic_shape: dict[str, list[str]], wire_lens: dict[str, int]
+) -> dict[str, AbstractArray | AbstractWires]:
+    """Describe the parameters and wire counts used to prepare an operator's decomposition rules.
 
     Args:
-        dynamic_shape (dict): dynamic argument names to their MLIR types
+        dynamic_shape (dict): dynamic argument names to singleton lists of MLIR type strings
         wire_lens (dict): wire argument names to their lengths
 
     Returns:
-        dict: argument names to dummy values
+        dict: argument names to abstract arrays and wire counts
     """
     kwargs = {}
 
-    # NOTE: Run an accumulator to generate unique negative wire labels.
-    # Otherwise, operators with control and target wires as their arguments
-    # will receive overlapping wires.
-    wire_counter = itertools.count(-1, -1)
     for wire_name, wire_len in wire_lens.items():
-        kwargs[wire_name] = jnp.array([next(wire_counter) for _ in range(wire_len)], dtype=int)
-    for arg_name, arg_shape in dynamic_shape.items():
-        kwargs[arg_name] = get_dummy_values_for_dynamic_shape(arg_shape)
+        kwargs[wire_name] = AbstractWires(wire_len)
+    for arg_name, (mlir_str,) in dynamic_shape.items():
+        kwargs[arg_name] = abstract_array_from_mlir_str(mlir_str)
     return kwargs
-
-
-def _dummy_work_wires(offset, num_work_wires):
-    """Return the control work-wire operand trailing ``offset`` rule wires, or None without any."""
-    if not num_work_wires:
-        return None
-    return jnp.array(range(offset, offset + num_work_wires), dtype=int)

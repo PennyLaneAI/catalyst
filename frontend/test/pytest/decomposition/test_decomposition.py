@@ -51,7 +51,7 @@ from pennylane2.decomposition import (
 )
 from pennylane2.ops.op_math.adjoint2 import Adjoint2
 from pennylane2.ops.op_math.controlled2 import ControlledOp2
-from pennylane2.typing import Bool, Complex, Float, Int, Wire
+from pennylane2.typing import AbstractArray, AbstractWires, Bool, Complex, Float, Int, Wire
 from pennylane2.wires import Wires
 
 from catalyst import qjit
@@ -76,6 +76,7 @@ from catalyst.decomposition.rule_arguments import (
     flatten_hybrid_args,
     ordered_kwarg_names,
     prepare_dynamic_op_kwargs,
+    prepare_rule_arguments,
     rule_call_operands,
     symbolic_arguments,
     unpack_rule_operands,
@@ -92,9 +93,8 @@ from catalyst.decomposition.rule_preparation import (
 )
 from catalyst.decomposition.type_utils import (
     SerializedGraphOpID,
+    abstract_array_from_mlir_str,
     convert_item_to_mlir_type,
-    get_dummy_values_for_dynamic_shape,
-    replace_wires_with_placeholder_wires,
 )
 from catalyst.passes import graph_decomposition
 from catalyst.utils.exceptions import CompileError
@@ -155,12 +155,12 @@ class TestGenericUtilities:
         operands = rule_call_operands(trace_inputs)
 
         assert operands == [
-            jax.ShapeDtypeStruct((), jnp.float64),
-            jax.ShapeDtypeStruct((2,), jnp.float32),
-            jax.ShapeDtypeStruct((), jnp.complex64),
-            jax.ShapeDtypeStruct((5,), jnp.int64),
-            jax.ShapeDtypeStruct((2,), jnp.int64),
-            jax.ShapeDtypeStruct((2,), jnp.bool_),
+            AbstractArray((), jnp.float64),
+            AbstractArray((2,), jnp.float32),
+            AbstractArray((), jnp.complex64),
+            AbstractArray((5,), jnp.int64),
+            AbstractArray((2,), jnp.int64),
+            AbstractArray((2,), jnp.bool_),
         ]
 
     def test_rule_call_operands_preserves_hybrid_leaf_order(self):
@@ -178,30 +178,30 @@ class TestGenericUtilities:
         operands = rule_call_operands(trace_inputs)
 
         assert operands == [
-            jax.ShapeDtypeStruct((), jnp.float64),
-            jax.ShapeDtypeStruct((2,), jnp.float64),
-            jax.ShapeDtypeStruct((2, 2), jnp.float64),
-            jax.ShapeDtypeStruct((2,), jnp.int64),
-            jax.ShapeDtypeStruct((1,), jnp.int64),
-            jax.ShapeDtypeStruct((1,), jnp.bool_),
+            AbstractArray((), jnp.float64),
+            AbstractArray((2,), jnp.float64),
+            AbstractArray((2, 2), jnp.float64),
+            AbstractArray((2,), jnp.int64),
+            AbstractArray((1,), jnp.int64),
+            AbstractArray((1,), jnp.bool_),
         ]
 
     @pytest.mark.parametrize("x64", [False, True])
-    def test_rule_call_operands_promotes_wire_dtype(self, x64):
-        """Grouped wire descriptors preserve concatenation's integer promotion."""
+    def test_rule_call_operands_canonicalizes_wire_dtype(self, x64):
+        """Grouped wire descriptors respect JAX's integer precision setting."""
         with jax.experimental.enable_x64(x64):
             trace_inputs = RuleTraceInputs(
                 call_args=(),
                 call_kwargs={
-                    "wires": jnp.array([0, 1], dtype=jnp.int16),
-                    "work_wires": jnp.array([2], dtype=int),
+                    "wires": AbstractWires(2),
+                    "work_wires": AbstractWires(1),
                 },
                 kwarg_names=["wires", "work_wires"],
                 wire_lens={"wires": 2, "work_wires": 1},
             )
 
             assert rule_call_operands(trace_inputs) == [
-                jax.ShapeDtypeStruct((3,), jnp.int64 if x64 else jnp.int32)
+                AbstractArray((3,), jnp.int64 if x64 else jnp.int32)
             ]
 
     @pytest.mark.parametrize("x64", [False, True])
@@ -217,8 +217,8 @@ class TestGenericUtilities:
         with jax.experimental.enable_x64(x64):
             operands = rule_call_operands(trace_inputs)
             assert operands == [
-                jax.ShapeDtypeStruct((), np.float64),
-                jax.ShapeDtypeStruct((0,), jnp.int64 if x64 else jnp.int32),
+                AbstractArray((), np.float64),
+                AbstractArray((0,), jnp.int64 if x64 else jnp.int32),
             ]
 
             args, kwargs, ctrl_wires, ctrl_values, work_wires = unpack_rule_operands(
@@ -280,9 +280,9 @@ class TestGenericUtilities:
             )
         )
         assert operands == [
-            jax.ShapeDtypeStruct((2,), jnp.int64),
-            jax.ShapeDtypeStruct((2,), jnp.int64),
-            jax.ShapeDtypeStruct((2,), jnp.bool_),
+            AbstractArray((2,), jnp.int64),
+            AbstractArray((2,), jnp.int64),
+            AbstractArray((2,), jnp.bool_),
         ]
 
         @jax.jit
@@ -338,6 +338,7 @@ class TestGenericUtilities:
         }
         specs, dummies, closed = flatten_hybrid_args(extra)
         assert not closed
+        assert all(isinstance(value, AbstractArray) for value in dummies)
         assert [dummy.shape for dummy in dummies] == [(2,), (), ()]
         _, kwargs, _, _, _ = unpack_rule_operands(
             (jnp.array([4.0, 5.0]), jnp.array(0.7), jnp.array(-0.2), jnp.array([3, 1])),
@@ -363,6 +364,7 @@ class TestGenericUtilities:
         }
         specs, dummies, closed = flatten_hybrid_args(extra)
         assert closed == {"static": ("unchanged", 7)}
+        assert all(isinstance(value, AbstractArray) for value in dummies)
         assert len(dummies) == 1
         assert dummies[0].shape == ()
 
@@ -379,34 +381,38 @@ class TestGenericUtilities:
             assert qp.math.allclose(kwargs["mixed"]["angle"], angle, rtol=1e-7, atol=0)
             assert list(kwargs["mixed"]["wires"]) == wires
 
-    def test_probe_wires_dont_overlap(self):
-        """Test that the helper for generating probe arguments doesnt create
-        overlapping wires.
-
-        NOTE: Regression test for the accumulator change made in #3225.
-        """
-
-        kwargs = prepare_dynamic_op_kwargs({}, wire_lens={"target": 3, "control": 2})
-        assert len(kwargs["target"]) == 3
-        assert len(kwargs["control"]) == 2
-
-        combined_wires = np.concatenate(
-            [np.asarray(kwargs["target"]), np.asarray(kwargs["control"])]
+    def test_prepared_arguments_are_abstract(self):
+        """Preparation describes parameters and wire counts without allocating dummy arrays."""
+        kwargs = prepare_dynamic_op_kwargs(
+            {"theta": ["tensor<f64>"], "matrix": ["tensor<2x3xcomplex<f64>>"]},
+            wire_lens={"target": 3, "control": 2},
         )
-        # Assert they are all negative and unique
-        assert np.all(combined_wires < 0)
-        assert len(np.unique(combined_wires)) == 5
+        assert isinstance(kwargs["target"], AbstractWires)
+        assert isinstance(kwargs["control"], AbstractWires)
+        assert isinstance(kwargs["theta"], AbstractArray)
+        assert isinstance(kwargs["matrix"], AbstractArray)
+        assert kwargs == {
+            "target": Wire[3],
+            "control": Wire[2],
+            "theta": Float,
+            "matrix": Complex[2, 3],
+        }
 
-    def test_wires_replacement_doesnt_create_overlapping_wire_labels(self):
-        """Test that the helper does not create overlapping wire labels which create
-        validation failures when the operator is unflattened.
+    @pytest.mark.parametrize("is_custom_op", [False, True])
+    def test_rule_arguments_preserve_abstract_parameters(self, is_custom_op):
+        """Custom parameters are scalar f64 specifications; general parameters stay named."""
+        name = "0" if is_custom_op else "theta"
+        prepared = prepare_dynamic_op_kwargs({name: ["f64"]}, {"wires": 2})
 
-        NOTE: Regression test for the accumulator change made in #3214.
-        """
+        args, kwargs = prepare_rule_arguments(prepared, is_custom_op)
 
-        op = qp.ctrl(qp.S(Wire[1]), Wire[1])
-        new_op = replace_wires_with_placeholder_wires(op)
-        assert new_op == qp.ctrl(qp.S(-2), -1)
+        assert kwargs["wires"] == Wire[2]
+        if is_custom_op:
+            assert args == (AbstractArray((), np.float64),)
+            assert list(kwargs) == ["wires"]
+        else:
+            assert args == ()
+            assert kwargs["theta"] == AbstractArray((), np.float64)
 
     def test_build_graph_op_id(self):
         """The shared builder canonicalizes every frontend identity component."""
@@ -536,68 +542,66 @@ class TestGenericUtilities:
         assert modifiers.wrap_id(build_graph_op_id(*components)) == expected
         assert build_graph_op_id(*components, modifiers=modifiers) == expected
 
-    def test_wires_replacement_doesnt_mutate_operator(self):
-        """Test that the wires replacement helper does not mutate the incoming operator."""
-
-        original_wires = qp.wires.Wires([0])
-        op = qp.RX(0.5, original_wires)
-        original_op_wires = op.wires
-
-        # NOTE: PennyLane re-wraps wire arguments on construction, so the stored wires are
-        # a different object than original wires.
-        original_wire_arg = op.arguments["wires"]
-
-        new_op = replace_wires_with_placeholder_wires(op)
-
-        # Check that the new op received the placeholder wires
-        assert new_op.wires == qp.wires.Wires([-1])
-        assert new_op is not op
-
-        # Check original operator is not mutated
-        assert op.wires == original_wires
-        assert op.wires is original_op_wires
-        assert op.arguments["wires"] is original_wire_arg
-
     @pytest.mark.parametrize(
-        "input, dtype, shape",
+        "mlir_str, dtype, shape",
         [
-            # python-type scalar tests
-            (int, "int64", ()),
-            (float, "float64", ()),
-            (jnp.dtype("int32"), "int32", ()),
-            (bool, "bool", ()),
-            (complex, "complex128", ()),
-            # mlir-type scalar tests
             ("i1", "bool", ()),
+            ("i8", "int8", ()),
+            ("i16", "int16", ()),
             ("i32", "int32", ()),
+            ("i64", "int64", ()),
+            ("f16", "float16", ()),
+            ("f32", "float32", ()),
             ("f64", "float64", ()),
             ("complex<f64>", "complex128", ()),
             ("complex<f32>", "complex64", ()),
-            (["f64"], "float64", ()),
-            # mlir-type tensor tests
             ("tensor<i1>", "bool", ()),
+            ("tensor<f64>", "float64", ()),
+            ("tensor<0xf32>", "float32", (0,)),
             ("tensor<1xi1>", "bool", (1,)),
             ("tensor<2xi64>", "int64", (2,)),
             ("tensor<3x4xf64>", "float64", (3, 4)),
             ("tensor<3x4xcomplex<f64>>", "complex128", (3, 4)),
-            # python-type shaped tests
-            (bool, "bool", ()),
-            ([float, float], "float64", (2,)),
-            ([int], "int64", (1,)),
-            (ShapedArray((4,), "int32"), "int32", (4,)),
-            # mlir-type shaped tests
-            ("i32", "int32", ()),
-            (["f64", "f64"], "float64", (2,)),
-            (["i1", "i1", "i1"], "bool", (3,)),
-            ([["f64", "f64"], ["f64", "f64"]], "float64", (2, 2)),
-            (["tensor<3x4xcomplex<f64>>"], "complex128", (3, 4)),
+            ("tensor<2x3x4xcomplex<f32>>", "complex64", (2, 3, 4)),
         ],
     )
-    def test_get_dummy_values_types(self, input, dtype, shape):
-        """Test that get_dummy_values_for_container handles MLIR and Python types correctly."""
-        result = get_dummy_values_for_dynamic_shape(input)
+    def test_abstract_array_from_mlir_str(self, mlir_str, dtype, shape):
+        """MLIR scalar and tensor strings retain their shape and dtype as abstract arrays."""
+        result = abstract_array_from_mlir_str(mlir_str)
+        assert isinstance(result, AbstractArray)
         assert result.dtype == dtype
         assert result.shape == shape
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            int,
+            np.dtype("float64"),
+            Float,
+            ShapedArray((), float),
+            np.array([1.0]),
+            ["f64"],
+            ("f64",),
+        ],
+    )
+    def test_abstract_array_from_mlir_str_rejects_non_strings(self, value):
+        """Python types, array objects, and containers must not be parsed as MLIR strings."""
+        with pytest.raises(TypeError, match="Expected an MLIR type string"):
+            abstract_array_from_mlir_str(value)
+
+    @pytest.mark.parametrize(
+        "mlir_str", ["float64", "tensor<2xf64", "tensor<2xf64>extra", "tensor<?xf64>"]
+    )
+    def test_abstract_array_from_mlir_str_rejects_unsupported_types(self, mlir_str):
+        """Malformed strings and unsupported dynamic shapes fail explicitly."""
+        with pytest.raises(ValueError, match="Unsupported MLIR array type"):
+            abstract_array_from_mlir_str(mlir_str)
+
+    @pytest.mark.parametrize("types", [[], ["f64", "f64"]])
+    def test_prepared_arguments_require_one_mlir_type(self, types):
+        """Each dynamic argument has one complete type rather than an expanded element list."""
+        with pytest.raises(ValueError):
+            prepare_dynamic_op_kwargs({"theta": types}, {})
 
     @pytest.mark.parametrize(
         "item, is_special_lowering, mlir_type",
@@ -904,7 +908,7 @@ class TestGenericUtilities:
 
     def test_collect_resources_preserves_change_op_basis(self):
         """Resources retain the captured basis-change node when collected outside capture."""
-        kwargs = prepare_dynamic_op_kwargs({"0": ShapedArray((), float)}, {"wires": 1})
+        kwargs = prepare_dynamic_op_kwargs({"0": ["f64"]}, {"wires": 1})
 
         with qp.capture.toggle_ctx(False):
             collected_rules = collect_resources_for_op("RZ", kwargs, is_custom_op=True)
@@ -3535,7 +3539,7 @@ class TestCustomRuleApplication:
             qp.pow(qp.X(0), 0.5)
             return qp.expval(qp.Z(0))
 
-        assert circuit() == pytest.approx(0.0)
+        assert qp.math.allclose(circuit(), 0.0, rtol=0, atol=1e-12)
 
     def test_on_demand_decomposition_preserves_tuple_static_data(self):
         """On-demand decomposition deserializes MLIR ArrayAttr static_data as tuples so operators
