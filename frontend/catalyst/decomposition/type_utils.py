@@ -17,11 +17,10 @@
 import re
 from typing import NewType, TypedDict
 
-import jax.numpy as jnp
 import numpy as np
 from jax._src.interpreters.mlir import dtype_to_ir_type
 from jax._src.lib.mlir import ir
-from jax.core import ShapedArray
+from pennylane2.typing import AbstractArray
 
 from catalyst.jax_extras.lowering import mlir_build_context
 
@@ -46,16 +45,16 @@ class _RuleBuilderArgs(TypedDict):
 
 
 _MLIR_DTYPES_TO_PY_DTYPES = {
-    "i1": jnp.bool_,
-    "i8": jnp.int8,
-    "i16": jnp.int16,
-    "i32": jnp.int32,
-    "i64": jnp.int64,
-    "f16": jnp.float16,
-    "f32": jnp.float32,
-    "f64": jnp.float64,
-    "complex<f32>": jnp.complex64,
-    "complex<f64>": jnp.complex128,
+    "i1": np.bool_,
+    "i8": np.int8,
+    "i16": np.int16,
+    "i32": np.int32,
+    "i64": np.int64,
+    "f16": np.float16,
+    "f32": np.float32,
+    "f64": np.float64,
+    "complex<f32>": np.complex64,
+    "complex<f64>": np.complex128,
 }
 
 
@@ -77,44 +76,22 @@ def convert_item_to_mlir_type(item, is_special_lowering=False):
         return str(ir.RankedTensorType.get(item.shape, element_type))
 
 
-def get_dummy_values_for_dynamic_shape(arg):
-    """Given a container of python or MLIR types, replace the types with corresponding dummy values.
+def abstract_array_from_mlir_str(mlir_str: str) -> AbstractArray:
+    """Parse a scalar or statically shaped ranked tensor MLIR type string.
 
-    The types are expected to be formatted for ``GraphOpId``s. Lists/Tuples must contain homogeneous
-    data types (this is true for any operator).
+    Raises:
+        TypeError: if the input is not a string.
+        ValueError: if the string is not a supported MLIR array type.
     """
-    match arg:
-        case str():
-            if arg.startswith("tensor"):
-                # Captures the optional dimensions (e.g., '2x2x') in group 1, and the
-                # element type in group 2
-                match = re.match(r"^tensor<((?:\d+x)*)(.*)>$", arg)
-                dim_str, dtype = match.groups()
-                ranks = tuple(int(d) for d in dim_str.split("x") if d)
-                return jnp.zeros(ranks, dtype=_MLIR_DTYPES_TO_PY_DTYPES[dtype])
-            else:
-                return jnp.zeros((), dtype=_MLIR_DTYPES_TO_PY_DTYPES[arg])
-        case list() | tuple():
-            if len(arg) == 1 and isinstance(arg[0], str):
-                return get_dummy_values_for_dynamic_shape(arg[0])
-            if all(isinstance(e, str) for e in arg) and arg[0].startswith("tensor"):
-                # if arg is something like [tensor<...>], i.e. a single tensor but carrying the
-                # layer of brackets from StringMap<Vector<Type>>, np str parsing fails to realize
-                # the actual tensor shape, and we need to do it manually
-                assert len(arg) == 1, "cannot create a tensor of tensors"
-                return get_dummy_values_for_dynamic_shape(arg[0])
-            else:
-                dtype = get_dummy_values_for_dynamic_shape(arg[0]).dtype
-                # NOTE: numpy is required since jax won't create an array of strings
-                return jnp.zeros(np.array(arg, str).shape, dtype)
-        case ShapedArray():
-            # Use the full shape as arg.shape[0] raised IndexError for rank-0 avals
-            # and silently truncated anything of rank > 1 to its leading axis.
-            return jnp.zeros(arg.shape, dtype=arg.dtype)
-        case type() | jnp.dtype():
-            try:
-                return jnp.zeros((), jnp.dtype(arg))
-            except TypeError:
-                pass
+    if not isinstance(mlir_str, str):
+        raise TypeError(f"Expected an MLIR type string, got {type(mlir_str).__name__}")
 
-    raise TypeError(f"Unexpected type in container when creating dummy values: {type(arg)}")
+    shape = ()
+    dtype = mlir_str
+    if match := re.fullmatch(r"tensor<((?:\d+x)*)(.*)>", mlir_str):
+        dimensions, dtype = match.groups()
+        shape = tuple(int(dimension) for dimension in dimensions.split("x") if dimension)
+
+    if dtype not in _MLIR_DTYPES_TO_PY_DTYPES:
+        raise ValueError(f"Unsupported MLIR array type: {mlir_str!r}")
+    return AbstractArray(shape, _MLIR_DTYPES_TO_PY_DTYPES[dtype])
