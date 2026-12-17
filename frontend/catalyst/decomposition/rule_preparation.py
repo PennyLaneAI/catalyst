@@ -547,11 +547,9 @@ def build_registered_decomp_target_spec(
     static_and_extra = static_data | extra_data
     wire_lens = dict(sorted(wire_lens.items()))
     kwargs = prepare_dynamic_op_kwargs(dynamic_shape, wire_lens)
-    n_base_wires = sum(wire_lens.values())
     kind = "adjoint" if modifiers.adjoint else "control"
     controls = modifiers.without_adjoint()
     wrap_control = modifiers.adjoint and controls.is_controlled
-    n_wires = n_base_wires + controls.control_count
     signature_wire_lens = (
         {**wire_lens, CTRL_WORK_WIRES: controls.num_work_wires}
         if controls.num_work_wires
@@ -561,8 +559,8 @@ def build_registered_decomp_target_spec(
     # A kind="control" rule takes the control and work wires as its own arguments; a wrap_control
     # adjoint rule instead has the control applied around its body so it is probed without them.
     is_control = kind == "control"
-    collect_ctrl_wires = range(n_base_wires, n_wires) if is_control else ()
-    collect_ctrl_values = [True] * len(collect_ctrl_wires)
+    collect_ctrl_wires = AbstractWires(controls.control_count if is_control else 0)
+    collect_ctrl_values = AbstractArray((len(collect_ctrl_wires),), bool)
     collected_rules, probe_args = collect_symbolic_resources(
         op_cls,
         op_name,
@@ -571,7 +569,7 @@ def build_registered_decomp_target_spec(
         kind=kind,
         ctrl_wires=collect_ctrl_wires,
         ctrl_values=collect_ctrl_values,
-        work_wires=range(n_wires, n_wires + controls.num_work_wires) if is_control else (),
+        work_wires=AbstractWires(controls.num_work_wires if is_control else 0),
         work_wire_type=controls.work_wire_type,
     )
     if not collected_rules:

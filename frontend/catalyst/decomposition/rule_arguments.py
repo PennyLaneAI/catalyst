@@ -92,9 +92,7 @@ def symbolic_arguments(
     """Return the arguments a rule registered against a symbolic operator expects.
 
     PennyLane calls such a rule with the symbolic operator's own ``arguments``: ``base`` alone for
-    an adjoint, and the five entries below for a controlled operator. Control values are plain
-    Python booleans so that a rule wrapped in ``flip_zero_control`` statically resolves to no ``X``
-    flips, matching the all-ones ``ctrlvals`` a ``<n>C(...)`` graphOpId denotes.
+    an adjoint, and the five entries below for a controlled operator.
 
     Args:
         base_op (Operator): the base operator the rule acts on
