@@ -1501,6 +1501,11 @@
 
 <h3>Bug fixes 🐛</h3>
 
+* Catalyst now warns and skips a custom `C(op)` decomposition rule if its condition or
+  resource function reads a dynamic value such as `control_values[0]`. Previously, placeholder
+  values could cause Catalyst to select the wrong rule and return incorrect results.
+  [(#3614)](https://github.com/PennyLaneAI/catalyst/pull/3614)
+
 * Decomposition rules registered for a specific operator power, such as `"Pow(PauliX)"` or
   `"Pow(CRX)"`, are now found when compiling, because rules are looked up for the operator
   instance instead of its class. Fractional and negative powers such as `qp.pow(qp.X(0), 0.5)`
