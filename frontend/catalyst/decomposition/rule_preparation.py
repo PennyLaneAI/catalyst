@@ -29,6 +29,7 @@ import pennylane2 as qp
 from pennylane2.core.operator import abstractify
 from pennylane2.decomposition import DecompositionRule
 from pennylane2.decomposition.utils import to_name
+from pennylane2.typing import AbstractArray
 
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.graph_op_id import (
@@ -177,6 +178,23 @@ def _rule_allocates_work_wires(rule, *args, **kwargs) -> bool:
     return rule.get_work_wire_spec(*args, **kwargs).total > 0
 
 
+def _warn_rule_failure(message, error, kwargs):
+    """Make failed control probes visible and identify their dynamic inputs."""
+    if {"base", "control_values"} <= kwargs.keys() and isinstance(error, (IndexError, TypeError)):
+        dynamic = ["control_values"]
+        dynamic.extend(
+            f"base.{name}"
+            for name, value in kwargs["base"].arguments.items()
+            if isinstance(value, AbstractArray)
+        )
+        warnings.warn(
+            f"{message}. Conditions and resources may only depend on static data. "
+            f"Dynamic arguments: {', '.join(dynamic)}."
+        )
+    else:
+        warnings.warn(message, category=RuleLoweringWarning)
+
+
 def _rule_is_compatible(op_name: str, rule: DecompositionRule, *args, **kwargs) -> bool:
     """Return whether a rule applies and passes the work-wire support check.
 
@@ -187,9 +205,10 @@ def _rule_is_compatible(op_name: str, rule: DecompositionRule, *args, **kwargs) 
         if not bool(rule.is_applicable(*args, **kwargs)):
             return False
     except Exception as e:  # pylint: disable=broad-except
-        warnings.warn(
+        _warn_rule_failure(
             f"Excluded the {rule.name} decomposition rule for {op_name}; raised '{e}'",
-            category=RuleLoweringWarning,
+            e,
+            kwargs,
         )
         return False
 
@@ -432,7 +451,6 @@ def collect_symbolic_resources(
     *,
     kind,
     ctrl_wires=(),
-    ctrl_values=(),
     work_wires=(),
     work_wire_type="borrowed",
 ) -> tuple[list[CollectedRule], dict]:
@@ -449,7 +467,6 @@ def collect_symbolic_resources(
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         kind (str): ``"adjoint"`` or ``"control"``
         ctrl_wires: the control wires, for ``kind="control"``
-        ctrl_values: the control values, for ``kind="control"``
         work_wires: the work wires available to the controls, for ``kind="control"``
         work_wire_type (str): the type of those work wires
 
@@ -466,6 +483,7 @@ def collect_symbolic_resources(
     # resources in terms of abstract operators, matching `_get_kwargs` in PennyLane's graph.
     with qp.capture.pause():  # do not bind more primitives from abstract instantiation
         base_op = abstractify(build_base_op(op_cls, kwargs, is_custom_op))
+    ctrl_values = AbstractArray((len(ctrl_wires),), bool)
     probe_args = symbolic_arguments(
         base_op, kind, ctrl_wires, ctrl_values, work_wires, work_wire_type
     )
@@ -492,9 +510,10 @@ def collect_symbolic_resources(
                 )
             )
         except Exception as e:  # pylint: disable=broad-except
-            warnings.warn(
+            _warn_rule_failure(
                 f"Failed to get resources for the {rule.name} decomposition rule: {e}",
-                category=RuleLoweringWarning,
+                e,
+                probe_args,
             )
     return collected_rules, probe_args
 
@@ -570,7 +589,6 @@ def build_registered_decomp_target_spec(
     # adjoint rule instead has the control applied around its body so it is probed without them.
     is_control = kind == "control"
     collect_ctrl_wires = range(n_base_wires, n_wires) if is_control else ()
-    collect_ctrl_values = [True] * len(collect_ctrl_wires)
     collected_rules, probe_args = collect_symbolic_resources(
         op_cls,
         op_name,
@@ -578,7 +596,6 @@ def build_registered_decomp_target_spec(
         is_custom_op,
         kind=kind,
         ctrl_wires=collect_ctrl_wires,
-        ctrl_values=collect_ctrl_values,
         work_wires=range(n_wires, n_wires + controls.num_work_wires) if is_control else (),
         work_wire_type=controls.work_wire_type,
     )

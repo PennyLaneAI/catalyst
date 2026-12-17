@@ -3338,6 +3338,42 @@ class TestApplicabilityFilterOrdering:
         assert self._lowering_warnings(recwarn) == []
         assert collected_rules == []
 
+    def test_dynamic_base_angle_excludes_rule(self):
+        """A comparison with a dynamic base parameter identifies the parameter."""
+
+        @register_condition(lambda base, **_: base.arguments["phi"] > 0)
+        @register_resources({qp.X: 1})
+        def positive_angle(base, **_):
+            qp.X(base.wires)
+
+        with local_decomps():
+            add_decomps("C(RX)", positive_angle)
+            with pytest.warns(UserWarning, match=r"positive_angle.*base\.phi"):
+                rules, _ = collect_symbolic_resources(
+                    qp.RX, "RX", {"phi": 0.2, "wires": [0]}, False, kind="control", ctrl_wires=(1,)
+                )
+        assert all(rule.source_rule is not positive_angle for rule in rules)
+
+    @pytest.mark.parametrize("callback", ["condition", "resources"])
+    def test_dynamic_control_values_exclude_rule(self, callback):
+        """Neither callback may use a control bit to decide rule applicability or cost."""
+
+        def condition(control_values, **_):
+            return callback != "condition" or control_values[0]
+
+        def resources(control_values, **_):
+            return {qp.X: 1 if control_values[0] else 2}
+
+        @register_condition(condition)
+        @register_resources(resources)
+        def dynamic_rule(base, **_):
+            qp.X(base.wires)
+
+        message = "Excluded" if callback == "condition" else "Failed to get resources"
+        with pytest.warns(UserWarning, match=f"{message}.*dynamic_rule.*control_values"):
+            rules, _ = self._collect_symbolic(dynamic_rule, "C(NoParams)", "control", (2,))
+        assert rules == []
+
 
 class TestVerboseSolution:
     """Integration tests for ``graph_decomposition(..., verbose=True)``."""
