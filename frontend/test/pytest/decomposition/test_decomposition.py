@@ -993,7 +993,6 @@ class TestCollectedResources:
                         False,
                         kind=kind,
                         ctrl_wires=(2,) if kind == "control" else (),
-                        ctrl_values=(True,) if kind == "control" else (),
                     )
 
         assert len(recorded) == 1
