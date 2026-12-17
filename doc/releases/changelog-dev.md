@@ -569,6 +569,74 @@
     `CatalystCoprocessorFnInfo` in `TransportABI.h`).
     [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
 
+* Readout error mitigation (REM) is now available via the new :func:`~.mitigate_with_rem`
+  transform, introduced by Haiqu. It protects the circuit from measurement (readout) errors, where the measured bit differs from the real state of the qubit. This is done via classical result post-processing after measurement: two special calibration circuits run on the same device as the user circuit, and their execution results are used to create a confusion matrix for each qubit. The mitigated result is obtained by creating a transition matrix from per-qubit confusion matrices and applying it to the original noisy user circuit result. [(#2985)](https://github.com/PennyLaneAI/catalyst/pull/2985)
+
+  For example, with readout noise channel simulated by `qrack.simulator` device from
+  [PennyLane-Qrack](https://github.com/unitaryfoundation/pennylane-qrack), which flips each measured
+  bit with probability `readout_noise_prob`:
+
+  ```python
+  import numpy as np
+  import pennylane2 as qp
+  from catalyst import qjit, mitigate_with_rem
+
+  dev = qp.device("qrack.simulator", wires=2, readout_noise_prob=0.1)
+
+  @qp.set_shots(1000)
+  @qp.qnode(dev)
+  def circuit(x):
+      qp.RX(x, wires=0)
+      qp.CNOT(wires=[0, 1])
+      return qp.probs()
+
+  def mitigated_circuit(x):
+      return mitigate_with_rem(circuit)(x)
+  ```
+
+  The mitigated probabilities are much closer to the ideal noiseless bell state bitstring distribution:
+
+  ```pycon
+  >>> qjit(circuit)(np.pi / 2)
+  Array([0.41, 0.09, 0.09, 0.41], dtype=float64)
+  >>> qjit(mitigated_circuit)(np.pi / 2)
+  Array([0.5, 0. , 0. , 0.5], dtype=float64)
+  ```
+
+  - The circuit must return a single :func:`~pennylane2.probs`, :func:`~pennylane2.counts` or
+    :func:`~pennylane2.sample` measurement, on all device wires or a subset of them. Observables 
+    are not supported. Mitigated values are floats and may be negative.
+
+  - For :func:`~pennylane2.sample`, the result is a tuple `(bitstrings, counts)` of mitigated counts
+    instead of individual samples. When `2**n` exceeds the number of shots, the linear system is
+    restricted to the sampled bitstrings
+    ([Nation et al.](https://doi.org/10.1103/PRXQuantum.2.040326)), so its size is bounded by the
+    number of shots rather than growing exponentially with the number of qubits. This is an important optimization that allows this mitigation method to scale past the usual >20 qubit bottleneck.
+
+  - The calibration can be run once and reused, as long as the readout noise of the device does
+    not change: `return_calibration_matrices=True` returns the confusion matrices alongside the
+    result, and passing them back through `calibration_matrices` skips the calibration circuits.
+
+    ```python
+    @qjit
+    def calibrate(x):
+        return mitigate_with_rem(circuit, return_calibration_matrices=True)(x)
+
+    @qjit
+    def mitigated_circuit(x, calibration_matrices):
+        return mitigate_with_rem(circuit, calibration_matrices=calibration_matrices)(x)
+
+    probs, calibration_matrices = calibrate(0.5)
+    probs = mitigated_circuit(1.0, calibration_matrices)
+    ```
+
+  - Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~.grad` (with
+    `qjit(capture=False)`), using `diff_method="parameter-shift"` on the QNode.
+
+  In addition, a `mitigation.rem` operation has been added to the Mitigation dialect in the MLIR
+  layer of Catalyst, which the `--lower-mitigation` pass lowers to the calibration circuits and the
+  classical post-processing.
+
 <h3>Improvements 🛠</h3>
 
 * Device plugins can now ship their own runtime libraries without adding them to Catalyst. A
@@ -2209,6 +2277,7 @@ JiaRung Jian,
 Jeffrey Kam,
 Jacob Kitchen,
 Korbinian Kottmann,
+Volodymyr Kuchynskyy,
 Christina Lee,
 Joseph Lee,
 Rylan Malarchick,
