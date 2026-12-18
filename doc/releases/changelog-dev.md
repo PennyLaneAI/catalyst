@@ -571,6 +571,11 @@
 
 <h3>Improvements 🛠</h3>
 
+* With `estimate_decomps=True`, Catalyst collects decomposition rules that declare resources
+  without an implementation, including reachable rules for their declared resources. These
+  resource-only rules are skipped when `estimate_decomps=False`.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * Device plugins can now ship their own runtime libraries without adding them to Catalyst. A
   device declares them with an optional `get_runtime_artifacts` method, and the compiler links them
   into the compiled program. If a runtime library cannot be found when linking, the error now says
