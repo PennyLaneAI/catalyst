@@ -85,6 +85,41 @@ struct TrackingRuntimeFixture : TrackingFiles {
     ~TrackingRuntimeFixture() { __catalyst__rt__finalize(); }
 };
 
+TEST_CASE_METHOD(TrackingRuntimeFixture, "Runtime options complete tracking during finalization",
+                 "[RecordingQuantumDevice]") {
+    auto output = path("native-options.json");
+    RuntimeOptions options{output.c_str()};
+    __catalyst__rt__set_runtime_options(&options);
+    runHadamards(2);
+    REQUIRE_FALSE(std::filesystem::exists(output));
+
+    SECTION("successful execution") {
+        __catalyst__rt__finalize_with_status(true);
+        CHECK_THAT(readFile(output), ContainsSubstring("\"num_gates\": 2"));
+    }
+    SECTION("failed execution") {
+        __catalyst__rt__finalize_with_status(false);
+        CHECK_FALSE(std::filesystem::exists(output));
+    }
+    SECTION("output failure") {
+        {
+            std::ofstream existing(output);
+            existing << "preserve existing file";
+        }
+        CHECK_THROWS_WITH(__catalyst__rt__finalize_with_status(true),
+                          ContainsSubstring("Error opening file"));
+        CHECK(readFile(output) == "preserve existing file");
+    }
+    CHECK_THROWS_WITH(__catalyst__rt__set_runtime_options(nullptr),
+                      ContainsSubstring("before initialization"));
+
+    // A subsequent invocation starts with defaults and can finalize successfully.
+    __catalyst__rt__initialize(nullptr);
+    __catalyst__rt__set_runtime_options(nullptr);
+    runHadamards(1);
+    CHECK_NOTHROW(__catalyst__rt__finalize_with_status(true));
+}
+
 void runResourceCircuit(QuantumDevice &device) {
     device.SetDeviceShots(2);
     auto qubits = device.AllocateQubits(2);

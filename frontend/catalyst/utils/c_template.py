@@ -321,9 +321,9 @@ typedef float complex complex64;
 
 {types}
 
-extern void setup(int, char**);
+extern void setup(const void*);
 extern void _catalyst_ciface_{func_name}({arg_types});
-extern void teardown();
+extern void teardown(bool);
 
 int
 main(int argc, char** argv)
@@ -331,9 +331,9 @@ main(int argc, char** argv)
 
 \t{variables_initialization}
 
-\tsetup(1, &argv[0]);
+\tsetup(NULL);
 \t_catalyst_ciface_{func_name}({arg_vars});
-\tteardown();
+\tteardown(true);
 }}
     """
     return template

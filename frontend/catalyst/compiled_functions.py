@@ -17,7 +17,6 @@
 import contextlib
 import ctypes
 import logging
-import os
 from dataclasses import dataclass
 from typing import Tuple
 
@@ -112,12 +111,12 @@ class SharedObjectManager:
         """
 
         setup = self.shared_object.setup
-        setup.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
-        setup.restypes = ctypes.c_int
+        setup.argtypes = [ctypes.c_void_p]
+        setup.restype = None
 
         teardown = self.shared_object.teardown
-        teardown.argtypes = None
-        teardown.restypes = None
+        teardown.argtypes = [ctypes.c_bool]
+        teardown.restype = None
 
         # We are calling the c-interface
         function = self.shared_object["_catalyst_pyface_" + self.func_name]
@@ -130,34 +129,22 @@ class SharedObjectManager:
 
         return function, setup, teardown, mem_transfer
 
-    def __enter__(self):
+    @contextlib.contextmanager
+    def execution_context(self, runtime_options: RuntimeOptions | None = None):
+        """Set up one native invocation and tear it down with its execution status."""
+        native_options = runtime_options.to_native() if runtime_options is not None else None
         _run_setup(
-            lambda: wrapper.invoke_setup(self.setup, ["jitted-function"]),
-            lambda: wrapper.invoke_teardown(self.teardown),
+            lambda: wrapper.invoke_setup(self.setup, native_options),
+            lambda: wrapper.invoke_teardown(self.teardown, False),
         )
-        return self
-
-    def __exit__(self, _type, _value, _traceback):
-        if _type is None:
-            wrapper.invoke_teardown(self.teardown)
-        else:
-            with contextlib.suppress(Exception):
-                wrapper.invoke_teardown(self.teardown)
-
-    def configure_tracking(self, path: str):
-        """Configure the runtime loaded by this compiled object and return its completion hook.
-
-        Symbol lookup through the program's handle searches its dependencies, so it reaches the
-        same runtime as setup and the body, independently of the current runtime library paths.
-        Resolve lazily so ordinary invocations do not require the tracking interface.
-        """
         try:
-            set_tracking_file = self.shared_object["__catalyst__rt__set_tracking_file"]
-            finish_tracking = self.shared_object["__catalyst__rt__finish_tracking"]
-        except AttributeError as exc:
-            raise RuntimeError("The compiled program's runtime does not support tracking.") from exc
-        wrapper.invoke_set_tracking_file(set_tracking_file, os.fsencode(path))
-        return finish_tracking
+            yield self
+        except BaseException:
+            with contextlib.suppress(Exception):
+                wrapper.invoke_teardown(self.teardown, False)
+            raise
+        else:
+            wrapper.invoke_teardown(self.teardown, True)
 
 
 class CompiledFunction:
@@ -205,14 +192,9 @@ class CompiledFunction:
             the return values computed by the function or None if the function has no results
         """
 
-        with shared_object as lib:
-            with (
-                runtime_options.apply(lib)
-                if runtime_options is not None
-                else contextlib.nullcontext()
-            ):
-                result_desc = type(args[0].contents) if has_return else None
-                retval = wrapper.wrap(lib.function, args, result_desc, lib.mem_transfer, numpy_dict)
+        with shared_object.execution_context(runtime_options) as lib:
+            result_desc = type(args[0].contents) if has_return else None
+            retval = wrapper.wrap(lib.function, args, result_desc, lib.mem_transfer, numpy_dict)
 
         if out_type is not None:
             keep_outputs = [k for _, k in out_type]

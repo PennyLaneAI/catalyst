@@ -231,40 +231,30 @@ template <typename FnPtr> static FnPtr extract_fn_ptr(nb::object fn_obj) {
     return *reinterpret_cast<FnPtr *>(nb::cast<size_t>(ctypes.attr("addressof")(fn_obj)));
 }
 
-void invoke_setup(nb::object setup_fn, std::vector<std::string> argv) {
-    using setup_fn_t = void (*)(int, char **);
+void invoke_setup(nb::object setup_fn, nb::object runtime_options) {
+    using setup_fn_t = void (*)(const void *);
     setup_fn_t fn = extract_fn_ptr<setup_fn_t>(setup_fn);
 
-    std::vector<char *> argv_c;
-    argv_c.reserve(argv.size());
-    for (auto &s : argv) {
-        argv_c.push_back(s.data());
+    const void *options = nullptr;
+    if (!runtime_options.is_none()) {
+        auto ctypes = nb::module_::import_("ctypes");
+        options = reinterpret_cast<const void *>(
+            nb::cast<size_t>(ctypes.attr("addressof")(runtime_options)));
     }
 
     {
         nb::gil_scoped_release lock;
-        fn(static_cast<int>(argv.size()), argv_c.data());
-    }
-}
-
-void invoke_void(nb::object function) {
-    using fn_t = void (*)();
-    fn_t fn = extract_fn_ptr<fn_t>(function);
-
-    {
-        nb::gil_scoped_release lock;
-        fn();
+        fn(options);
     }
 }
 
-void invoke_set_tracking_file(nb::object setter_fn, nb::bytes path) {
-    using setter_fn_t = void (*)(const char *);
-    setter_fn_t fn = extract_fn_ptr<setter_fn_t>(setter_fn);
-    const char *path_c = path.c_str();
+void invoke_teardown(nb::object teardown_fn, bool successful) {
+    using fn_t = void (*)(bool);
+    fn_t fn = extract_fn_ptr<fn_t>(teardown_fn);
 
     {
         nb::gil_scoped_release lock;
-        fn(path_c);
+        fn(successful);
     }
 }
 
@@ -275,17 +265,11 @@ NB_MODULE(wrapper, m) {
     m.def("wrap", &wrap, "A wrapper function.", nb::arg("func"), nb::arg("py_args"),
           nb::arg("result_desc").none(), nb::arg("transfer"), nb::arg("numpy_arrays"));
 
-    m.def("invoke_setup", &invoke_setup, "Call the JIT'd setup(argc, argv)", nb::arg("setup_fn"),
-          nb::arg("argv"));
+    m.def("invoke_setup", &invoke_setup, "Call the JIT'd setup with invocation options",
+          nb::arg("setup_fn"), nb::arg("runtime_options").none() = nb::none());
 
-    m.def("invoke_teardown", &invoke_void, "Call the JIT'd teardown()", nb::arg("teardown_fn"));
-
-    m.def("invoke_set_tracking_file", &invoke_set_tracking_file,
-          "Configure the initialized runtime's tracking destination", nb::arg("setter_fn"),
-          nb::arg("path"));
-
-    m.def("invoke_finish_tracking", &invoke_void, "Publish the runtime's completed tracking report",
-          nb::arg("finish_fn"));
+    m.def("invoke_teardown", &invoke_teardown, "Call the JIT'd teardown with execution status",
+          nb::arg("teardown_fn"), nb::arg("successful"));
 
     int retval = _import_array();
     bool success = retval >= 0;

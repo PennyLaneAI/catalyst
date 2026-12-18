@@ -33,6 +33,11 @@ using QirArray = void *;
 
 using ObsIdType = intptr_t;
 
+// Invocation settings passed to the generated setup function. A null pointer uses defaults.
+struct RuntimeOptions {
+    const char *tracking_file;
+};
+
 enum ObsId : int8_t {
     Identity = 0,
     PauliX,

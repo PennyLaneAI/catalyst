@@ -32,7 +32,7 @@ def gen_setup_with_failing_assert(monkeypatch):
     def patched_gen_setup(ctx, seed):
         seed_attr = f" {{seed = {seed} : i32}}" if seed is not None else ""
         txt = f"""
-func.func @setup() -> () {{
+func.func @setup(%options: !llvm.ptr) -> () {{
     "quantum.init"(){seed_attr} : () -> ()
     %f = arith.constant false
     "catalyst.assert"(%f) <{{error = "triggered from setup"}}> : (i1) -> ()

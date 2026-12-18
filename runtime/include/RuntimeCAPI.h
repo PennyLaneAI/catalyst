@@ -25,6 +25,9 @@ extern "C" {
 // Quantum Runtime Instructions
 void __catalyst__rt__fail_cstr(const char *);
 void __catalyst__rt__initialize(uint32_t *);
+void __catalyst__rt__set_runtime_options(const RuntimeOptions *options);
+// Publish invocation output only on success, and finalize even if publication fails.
+void __catalyst__rt__finalize_with_status(bool successful);
 
 // Configure after initialize and before the first device_init. The path is copied;
 // nullptr or an empty path disables tracking. Options are fixed once a device is initialized.

@@ -50,14 +50,8 @@ def test_cache_reuse(circuit, tmp_path, mocker, tracked_first):
     first = tmp_path / "first report, λ.json"
     second = tmp_path / "second.json"
     tracked = circuit.with_runtime_options(tracking_file=first)
-    assert tracked.qjit is circuit
-    assert tracked.options.tracking_file == str(first)
     assert capture.call_count == compile_program.call_count == 0
     assert circuit.compiled_function is None
-    with pytest.raises(FrozenInstanceError):
-        tracked.options.tracking_file = str(second)
-    with pytest.raises(FrozenInstanceError):
-        tracked.qjit = None
 
     initial = tracked if tracked_first else circuit
     assert np.allclose(initial(0.4), np.cos(0.4))
@@ -79,6 +73,15 @@ def test_cache_reuse(circuit, tmp_path, mocker, tracked_first):
     assert report["total_allocations"] == 1
     assert report["gate_types"] == {"RX": 1}
     assert report["depth"] == 1
+
+
+def test_runtime_options_immutable(tmp_path):
+    """Execution settings retain an immutable text path after normalization."""
+    output = tmp_path / "resources.json"
+    options = RuntimeOptions(tracking_file=output)
+    assert options.tracking_file == str(output)
+    with pytest.raises(FrozenInstanceError):
+        options.tracking_file = str(tmp_path / "other.json")
 
 
 def test_promotion_and_recompilation(circuit, tmp_path, mocker):
@@ -221,7 +224,7 @@ def test_async_tracking_rejected(tmp_path, mocker):
     mocker.patch.object(compiled, "jit_compile", return_value=False)
     run = mocker.patch.object(compiled, "run", return_value=1)
     assert compiled() == 1
-    run.assert_called_once_with((), {})
+    run.assert_called_once_with((), {}, runtime_options=None)
 
 
 @pytest.mark.parametrize(
@@ -239,7 +242,7 @@ def test_remote_tracking_rejected(circuit, tmp_path, mocker, node_options):
     mocker.patch.object(circuit, "jit_compile", return_value=False)
     run = mocker.patch.object(circuit, "run", return_value=1)
     assert circuit() == 1
-    run.assert_called_once_with((), {})
+    run.assert_called_once_with((), {}, runtime_options=None)
 
 
 def test_tracking_revalidated(circuit, tmp_path):
@@ -305,17 +308,20 @@ def test_output_failure_cleanup(circuit, tmp_path):
 
 
 def test_native_configuration_exception(circuit, tmp_path):
-    """A C++ configuration exception is translated safely by the native wrapper."""
+    """The generic setup bridge translates a native configuration error."""
     circuit(0.5)
-    # The prior invocation has torn down its runtime. Calling the setter here must raise in Python.
+    library = circuit.compiled_function.shared_object.shared_object
+    configure = library["__catalyst__rt__set_runtime_options"]
+    options = RuntimeOptions(tracking_file=tmp_path / "unused.json").to_native()
+    # The prior invocation has torn down its runtime.
     with pytest.raises(RuntimeError, match="before initialization"):
-        circuit.compiled_function.shared_object.configure_tracking(str(tmp_path / "unused.json"))
+        wrapper.invoke_setup(configure, options)
     assert np.allclose(circuit(0.5), np.cos(0.5))
 
 
-@pytest.mark.parametrize("failure", [None, "setup", "configure", "body", "finish", "teardown"])
+@pytest.mark.parametrize("failure", [None, "setup", "body", "teardown"])
 def test_invocation_lifecycle(mocker, failure):
-    """Check runtime-instance selection, ordering, and preservation of failures during cleanup."""
+    """Pass generic options to setup and execution status to teardown, preserving failures."""
     events = []
 
     def step(name, result=None):
@@ -332,18 +338,9 @@ def test_invocation_lifecycle(mocker, failure):
     manager.teardown = object()
     manager.function = object()
     manager.mem_transfer = object()
-    setter, finish = object(), object()
-    manager.shared_object = {
-        "__catalyst__rt__set_tracking_file": setter,
-        "__catalyst__rt__finish_tracking": finish,
-    }
-    mocker.patch.object(wrapper, "invoke_setup", side_effect=step("setup"))
-    configure = mocker.patch.object(
-        wrapper, "invoke_set_tracking_file", side_effect=step("configure")
-    )
+    setup = mocker.patch.object(wrapper, "invoke_setup", side_effect=step("setup"))
     mocker.patch.object(wrapper, "wrap", side_effect=step("body", []))
-    complete = mocker.patch.object(wrapper, "invoke_finish_tracking", side_effect=step("finish"))
-    mocker.patch.object(wrapper, "invoke_teardown", side_effect=step("teardown"))
+    teardown = mocker.patch.object(wrapper, "invoke_teardown", side_effect=step("teardown"))
 
     def execute():
         return CompiledFunction._exec(
@@ -355,33 +352,28 @@ def test_invocation_lifecycle(mocker, failure):
     else:
         with pytest.raises(RuntimeError, match=f"^{failure} failed$"):
             execute()
-    expected = ["setup", "configure", "body", "finish", "teardown"]
-    if failure is not None:
-        expected = expected[: expected.index(failure) + 1]
-        if failure != "teardown":
-            expected.append("teardown")
+    expected = ["setup", "body", "teardown"]
+    if failure == "setup":
+        expected = ["setup", "teardown"]
     assert events == expected
-    if "configure" in events:
-        configure.assert_called_once_with(setter, b"report.json")
-    if "finish" in events:
-        complete.assert_called_once_with(finish)
+    setup.assert_called_once()
+    assert setup.call_args.args[0] is manager.setup
+    assert setup.call_args.args[1].tracking_file == b"report.json"
+    teardown.assert_called_once_with(manager.teardown, failure not in ("setup", "body"))
 
 
-def test_missing_runtime_interface_cleanup(circuit, tmp_path, monkeypatch):
-    """Older runtime interfaces fail explicitly and are still torn down after setup."""
+def test_native_teardown_failure_cleanup(circuit, tmp_path):
+    """Native teardown destroys its context even when publishing a report fails."""
     circuit(0.5)
     manager = circuit.compiled_function.shared_object
-    original_library = manager.shared_object
-
-    class MissingTrackingInterface:
-        """Stand in for a dependency without the additive tracking symbols."""
-
-        def __getitem__(self, name):
-            raise AttributeError(name)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(manager, "shared_object", MissingTrackingInterface())
-        with pytest.raises(RuntimeError, match="runtime does not support tracking"):
-            circuit.with_runtime_options(tracking_file=tmp_path / "resources.json")(0.5)
-    assert manager.shared_object is original_library
+    output = tmp_path / "no-device.json"
+    with pytest.raises(RuntimeError, match="No device was executed"):
+        with manager.execution_context(RuntimeOptions(tracking_file=output)):
+            pass
+    assert not output.exists()
+    with pytest.raises(RuntimeError, match="before initialization"):
+        wrapper.invoke_setup(
+            manager.shared_object["__catalyst__rt__set_runtime_options"],
+            RuntimeOptions().to_native(),
+        )
     assert np.allclose(circuit(0.5), np.cos(0.5))

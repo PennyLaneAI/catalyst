@@ -745,7 +745,13 @@ class QJIT(CatalystCallable):
         Keyword arguments are passed to :class:`~catalyst.runtime_options.RuntimeOptions`, which
         defines the supported settings and their execution requirements.
         """
-        return RuntimeOptions(**options).bind(self)
+        runtime_options = RuntimeOptions(**options)
+        runtime_options.validate(self)
+
+        def wrapped(*args, **kwargs):
+            return self._call(args, kwargs, runtime_options=runtime_options)
+
+        return wrapped
 
     def _call(self, args, kwargs, *, runtime_options: RuntimeOptions | None = None):
         """Share normal call machinery with a callable carrying execution settings."""
@@ -772,9 +778,7 @@ class QJIT(CatalystCallable):
             dynamic_args = filter_static_args(args, self.compile_options.static_argnums)
             args = promote_arguments(self.c_sig, dynamic_args)
 
-        if runtime_options is not None:
-            return self.run(args, kwargs, runtime_options=runtime_options)
-        return self.run(args, kwargs)
+        return self.run(args, kwargs, runtime_options=runtime_options)
 
     @debug_logger
     def aot_compile(self, *args, **kwargs):
@@ -1040,10 +1044,7 @@ class QJIT(CatalystCallable):
         """
         # Deploy the executors the program dispatches to specified by the placement.
         launch_executors(self._placement)
-        if runtime_options is None:
-            results = self.compiled_function(*args, **kwargs)
-        else:
-            results = self.compiled_function.run(args, kwargs, runtime_options=runtime_options)
+        results = self.compiled_function.run(args, kwargs, runtime_options=runtime_options)
 
         # TODO: Move this to the compiled function object.
         return tree_unflatten(self.out_treedef, results)

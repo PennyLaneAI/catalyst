@@ -231,6 +231,10 @@ void __catalyst__rt__fail_cstr(const char *cstr) { RT_FAIL(cstr); }
 
 void __catalyst__rt__initialize(uint32_t *seed) { CTX = std::make_unique<ExecutionContext>(seed); }
 
+void __catalyst__rt__set_runtime_options(const RuntimeOptions *options) {
+    __catalyst__rt__set_tracking_file(options ? options->tracking_file : nullptr);
+}
+
 void __catalyst__rt__set_tracking_file(const char *path) {
     RT_FAIL_IF(!CTX, "Invalid use of the global driver before initialization");
     CTX->setTrackingFile(path);
@@ -244,6 +248,18 @@ void __catalyst__rt__finish_tracking() {
 void __catalyst__rt__finalize() {
     RTD_PTR = nullptr;
     CTX.reset(nullptr);
+}
+
+void __catalyst__rt__finalize_with_status(bool successful) {
+    try {
+        if (successful && CTX) {
+            CTX->finishTracking();
+        }
+    } catch (...) {
+        __catalyst__rt__finalize();
+        throw;
+    }
+    __catalyst__rt__finalize();
 }
 
 // Uniform random number in [0, 1) for compiler-inserted randomness (e.g. ZNE random local folding,
