@@ -16,14 +16,47 @@ UID generation logic for compiling operators with non-compilable data.
 """
 
 import hashlib
+from collections.abc import Iterator
 from functools import singledispatch
 from typing import Any
 
 import pennylane2 as qp
 from pennylane2.pytrees import PyTreeStructure
-from pennylane2.wires import AbstractQubit
+from pennylane2.typing import AbstractWires
+from pennylane2.wires import AbstractQubit, Wires
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
+
+
+def _normalize_wire_containers(
+    leaves: tuple[Any, ...], tree: PyTreeStructure
+) -> tuple[list[Any], PyTreeStructure]:
+    """Expand wire-container leaves into qubits and the tree nodes supplied by lowering."""
+
+    def normalize_tree(
+        node: PyTreeStructure, source: Iterator[Any]
+    ) -> tuple[list[Any], PyTreeStructure]:
+        if node.is_leaf:
+            value = next(source)
+            if isinstance(value, (Wires, AbstractWires)):
+                num_wires = len(value)
+                return (
+                    [AbstractQubit() for _ in range(num_wires)],
+                    PyTreeStructure(Wires, (), (PyTreeStructure(),) * num_wires),
+                )
+            return [value], node
+
+        normalized_leaves = []
+        normalized_children = []
+        for child in node.children:
+            child_leaves, child_tree = normalize_tree(child, source)
+            normalized_leaves.extend(child_leaves)
+            normalized_children.append(child_tree)
+        return normalized_leaves, PyTreeStructure(
+            node.type_, node.metadata, tuple(normalized_children)
+        )
+
+    return normalize_tree(tree, iter(leaves))
 
 
 def generate_uid(
@@ -34,8 +67,11 @@ def generate_uid(
     hybrid_trees: tuple[PyTreeStructure, ...],
     static_args: dict[str, Any],
 ):
-    """Generate a unique identifier that allows us to distinguish between
-    operators with unique non-compilable arguments."""
+    """Generate a unique identifier for operators with unique non-compilable arguments.
+
+    Hybrid arguments may contain wire containers marked as pytree leaves, or the flattened
+    qubit operands supplied by lowering. Both representations produce the same UID.
+    """
 
     # Flat dynamic arguments
     dynamic_args = avals_in[: len(op_cls.dynamic_argnames)]
@@ -44,13 +80,20 @@ def generate_uid(
     # Hybrid arguments (wire and non-wire)
     args_idx = len(op_cls.dynamic_argnames) + sum(wire_lens)
     hybrid_avals = []
-    for hname, hsize in zip(op_cls.hybrid_argnames, hybrid_lens):
+    normalized_trees = []
+    for hname, hsize, tree in zip(op_cls.hybrid_argnames, hybrid_lens, hybrid_trees):
+        hybrid_args = avals_in[args_idx : args_idx + hsize]
+        normalized_size = hsize
+        if any(isinstance(value, (Wires, AbstractWires)) for value in hybrid_args):
+            hybrid_args, tree = _normalize_wire_containers(hybrid_args, tree)
+            normalized_size = len(hybrid_args)
+        normalized_trees.append(tree)
         if hname in op_cls.wire_argnames:
-            hybrid_avals.append(hsize)
+            hybrid_avals.append(normalized_size)
 
         else:
             cur_avals = []
-            for val in avals_in[args_idx : args_idx + hsize]:
+            for val in hybrid_args:
                 aval = val if isinstance(val, AbstractQubit) else (val.shape, val.dtype.name)
                 cur_avals.append(aval)
             hybrid_avals.append(tuple(cur_avals))
@@ -63,7 +106,7 @@ def generate_uid(
     reduced = [op_cls]
     reduced.append(("dynamic", tuple(dynamic_avals)))
     reduced.append(("wires", wire_lens))
-    reduced.append(("hybrid", hybrid_trees, tuple(hybrid_avals)))
+    reduced.append(("hybrid", tuple(normalized_trees), tuple(hybrid_avals)))
     reduced.append(("static", reduced_static_args))
 
     encoded_bytes = str(reduced).encode("utf-8")
