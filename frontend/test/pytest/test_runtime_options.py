@@ -320,8 +320,8 @@ def test_native_configuration_exception(circuit, tmp_path):
 
 
 @pytest.mark.parametrize("failure", [None, "setup", "body", "teardown"])
-@pytest.mark.parametrize("direct_context", [False, True])
-def test_invocation_lifecycle(mocker, failure, direct_context):
+@pytest.mark.parametrize("runtime_options", [None, RuntimeOptions(tracking_file="report.json")])
+def test_invocation_lifecycle(mocker, failure, runtime_options):
     """Pass generic options to setup and execution status to teardown, preserving failures."""
     events = []
 
@@ -344,13 +344,7 @@ def test_invocation_lifecycle(mocker, failure, direct_context):
     teardown = mocker.patch.object(wrapper, "invoke_teardown", side_effect=step("teardown"))
 
     def execute():
-        if direct_context:
-            with manager as lib:
-                assert lib is manager
-                return wrapper.wrap(lib.function, (), None, lib.mem_transfer, {})
-        return CompiledFunction._exec(
-            manager, False, None, {}, runtime_options=RuntimeOptions(tracking_file="report.json")
-        )
+        return CompiledFunction._exec(manager, False, None, {}, runtime_options=runtime_options)
 
     if failure is None:
         assert execute() == []
@@ -363,7 +357,7 @@ def test_invocation_lifecycle(mocker, failure, direct_context):
     assert events == expected
     setup.assert_called_once()
     assert setup.call_args.args[0] is manager.setup
-    if direct_context:
+    if runtime_options is None:
         assert setup.call_args.args[1] is None
     else:
         assert setup.call_args.args[1].tracking_file == b"report.json"
