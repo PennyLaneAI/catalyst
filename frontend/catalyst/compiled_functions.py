@@ -129,22 +129,34 @@ class SharedObjectManager:
 
         return function, setup, teardown, mem_transfer
 
-    @contextlib.contextmanager
-    def execution_context(self, runtime_options: RuntimeOptions | None = None):
-        """Set up one native invocation and tear it down with its execution status."""
+    def __enter__(self, runtime_options: RuntimeOptions | None = None):
+        """Set up a native invocation, using default options for direct context entry."""
         native_options = runtime_options.to_native() if runtime_options is not None else None
         _run_setup(
             lambda: wrapper.invoke_setup(self.setup, native_options),
             lambda: wrapper.invoke_teardown(self.teardown, False),
         )
-        try:
-            yield self
-        except BaseException:
+        return self
+
+    def __exit__(self, exc_type, _exc_value, _traceback):
+        """Tear down the invocation and preserve any exception from its body."""
+        if exc_type is None:
+            wrapper.invoke_teardown(self.teardown, True)
+        else:
             with contextlib.suppress(Exception):
                 wrapper.invoke_teardown(self.teardown, False)
+
+    @contextlib.contextmanager
+    def with_runtime_options(self, runtime_options: RuntimeOptions | None = None):
+        """Set up one native invocation with options local to this context."""
+        self.__enter__(runtime_options)
+        try:
+            yield self
+        except BaseException as exc:
+            self.__exit__(type(exc), exc, exc.__traceback__)
             raise
         else:
-            wrapper.invoke_teardown(self.teardown, True)
+            self.__exit__(None, None, None)
 
 
 class CompiledFunction:
@@ -192,7 +204,7 @@ class CompiledFunction:
             the return values computed by the function or None if the function has no results
         """
 
-        with shared_object.execution_context(runtime_options) as lib:
+        with shared_object.with_runtime_options(runtime_options) as lib:
             result_desc = type(args[0].contents) if has_return else None
             retval = wrapper.wrap(lib.function, args, result_desc, lib.mem_transfer, numpy_dict)
 

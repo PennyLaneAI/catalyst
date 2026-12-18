@@ -320,7 +320,8 @@ def test_native_configuration_exception(circuit, tmp_path):
 
 
 @pytest.mark.parametrize("failure", [None, "setup", "body", "teardown"])
-def test_invocation_lifecycle(mocker, failure):
+@pytest.mark.parametrize("direct_context", [False, True])
+def test_invocation_lifecycle(mocker, failure, direct_context):
     """Pass generic options to setup and execution status to teardown, preserving failures."""
     events = []
 
@@ -343,6 +344,10 @@ def test_invocation_lifecycle(mocker, failure):
     teardown = mocker.patch.object(wrapper, "invoke_teardown", side_effect=step("teardown"))
 
     def execute():
+        if direct_context:
+            with manager as lib:
+                assert lib is manager
+                return wrapper.wrap(lib.function, (), None, lib.mem_transfer, {})
         return CompiledFunction._exec(
             manager, False, None, {}, runtime_options=RuntimeOptions(tracking_file="report.json")
         )
@@ -358,7 +363,10 @@ def test_invocation_lifecycle(mocker, failure):
     assert events == expected
     setup.assert_called_once()
     assert setup.call_args.args[0] is manager.setup
-    assert setup.call_args.args[1].tracking_file == b"report.json"
+    if direct_context:
+        assert setup.call_args.args[1] is None
+    else:
+        assert setup.call_args.args[1].tracking_file == b"report.json"
     teardown.assert_called_once_with(manager.teardown, failure not in ("setup", "body"))
 
 
@@ -368,7 +376,7 @@ def test_native_teardown_failure_cleanup(circuit, tmp_path):
     manager = circuit.compiled_function.shared_object
     output = tmp_path / "no-device.json"
     with pytest.raises(RuntimeError, match="No device was executed"):
-        with manager.execution_context(RuntimeOptions(tracking_file=output)):
+        with manager.with_runtime_options(RuntimeOptions(tracking_file=output)):
             pass
     assert not output.exists()
     with pytest.raises(RuntimeError, match="before initialization"):
