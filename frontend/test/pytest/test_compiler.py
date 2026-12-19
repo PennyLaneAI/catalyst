@@ -280,6 +280,28 @@ class TestCompilerOutput:
         )
         assert "module" in _catalyst(("--tool", "opt"), str(output))
 
+    def test_frontend_bytecode(self, tmp_path, monkeypatch, backend):
+        """The frontend sends bytecode to the CLI without changing the resulting MLIR."""
+
+        pipelines = [("canonicalization", ["canonicalize"])]
+
+        @qjit(target="mlir", pipelines=pipelines)
+        @qp.qnode(qp.device(backend, wires=1))
+        def circuit(x: float):
+            qp.RX(x * x, wires=0)
+            return qp.expval(qp.Z(0))
+
+        compiler = Compiler(CompileOptions(compiler_tool="opt", pipelines=pipelines))
+        get_cli_command = compiler.get_cli_command
+
+        def check_bytecode(input_path, *args):
+            assert pathlib.Path(input_path).read_bytes().startswith(b"ML\xefR")
+            return get_cli_command(input_path, *args)
+
+        monkeypatch.setattr(compiler, "get_cli_command", check_bytecode)
+        output = compiler.run(circuit.mlir_module, Directory(tmp_path))
+        assert pathlib.Path(output).read_text() == circuit.mlir_opt
+
     @pytest.mark.parametrize("destination", [None, "-", "output.o"])
     @pytest.mark.parametrize(
         "tool,source",

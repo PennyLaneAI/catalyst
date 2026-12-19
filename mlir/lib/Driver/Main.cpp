@@ -27,6 +27,7 @@
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+#include "mlir/Bytecode/BytecodeReader.h" // mlir::isBytecode
 #include "mlir/Bytecode/BytecodeWriter.h" // mlir::writeBytecodeToFile
 #include "mlir/IR/BuiltinOps.h"           // mlir::ModuleOp
 #include "mlir/IR/Diagnostics.h"          // mlir::Diagnostic
@@ -111,6 +112,9 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
         if (options.verbosity == Verbosity::All) {
             llvm::errs() << "MLIR parsing successful" << "\n";
         }
+    } else if (mlir::isBytecode(*sourceMgr->getMemoryBuffer(sourceMgr->getMainFileID()))) {
+        // Retrying MLIR bytecode as LLVM IR would print binary data in the diagnostic.
+        return llvm::failure();
     } else {
         llvm::SMDiagnostic err;
         llvmModule = timer::timer(parseLLVMSource, "parseLLVMSource", false, llvmContext,

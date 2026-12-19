@@ -93,6 +93,14 @@ def jaxpr_to_mlir(jaxpr, func_name, arg_names):
     return module, context
 
 
+def _remove_empty_function_attrs(func_op: FuncOp) -> None:
+    """Drop redundant JAX attributes that textual MLIR omits but bytecode preserves."""
+    attrs = func_op.attributes
+    for name in ("arg_attrs", "res_attrs"):
+        if name in attrs and all(len(entry) == 0 for entry in attrs[name]):
+            del attrs[name]
+
+
 # pylint: disable=too-many-arguments
 @debug_logger
 def custom_lower_jaxpr_to_module(
@@ -174,21 +182,17 @@ def custom_lower_jaxpr_to_module(
             result_shardings=result_shardings,
         )
 
-        # Set the entry point function visibility to public and other functions to internal
+        # Normalize function attributes and linkage, including in nested QNode modules.
         worklist = [*ctx.module.body.operations]
         while worklist:
             op = worklist.pop()
-            func_name = str(op.name)
-            is_entry_point = func_name.startswith('"jit_')
-
-            if is_entry_point:
-                # Keep entry point functions public
-                op.attributes["sym_visibility"] = ir.StringAttr.get("public")
-                continue
             if isinstance(op, FuncOp):
-                # Set non-entry functions to internal linkage
-                op.attributes["llvm.linkage"] = ir.Attribute.parse("#llvm.linkage<internal>")
-            if isinstance(op, ModuleOp):
+                _remove_empty_function_attrs(op)
+                if str(op.name).startswith('"jit_'):
+                    op.attributes["sym_visibility"] = ir.StringAttr.get("public")
+                else:
+                    op.attributes["llvm.linkage"] = ir.Attribute.parse("#llvm.linkage<internal>")
+            elif isinstance(op, ModuleOp):
                 worklist += [*op.body.operations]
 
     return ctx.module, ctx.context

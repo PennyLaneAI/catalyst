@@ -35,7 +35,7 @@ def gen_setup_with_failing_assert(monkeypatch):
 func.func @setup() -> () {{
     "quantum.init"(){seed_attr} : () -> ()
     %f = arith.constant false
-    "catalyst.assert"(%f) <{{error = "triggered from setup"}}> : (i1) -> ()
+    "catalyst.assert"(%f) {{error = "triggered from setup"}} : (i1) -> ()
     return
 }}
 """
