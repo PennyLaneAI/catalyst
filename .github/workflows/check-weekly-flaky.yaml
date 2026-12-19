@@ -28,5 +28,7 @@ jobs:
         make install-pl-deps PYTHON=python3
 
     - name: Run Python Pytest Tests with flaky Checks
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         make pytest ENABLE_FLAKY=ON

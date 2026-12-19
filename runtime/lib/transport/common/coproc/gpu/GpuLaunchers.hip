@@ -25,6 +25,10 @@
 
 #include <hip/hip_runtime.h>
 
+#if defined(__HIP_PLATFORM_NVIDIA__)
+#include "DeviceSend.hpp"
+#endif
+
 namespace catalyst::transport::coproc {
 using namespace catalyst::transport::common;
 
@@ -61,32 +65,38 @@ using DeviceDecodeFn = std::uint32_t (*)(const std::uint8_t *in, std::uint32_t l
  * CoprocLaunchDesc).
  *
  * @tparam DECODE The device decoder.
- * @tparam BL16 Whether `ring` holds 16 B frames. A compile-time mode keeps the BLV branches out of
- *              the 16 B hot loop, which costs about 0.1 us per message otherwise (MI210).
+ * @tparam MODE The frame layout of both rings. A compile-time mode keeps the other layouts'
+ *              branches out of the 16 B hot loop, which costs about 0.1 us per message otherwise
+ *              (MI210).
  * @param requests Request ring, written by the peer: RDMA writes into HBM, or the host.
  * @param replies Host-mapped reply ring the CPU reads, same layout.
  * @param stop Host-mapped teardown flag; nonzero means exit. Sampled only every
  *             STOP_POLL_INTERVAL spins (host-coherent read over PCIe).
  * @param total Number of messages to process, or 0 to run until stopped.
  * @param ring The frame layout and slot geometry of both rings.
+ * @param rx_flags, tx_flags CUQR only: the per-slot arrival and reply flags (CoprocLaunchDesc).
  */
-template <DeviceDecodeFn DECODE, bool BL16>
+template <DeviceDecodeFn DECODE, frame::Mode MODE>
 __global__ void fused(const std::uint8_t *requests, std::uint8_t *replies,
-                      volatile std::uint32_t *stop, std::uint64_t total, frame::RingGeometry ring) {
+                      volatile std::uint32_t *stop, std::uint64_t total, frame::RingGeometry ring,
+                      volatile std::uint32_t *rx_flags, volatile std::uint32_t *tx_flags) {
     if (blockIdx.x != 0) {
         return;
     }
     const std::uint32_t lane = threadIdx.x;
     const std::uint32_t lanes = blockDim.x;
     const bool lead = lane == 0;
-    constexpr bool bl16 = BL16;
+    constexpr bool bl16 = MODE == frame::Mode::BL16;
+    constexpr bool cuqr = MODE == frame::Mode::CUQR;
     // A 16 B frame is decoded and published by one thread, so the others leave, and the lead
     // runs with no barrier on its hot path.
     if (bl16 && !lead) {
         return;
     }
-    const auto cap = static_cast<std::uint32_t>(ring.stride - sizeof(frame::BlvHeader) -
-                                                frame::BLV_COMPLETION_BYTES);
+    // Where the payload starts, fixed by the layout.
+    constexpr std::size_t header = cuqr ? sizeof(frame::CuqrHeader) : sizeof(frame::BlvHeader);
+    const auto cap =
+        static_cast<std::uint32_t>(ring.stride - header - (cuqr ? 0 : frame::BLV_COMPLETION_BYTES));
     std::uint32_t expect = 1;       // the lowest seq to take
     __shared__ bool halted;         // the lead's stop decision, one for the whole block
     __shared__ std::uint32_t taken; // the seq of the request the lead took
@@ -100,8 +110,11 @@ __global__ void fused(const std::uint8_t *requests, std::uint8_t *replies,
         bool stopping = false;
         std::uint32_t seq = 0; // the request's own seq
         if (lead) {
+            // A CUQR request has no polled word: the host sets its slot's rx_flags entry, in host
+            // memory across PCIe, to n + 1 (see CoprocLaunchDesc).
             const volatile std::uint32_t *done =
-                reinterpret_cast<const volatile std::uint32_t *>(req + ring.poll_offset());
+                cuqr ? rx_flags + (cursor & (ring.slots - 1))
+                     : reinterpret_cast<const volatile std::uint32_t *>(req + ring.poll_offset());
             for (std::uint32_t spins = 0; !frame::seq_reached(seq = *done, expect); ++spins) {
                 if ((spins & (STOP_POLL_INTERVAL - 1)) == 0u && stop && *stop != 0) {
                     stopping = true;
@@ -142,14 +155,50 @@ __global__ void fused(const std::uint8_t *requests, std::uint8_t *replies,
             __threadfence_system();
             continue;
         }
+        if (cuqr) {
+            // CUQR: the payload, then cudaq-realtime's RPCResponse, then the reply flag last.
+            const volatile frame::CuqrHeader *rh =
+                reinterpret_cast<const volatile frame::CuqrHeader *>(req);
+            // Not a request (wrong magic, or longer than its slot): no reply, the host drops it.
+            if (rh->magic != frame::CUQR_MAGIC || rh->len > cap) {
+                if (lead) {
+                    *reinterpret_cast<volatile std::uint32_t *>(rep) = 0;
+                    __threadfence_system();
+                    tx_flags[cursor & (ring.slots - 1)] = seq;
+                    __threadfence_system();
+                }
+                // Every lane reads the same header, so all take this branch; wait for all of them
+                // before the lead overwrites `halted` and `taken`.
+                __syncthreads();
+                continue;
+            }
+            const std::uint32_t fn_id = rh->word;
+            const std::uint32_t len = rh->len;
+            const std::uint32_t request_id = rh->request_id;
+            const std::uint64_t t_ptp_ns = rh->t_ptp_ns;
+            const std::uint32_t written =
+                DECODE(req + header, len, fn_id, rep + header, cap, lane, lanes);
+            if (lead) { // magic, status 0 (a device decoder cannot fail), len, the request's id
+                *reinterpret_cast<int4 *>(rep) =
+                    int4{static_cast<int>(frame::CUQS_MAGIC), 0, static_cast<int>(written),
+                         static_cast<int>(request_id)};
+                *reinterpret_cast<std::uint64_t *>(rep + 16) = t_ptp_ns;
+            }
+            __threadfence_system();
+            __syncthreads();
+            if (lead) {
+                tx_flags[cursor & (ring.slots - 1)] = seq;
+                __threadfence_system();
+            }
+            continue;
+        }
         // BLV: the payload, then the header, then the completion word last.
         const volatile frame::BlvHeader *rh =
             reinterpret_cast<const volatile frame::BlvHeader *>(req);
         const std::uint32_t fn_id = rh->fn_id;
         const std::uint32_t len = rh->len < cap ? rh->len : cap;
-        std::uint8_t *out = rep + ring.data_offset();
-        const std::uint32_t written =
-            DECODE(req + ring.data_offset(), len, fn_id, out, cap, lane, lanes);
+        std::uint8_t *out = rep + header;
+        const std::uint32_t written = DECODE(req + header, len, fn_id, out, cap, lane, lanes);
         // The header, as two 16 B stores built in registers: a local BlvHeader would live in
         // scratch memory, which slows every message, 16 B frames included.
         if (lead) {
@@ -168,28 +217,199 @@ __global__ void fused(const std::uint8_t *requests, std::uint8_t *replies,
     }
 }
 
+#if defined(__HIP_PLATFORM_NVIDIA__)
+/// A 16 B load that bypasses the L1.
+__device__ inline int4 load16_volatile(const void *p) {
+    int4 v;
+    asm volatile("ld.volatile.global.v4.s32 {%0, %1, %2, %3}, [%4];"
+                 : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w)
+                 : "l"(p)
+                 : "memory");
+    return v;
+}
+
+/// What a decoder made of one payload.
+struct Decoded {
+    std::uint64_t out = 0;
+    std::uint32_t written = 0;
+};
+
+/// DECODE a payload shorter than 8 B. Out of line, because a variable length puts the payload in
+/// local memory, which inlined would slow the 8 B case too.
+template <DeviceDecodeFn DECODE>
+__device__ __noinline__ Decoded decode_short(std::uint64_t payload, std::uint32_t len,
+                                             std::uint32_t fn_id) {
+    Decoded d;
+    d.written = DECODE(reinterpret_cast<const std::uint8_t *>(&payload), len, fn_id,
+                       reinterpret_cast<std::uint8_t *>(&d.out), sizeof(d.out), 0, 1);
+    return d;
+}
+
+/// DECODE a payload of at most 8 B; a full 8 B has a constant length and stays in registers.
+template <DeviceDecodeFn DECODE>
+__device__ inline Decoded decode_payload(std::uint64_t payload, std::uint32_t len,
+                                         std::uint32_t fn_id) {
+    if (len != sizeof(payload)) {
+        return decode_short<DECODE>(payload, len, fn_id);
+    }
+    Decoded d;
+    d.written = DECODE(reinterpret_cast<const std::uint8_t *>(&payload), sizeof(payload), fn_id,
+                       reinterpret_cast<std::uint8_t *>(&d.out), sizeof(d.out), 0, 1);
+    return d;
+}
+
+/// Persistent kernel that sends each reply itself on `sq`, for frames of at most 32 B, which
+/// lanes 0 and 1 read in one instruction. `records` holds REPLY_RECORDS CoprocReplyRecords.
+template <DeviceDecodeFn DECODE, frame::Mode MODE>
+__global__ void fused_send(const std::uint8_t *requests, CoprocReplyRecord *records,
+                           volatile std::uint32_t *stop, std::uint64_t total,
+                           frame::RingGeometry ring, CoprocSendQueue sq) {
+    static_assert(MODE == frame::Mode::BL16 || MODE == frame::Mode::CUQR);
+    constexpr unsigned all = 0xFFFFFFFFU;
+    constexpr bool cuqr = MODE == frame::Mode::CUQR;
+    constexpr std::uint32_t header = cuqr ? sizeof(frame::CuqrHeader) : 0;
+    const std::uint32_t lane = threadIdx.x;
+    __shared__ int4 wqe[SEND_WQE_BYTES / 16];
+    std::uint32_t expect = 1;
+    std::uint32_t posted = *sq.posted;
+    std::uint32_t retired = *sq.retired;
+    for (std::uint64_t cursor = 0; total == 0 || cursor < total; ++cursor) {
+        const std::uint8_t *at = requests + ring.slot_offset(cursor) + 16 * (lane & 1);
+        int4 mine{};
+        std::uint32_t seq = 0;
+        bool stopping = false;
+        for (std::uint32_t spins = 0;; ++spins) {
+            mine = load16_volatile(at);
+            seq = static_cast<std::uint32_t>(__shfl_sync(all, mine.w, 0));
+            if (frame::seq_reached(seq, expect)) {
+                break;
+            }
+            if ((spins & (STOP_POLL_INTERVAL - 1)) == 0U && __any_sync(all, *stop != 0)) {
+                stopping = true;
+                break;
+            }
+        }
+        if (stopping) {
+            break;
+        }
+        expect = seq + 1;
+        // Lane 0 read bytes 0..15 of the frame and takes 16..31 from lane 1.
+        const std::uint32_t words[SEND_FRAME_BYTES / 4] = {
+            static_cast<std::uint32_t>(mine.x),
+            static_cast<std::uint32_t>(mine.y),
+            static_cast<std::uint32_t>(mine.z),
+            static_cast<std::uint32_t>(mine.w),
+            static_cast<std::uint32_t>(__shfl_sync(all, mine.x, 1)),
+            static_cast<std::uint32_t>(__shfl_sync(all, mine.y, 1)),
+            static_cast<std::uint32_t>(__shfl_sync(all, mine.z, 1)),
+            static_cast<std::uint32_t>(__shfl_sync(all, mine.w, 1))};
+        if (lane == 0) {
+            const bool request = !cuqr || words[0] == frame::CUQR_MAGIC;
+            const std::uint32_t len = cuqr ? words[2] : PAYLOAD_DATA_BYTES;
+            const bool whole = len <= SEND_FRAME_BYTES - header;
+            const std::uint64_t payload =
+                (std::uint64_t{words[header / 4 + 1]} << 32) | words[header / 4];
+            const Decoded d = request && whole
+                                  ? decode_payload<DECODE>(payload, len, words[cuqr ? 1 : 2])
+                                  : Decoded{};
+            const auto lo = static_cast<std::uint32_t>(d.out);
+            const auto hi = static_cast<std::uint32_t>(d.out >> 32);
+            const std::uint32_t cuqs[SEND_FRAME_BYTES / 4] = {
+                frame::CUQS_MAGIC, whole ? 0U : 1U, d.written, seq, words[4], words[5], lo, hi};
+            const std::uint32_t bl16[SEND_FRAME_BYTES / 4] = {lo, hi, words[2], seq};
+            while (request && posted - retired >= sq.slots && *stop == 0) {
+                retired = *sq.retired;
+            }
+            const bool sent = request && posted - retired < sq.slots;
+            if (sent) {
+                wait_blueflame_read();
+                write_send_wqe(wqe, posted, sq.qpn, sq.reply_bytes,
+                               ((posted + 1) & (sq.signal_every - 1)) == 0, cuqr ? cuqs : bl16);
+                copy_to_blueflame(static_cast<std::uint8_t *>(sq.blueflame) +
+                                      (posted & 1U) * sq.blueflame_bytes,
+                                  wqe);
+                ++posted;
+            }
+            if (posted - retired > sq.slots / 2) {
+                retired = *sq.retired;
+            }
+            const CoprocReplyRecord record{.result = d.out, .answered = sent ? 1U : 0U, .seq = seq};
+            int4 whole_record;
+            __builtin_memcpy(&whole_record, &record, sizeof(record));
+            *reinterpret_cast<int4 *>(&records[cursor & (REPLY_RECORDS - 1)]) = whole_record;
+        }
+        __syncwarp();
+    }
+    if (lane == 0) {
+        wait_blueflame();
+        *sq.posted = posted;
+    }
+}
+
+static_assert(offsetof(Payload, value) == 0 && offsetof(Payload, decoder_id) == 8 &&
+                  offsetof(Payload, seq_num) == 12 && offsetof(frame::CuqrHeader, word) == 4 &&
+                  offsetof(frame::CuqrHeader, request_id) == 12,
+              "fused_send reads the seq from bytes 12..15 and writes replies in these layouts");
+static_assert(KERNEL_THREADS == 32 && sizeof(CoprocReplyRecord) == sizeof(int4));
+
+// Whether `kernel` was compiled to post (copy_to_blueflame), and `sq` carries its replies.
+static bool posts_on(const void *kernel, const CoprocSendQueue &sq, frame::Mode mode) {
+    hipFuncAttributes compiled{};
+    HIP_CHECK(hipFuncGetAttributes(&compiled, kernel), "hipFuncGetAttributes");
+    const std::size_t reply = mode == frame::Mode::CUQR
+                                  ? sizeof(frame::CuqrHeader) + PAYLOAD_DATA_BYTES
+                                  : sizeof(Payload);
+    return compiled.ptxVersion >= 90 && sq.reply_bytes == reply;
+}
+#endif
+
 static_assert(offsetof(frame::BlvHeader, version) == 4 && offsetof(frame::BlvHeader, flags) == 6 &&
                   offsetof(frame::BlvHeader, fn_id) == 8 && offsetof(frame::BlvHeader, seq) == 12 &&
                   offsetof(frame::BlvHeader, round) == 16 &&
                   offsetof(frame::BlvHeader, len) == 20 &&
                   offsetof(frame::BlvHeader, t_ptp_ns) == 24,
               "fused writes the BLV header as two int4 in this layout");
+static_assert(offsetof(frame::CuqrHeader, len) == 8 &&
+                  offsetof(frame::CuqrHeader, request_id) == 12 &&
+                  offsetof(frame::CuqrHeader, t_ptp_ns) == 16,
+              "fused writes the CUQR header as an int4 and a uint64 in this layout");
 
-// Launch fused<DECODE> on the session-owned stream, wired to the datapath in `desc`.
+/// Launch fused_send if it serves the desc's send queue, else fused, on the session's stream.
 template <DeviceDecodeFn DECODE> static void launch(const CoprocLaunchDesc *desc) {
-    TP_CHECK(desc->frame_mode == static_cast<std::uint32_t>(frame::Mode::BL16) ||
-                 desc->frame_mode == static_cast<std::uint32_t>(frame::Mode::BLV),
+    TP_CHECK(desc->frame_mode <= static_cast<std::uint32_t>(frame::Mode::CUQR),
              "GPU launcher: frame mode %u is not implemented", desc->frame_mode);
     const frame::RingGeometry ring{
         .mode = static_cast<frame::Mode>(desc->frame_mode),
         .slots = desc->ring_slots,
         .stride = desc->slot_stride,
     };
-    auto *kernel = ring.mode == frame::Mode::BL16 ? fused<DECODE, true> : fused<DECODE, false>;
+#if defined(__HIP_PLATFORM_NVIDIA__)
+    if (CoprocSendQueue *sq = desc->send_queue; sq && ring.mode != frame::Mode::BLV) {
+        auto *send = ring.mode == frame::Mode::BL16 ? fused_send<DECODE, frame::Mode::BL16>
+                                                    : fused_send<DECODE, frame::Mode::CUQR>;
+        if (posts_on(reinterpret_cast<const void *>(send), *sq, ring.mode)) {
+            hipLaunchKernelGGL(
+                send, dim3(1), dim3(KERNEL_THREADS), 0, static_cast<hipStream_t>(desc->stream),
+                static_cast<const std::uint8_t *>(desc->ring),
+                static_cast<CoprocReplyRecord *>(desc->handoff),
+                static_cast<volatile std::uint32_t *>(desc->stop), desc->total, ring, *sq);
+            HIP_CHECK(hipGetLastError(), "kernel launch");
+            sq->taken = 1;
+            return;
+        }
+    }
+#endif
+    TP_CHECK(ring.mode != frame::Mode::CUQR || (desc->rx_flags && desc->tx_flags),
+             "GPU launcher: CUQR frames need rx_flags and tx_flags");
+    auto *kernel = ring.mode == frame::Mode::BL16  ? fused<DECODE, frame::Mode::BL16>
+                   : ring.mode == frame::Mode::BLV ? fused<DECODE, frame::Mode::BLV>
+                                                   : fused<DECODE, frame::Mode::CUQR>;
     hipLaunchKernelGGL(
         kernel, dim3(1), dim3(KERNEL_THREADS), 0, static_cast<hipStream_t>(desc->stream),
         static_cast<const std::uint8_t *>(desc->ring), static_cast<std::uint8_t *>(desc->handoff),
-        static_cast<volatile std::uint32_t *>(desc->stop), desc->total, ring);
+        static_cast<volatile std::uint32_t *>(desc->stop), desc->total, ring,
+        static_cast<volatile std::uint32_t *>(desc->rx_flags),
+        static_cast<volatile std::uint32_t *>(desc->tx_flags));
     HIP_CHECK(hipGetLastError(), "kernel launch");
 }
 

@@ -32,6 +32,7 @@
 
 #include "Catalyst/IR/CatalystDialect.h"
 #include "Catalyst/Transforms/BufferizableOpInterfaceImpl.h"
+#include "Catalyst/Utils/BugReport.h"
 #include "Catalyst/Utils/PrintVersion.h"
 #include "Gradient/IR/GradientDialect.h"
 #include "Gradient/Transforms/BufferizableOpInterfaceImpl.h"
@@ -61,6 +62,8 @@ void registerTestDialect(mlir::DialectRegistry &);
 } // namespace test
 
 int main(int argc, char **argv) {
+    catalyst::configureBugReportMsg();
+
     llvm::cl::AddExtraVersionPrinter(catalyst::printVersion);
     mlir::registerAllPasses();
     catalyst::registerAllPasses();

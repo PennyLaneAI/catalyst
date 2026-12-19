@@ -92,6 +92,6 @@ runtime_code_generation = true
 # Whether the device supports dynamic qubit allocation/deallocation.
 dynamic_qubit_management = false
 # The methods of handling mid-circuit measurements that the device supports, e.g.,
-# "one-shot", "device", "tree-traversal", etc. An empty list indicates that the device
+# "one-shot", "device", etc. An empty list indicates that the device
 # does not support mid-circuit measurements.
 supported_mcm_methods = [ ]

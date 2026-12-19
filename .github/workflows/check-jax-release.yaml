@@ -94,9 +94,13 @@ jobs:
         make lit
 
     - name: Run Frontend PyTest suite
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         make pytest
 
     - name: Run Demos
+      env:
+        PYTEST_ADDOPTS: --dist=worksteal
       run: |
         make test-demos

@@ -45,6 +45,7 @@ catalyst_runtime_install(rt_transport)
 
 find_package(Threads REQUIRED)
 find_library(IBVERBS_LIB ibverbs)
+find_library(MLX5_LIB mlx5)
 
 add_custom_target(transport_all)
 add_custom_target(transport_backends)

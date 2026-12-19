@@ -51,6 +51,15 @@ class BalboaLink final : public PeerLink {
 
     void *send_frame() override { return &send_frame_; }
     void send(std::uint32_t seq) override;
+    /// send() for frame mode M: BALBOA carries only BL16 frames.
+    template <frame::Mode M> void post(std::uint32_t seq) {
+        static_assert(M == frame::Mode::BL16, "BALBOA carries only BL16 frames");
+        send(seq);
+    }
+    /// Payload bytes a reply carries: what fits the reply BALBOA asked for.
+    template <frame::Mode M> std::size_t reply_capacity() const {
+        return frame::capacity(M, fpga_.reply_bytes);
+    }
     /// Retire send completions.
     void idle() override {
         if (inflight_ >= SIGNAL_EVERY) {

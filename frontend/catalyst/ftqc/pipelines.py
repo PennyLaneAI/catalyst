@@ -45,7 +45,7 @@ def mbqc_pipeline() -> PipelineStages:
         dev = qp.device("null.qubit", wires=1)
 
         @qp.qjit(pipelines=mbqc_pipeline())
-        @qp.qnode(dev, mcm_method="tree-traversal")
+        @qp.qnode(dev, mcm_method="one-shot")
         def workload():
             m0 = qp.ftqc.measure_arbitrary_basis(wires=0, angle=np.pi/4, plane="XY")
             qp.cond(m0, qp.X, qp.I)(0)

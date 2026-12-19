@@ -184,7 +184,7 @@ class TestMCMPreprocessing:
         ):
             _ = interpreter()
 
-    @pytest.mark.parametrize("mcm_method", ["deferred", "tree-traversal"])
+    @pytest.mark.parametrize("mcm_method", ["deferred", "device"])
     def test_unusupported_mcm_method_error(self, mcm_method):
         """Test that an error is raised if an unsupported mcm_method is used."""
 
