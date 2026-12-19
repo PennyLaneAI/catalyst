@@ -32,11 +32,14 @@ Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 def walk_reachable_decomp_rule_sets(
     initial_requests: list[tuple[OpDecompRequest, set[ModifierState]]],
+    *,
+    estimate_decomps: bool = False,
 ) -> list[DecompTargetSpec]:
     """Build every reachable decomposition rule set in one contextual worklist traversal.
 
     Every modifier state is demand-driven and propagated through resource edges. Revisiting an
-    identity processes only states not handled by an earlier queue entry.
+    identity processes only states not handled by an earlier queue entry. Resource-only rules
+    and their outgoing edges are included only when ``estimate_decomps`` is true.
     """
 
     queue = deque(
@@ -77,7 +80,9 @@ def walk_reachable_decomp_rule_sets(
             continue
 
         previous_states.update(missing_states)
-        new_specs = build_decomp_rule_variants(request, missing_states)
+        new_specs = build_decomp_rule_variants(
+            request, missing_states, estimate_decomps=estimate_decomps
+        )
         target_specs.extend(new_specs)
 
         for child in child_requests(new_specs):

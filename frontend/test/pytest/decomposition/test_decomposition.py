@@ -835,6 +835,7 @@ class TestGenericUtilities:
         """Resource collection failures leave a valid empty captured module."""
         mock_decomp = mocker.MagicMock()
         mock_decomp.name = "FakeRuleName"
+        mock_decomp.resource_only = False
         mock_decomp.get_work_wire_spec.return_value.total = 0
         mock_decomp.compute_resources.side_effect = ValueError("Fake Resource Related Error")
 
@@ -858,6 +859,7 @@ class TestGenericUtilities:
         """Test that decomposition conditions receive compilable operator data."""
         mock_decomp = mocker.MagicMock()
         mock_decomp.name = "FakeRuleName"
+        mock_decomp.resource_only = False
         mock_decomp.get_work_wire_spec.return_value.total = 0
         mock_decomp.compute_resources.return_value.gate_counts = {}
         mock_decomp.is_applicable.side_effect = (
@@ -945,6 +947,47 @@ class TestGenericUtilities:
 
 class TestCollectedResources:
     """Resource collection returns complete records in registry order."""
+
+    @pytest.mark.parametrize("kind", ["distributed", "adjoint", "control"])
+    @pytest.mark.parametrize("estimate_decomps", [False, True])
+    @pytest.mark.parametrize("applicable", [False, True])
+    def test_resource_only_rules(self, kind, estimate_decomps, applicable, mocker):
+        """Only estimation probes resource-only rules, and their conditions still apply."""
+        rule = qp.decomposition.DecompositionRule(
+            resources={qp.X(Wire[1]): 2},
+            conditions=lambda **_: applicable,
+            name="resource_only",
+        )
+        condition = mocker.spy(rule, "is_applicable")
+        resources = mocker.spy(rule, "compute_resources")
+        kwargs = prepare_dynamic_op_kwargs({}, {"reg": 1})
+        lookup_name = "NoParams" if kind == "distributed" else symbolic_op_name("NoParams", kind)
+
+        with local_decomps():
+            add_decomps(lookup_name, rule)
+            if kind == "distributed":
+                collected = collect_resources_for_op(
+                    "NoParams", kwargs, op_cls=NoParams, estimate_decomps=estimate_decomps
+                )
+            else:
+                collected, _ = collect_symbolic_resources(
+                    NoParams,
+                    "NoParams",
+                    kwargs,
+                    False,
+                    kind=kind,
+                    ctrl_wires=(1,) if kind == "control" else (),
+                    ctrl_values=(True,) if kind == "control" else (),
+                    estimate_decomps=estimate_decomps,
+                )
+
+        assert condition.call_count == int(estimate_decomps)
+        assert resources.call_count == int(estimate_decomps and applicable)
+        assert [item.source_rule for item in collected] == (
+            [rule] if estimate_decomps and applicable else []
+        )
+        if collected:
+            assert collected[0].resource_counts_by_id == {"PauliX{}{wires:1}{}": 2}
 
     @pytest.mark.parametrize("kind", ["distributed", "adjoint", "control"])
     @pytest.mark.parametrize("failure_stage", ["compute_resources", "graph_op_id"])

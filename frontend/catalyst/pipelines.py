@@ -148,8 +148,10 @@ class CompileOptions:
             argument will be ignored. ``True`` by default.
         estimate_decomps (bool): Prepare reachable decomposition rules for resource estimation
             using their registered resource counts, without tracing or compiling rule
-            implementations. Requires program capture and ``collect_decomp_rules=True``;
-            otherwise this option is ignored. ``False`` by default.
+            implementations. Includes rules that declare resources without an implementation;
+            these rules are skipped when this option is ``False``. Requires program capture
+            and ``collect_decomp_rules=True``; otherwise this option is ignored. ``False``
+            by default.
         enable_aot_compilation (bool): Controls whether or not to enable ahead-of-time compilation.
             If ``True``, the QJIT object will attempt AOT compilation during object initialization.
             ``True`` by default.

@@ -128,7 +128,9 @@ def _capture_scope_rules(
             precompiled_rule_identities = load_precompiled_rule_identities()
         except Exception as e:
             warnings.warn(f"Failed to load precompiled rules: {e}")
-    for target_spec in walk_reachable_decomp_rule_sets(list(scope.roots.values())):
+    for target_spec in walk_reachable_decomp_rule_sets(
+        list(scope.roots.values()), estimate_decomps=scope.estimate_decomps
+    ):
         for traced_rule in _convert_decomp_target_spec(
             interpreter,
             target_spec,
