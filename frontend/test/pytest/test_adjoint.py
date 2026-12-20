@@ -71,7 +71,7 @@ class TestCatalyst:
 
         device = qp.device(backend, wires=2)
 
-        @qjit(capture=capture_mode)
+        @qjit(capture=capture_mode, collect_decomp_rules=False)
         @qp.qnode(device)
         def C_workflow():
             qp.PauliX(wires=0)
@@ -100,7 +100,7 @@ class TestCatalyst:
 
         device = qp.device(backend, wires=2)
 
-        @qjit(capture=capture_mode)
+        @qjit(capture=capture_mode, collect_decomp_rules=False)
         @qp.qnode(device)
         def C_workflow(theta, val):
             adjoint(qp.RY)(jnp.pi, val)
