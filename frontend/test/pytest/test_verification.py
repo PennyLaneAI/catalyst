@@ -939,6 +939,22 @@ def test_no_variance_returns():
         cir(1.2)
 
 
+def test_parameter_shift_variance():
+    """Captured parameter shift must reject variance instead of returning a wrong Jacobian."""
+
+    @qp.qnode(qp.device("lightning.qubit", wires=1), shots=10_000, diff_method="parameter-shift")
+    def circuit(x):
+        qp.RY(x, 0)
+        return qp.var(qp.Z(0))
+
+    @qjit
+    def derivative(x):
+        return qp.jacobian(circuit)(x)
+
+    with pytest.raises(DifferentiableCompileError, match="Variance returns are forbidden"):
+        derivative(0.7)
+
+
 class TestDynamicQubitAllocationVerification:
     """Test verify_operations handling of Allocate/Deallocate and qjit capability override."""
 
