@@ -1382,6 +1382,7 @@
   `catalyst.run_autograph`, `catalyst.autograph_source`, `catalyst.disable_autograph`, 
   `catalyst.autograph_ignore_fallbacks`, `catalyst.autograph_strict_converstion`, and
   `catalyst.AutoGraphError` are all removed. Use `capture=True` instead.
+  [(#3617)](https://github.com/PennyLaneAI/catalyst/pull/3617)
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
   the `catalyst` import and package version scheme remain unchanged.
