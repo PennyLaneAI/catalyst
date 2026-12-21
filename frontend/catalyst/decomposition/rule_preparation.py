@@ -33,9 +33,9 @@ from pennylane2.typing import AbstractArray, AbstractWires
 
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.modifier_state import ModifierState
-from catalyst.decomposition.op_signature import (
+from catalyst.decomposition.op_specialization import (
     CTRL_WORK_WIRES,
-    OpSignature,
+    OpSpecialization,
 )
 from catalyst.decomposition.rule_arguments import (
     RuleTraceInputs,
@@ -58,12 +58,12 @@ _NON_INVERTIBLE_RESOURCE_TYPES = (qp.ops.MidMeasure, qp.ops.PauliMeasure)
 class _RuleBuilderArgs(TypedDict):
     """Shared builder arguments.
 
-    Typed keys keep operator names and signatures distinct when unpacking ``**common`` in
+    Typed keys keep operator names and specializations distinct when unpacking ``**common`` in
     `build_decomp_rule_variants`.
     """
 
     op_name: str
-    base: OpSignature
+    base: OpSpecialization
     dynamic_shape: dict
     wire_lens: dict
     static_data: dict
@@ -79,13 +79,13 @@ class CollectedRule:
     Attributes:
         source_rule: PennyLane rule, including its implementation and frontend name.
         resource_counts_by_op: Raw resource operations and their counts, used for graph traversal.
-        resource_counts_by_signature: Resource signatures and their counts, adjusted for the
-            target's modifiers during collection or preparation.
+        resource_counts_by_specialization: Resource specializations and their counts, adjusted
+            for the target's modifiers during collection or preparation.
     """
 
     source_rule: DecompositionRule
     resource_counts_by_op: dict[Operator, int]
-    resource_counts_by_signature: dict[OpSignature, int]
+    resource_counts_by_specialization: dict[OpSpecialization, int]
 
 
 @dataclass
@@ -100,14 +100,14 @@ class DecompRuleSpec:
             :class:`RuleTraceInputs`.
         frontend_name: Name of the PennyLane decomposition rule, retained for fixed and excluded
             rule selection.
-        resource_counts_by_signature: Signature-to-count mapping attached to the lowered
+        resource_counts_by_specialization: Specialization-to-count mapping attached to the lowered
             function.
         resource_counts_by_op: Operator-to-count mapping used to traverse outgoing resource edges.
     """
 
     prepared_rule_fn: Callable[..., None]
     frontend_name: str
-    resource_counts_by_signature: dict[OpSignature, int]
+    resource_counts_by_specialization: dict[OpSpecialization, int]
     resource_counts_by_op: dict[Operator, int]
 
 
@@ -121,7 +121,7 @@ class DecompTargetSpec:
     Attributes:
         rules: Applicable rule alternatives for this target.
         trace_inputs: Shared abstract arguments and operand layout used to trace the rules.
-        target: Signature, with modifiers, of the operator every rule in the set decomposes.
+        target: Specialization, with modifiers, of the operator every rule in the set decomposes.
         modifier_context: Additional modifiers propagated to resource operations when
             discovering child rules. May differ from the target's modifiers because
             registered rules can already account for them in their resource operations.
@@ -130,7 +130,7 @@ class DecompTargetSpec:
 
     rules: list[DecompRuleSpec]
     trace_inputs: RuleTraceInputs
-    target: OpSignature
+    target: OpSpecialization
     modifier_context: ModifierState
     reject_noninvertible: bool = False
 
@@ -140,7 +140,7 @@ def _resources_have_measurement(gate_counts) -> bool:
     return any(isinstance(op, _NON_INVERTIBLE_RESOURCE_TYPES) for op in gate_counts)
 
 
-def _adjoint_folds_to_base(resources: dict[OpSignature, int], base: OpSignature) -> bool:
+def _adjoint_folds_to_base(resources: dict[OpSpecialization, int], base: OpSpecialization) -> bool:
     """Whether an ``Adjoint(op)`` rule's resources are a single unmodified copy of the base op.
 
     This holds for ``adjoint_rotation`` and ``self_adjoint`` to simplify the rule registry
@@ -149,8 +149,8 @@ def _adjoint_folds_to_base(resources: dict[OpSignature, int], base: OpSignature)
     modified static data; such rules are not considered a fold.
 
     Args:
-        resources (dict): the rule's resources as ``{resource signature: count}``
-        base (OpSignature): the signature of the base operator the rule was probed with
+        resources (dict): the rule's resources as ``{resource specialization: count}``
+        base (OpSpecialization): the specialization of the base operator the rule was probed with
 
     Returns:
         bool: whether the rule folds ``Adjoint(op)`` to a single unmodified ``op``
@@ -263,17 +263,17 @@ def collect_resources_for_op(
             # for the original op of the rule
             with qp.capture.toggle_ctx(True):
                 resources = rule.compute_resources(*args, **kwargs)
-            # A distributed rule produces modified gates, so each signature is generated in its
+            # A distributed rule produces modified gates, so each specialization is generated in its
             # modified form straight from the resource op instance.
-            resource_counts_by_signature = {
-                OpSignature.from_operator(op, modifiers): count
+            resource_counts_by_specialization = {
+                OpSpecialization.from_operator(op, modifiers): count
                 for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
                 CollectedRule(
                     source_rule=rule,
                     resource_counts_by_op=resources.gate_counts,
-                    resource_counts_by_signature=resource_counts_by_signature,
+                    resource_counts_by_specialization=resource_counts_by_specialization,
                 )
             )
         except Exception as e:
@@ -287,7 +287,7 @@ def collect_resources_for_op(
 
 def build_decomp_target_spec(
     op_name: str,
-    base: OpSignature,
+    base: OpSpecialization,
     dynamic_shape,
     wire_lens,
     static_data,
@@ -302,14 +302,14 @@ def build_decomp_target_spec(
     synthesized into rules for ``Adjoint(op_name)`` (aka the "distribution" pathway). Each base
     rule body is wrapped in a ``qp.adjoint`` region (reduced to op-level modified gates by
     ``adjoint-lowering`` within the decomposition pass), the ``target_gate`` updates to the adjoint
-    signature, and each produced op in the resources is wrapped in ``Adjoint(...)``.
+    specialization, and each produced op in the resources is wrapped in ``Adjoint(...)``.
 
     When ``modifiers`` carries controls, the analogous "distribution" pathway is applied for
     control: each base rule body is wrapped in ``qp.ctrl(..., control=<n wires>)`` (reduced to
     op-level controlled gates by ``ctrl-lowering`` within the decomposition pass), the
     ``target_gate`` becomes ``<n>C(op_name)`` and each produced resource op is wrapped in the same
     ``<n>C(...)`` modifier. The control work wires are handed to the region and carried by the
-    target and resource signatures alike.
+    target and resource specializations alike.
 
     The two may be combined to synthesize the nested modifier ``<n>C(Adjoint(op_name))``: adjoint is
     applied innermost and control outermost (the canonical order matching the compiler's
@@ -317,7 +317,7 @@ def build_decomp_target_spec(
 
     Args:
         op_name (str): the operator's name and fallback registry name
-        base (OpSignature): the signature of the unmodified operator
+        base (OpSpecialization): the specialization of the unmodified operator
         dynamic_shape (dict): dynamic argument names to their MLIR types
         wire_lens (dict): wire argument names to their lengths
         static_data (dict): compiler-static argument names to their values
@@ -395,7 +395,7 @@ def build_decomp_target_spec(
             DecompRuleSpec(
                 prepared_rule_fn=rule_to_callable(rule),
                 frontend_name=rule.name,
-                resource_counts_by_signature=collected.resource_counts_by_signature,
+                resource_counts_by_specialization=collected.resource_counts_by_specialization,
                 resource_counts_by_op=collected.resource_counts_by_op,
             )
         )
@@ -481,16 +481,17 @@ def collect_symbolic_resources(
             with qp.capture.toggle_ctx(True):
                 resources = rule.compute_resources(**probe_args)
             # The rule body names the ops it produces itself, so unlike the distribution pathway
-            # these signatures carry no added modifier; a resource that is itself symbolic is
+            # these specializations carry no added modifier; a resource that is itself symbolic is
             # spelled the way the compiler spells it (see :meth:`ModifierState.peel_modifiers`).
-            resource_counts_by_signature = {
-                OpSignature.from_operator(op): count for op, count in resources.gate_counts.items()
+            resource_counts_by_specialization = {
+                OpSpecialization.from_operator(op): count
+                for op, count in resources.gate_counts.items()
             }
             collected_rules.append(
                 CollectedRule(
                     source_rule=rule,
                     resource_counts_by_op=resources.gate_counts,
-                    resource_counts_by_signature=resource_counts_by_signature,
+                    resource_counts_by_specialization=resource_counts_by_specialization,
                 )
             )
         except Exception as e:  # pylint: disable=broad-except
@@ -503,7 +504,7 @@ def collect_symbolic_resources(
 
 def build_registered_decomp_target_spec(
     op_name: str,
-    base: OpSignature,
+    base: OpSpecialization,
     dynamic_shape,
     wire_lens,
     static_data,
@@ -528,7 +529,7 @@ def build_registered_decomp_target_spec(
 
     Args:
         op_name (str): the base operator's name
-        base (OpSignature): the signature of the base operator
+        base (OpSpecialization): the specialization of the base operator
         dynamic_shape (dict): dynamic argument names to their MLIR types
         wire_lens (dict): wire argument names to their lengths
         static_data (dict): compiler-static argument names to their values
@@ -594,13 +595,13 @@ def build_registered_decomp_target_spec(
     #       spelling.
     #  - Under ctrl, every other produced op additionally gains the control modifier.
     if kind == "adjoint":
-        probe_base = OpSignature.from_operator(probe_args["base"])
+        probe_base = OpSpecialization.from_operator(probe_args["base"])
         for collected in collected_rules:
-            if _adjoint_folds_to_base(collected.resource_counts_by_signature, probe_base):
-                collected.resource_counts_by_signature = {base.with_modifiers(controls): 1}
+            if _adjoint_folds_to_base(collected.resource_counts_by_specialization, probe_base):
+                collected.resource_counts_by_specialization = {base.with_modifiers(controls): 1}
             elif wrap_control:
-                collected.resource_counts_by_signature = {
-                    OpSignature.from_operator(op, controls): count
+                collected.resource_counts_by_specialization = {
+                    OpSpecialization.from_operator(op, controls): count
                     for op, count in collected.resource_counts_by_op.items()
                 }
 
@@ -666,7 +667,7 @@ def build_registered_decomp_target_spec(
             DecompRuleSpec(
                 prepared_rule_fn=rule_to_callable(rule),
                 frontend_name=rule.name,
-                resource_counts_by_signature=collected.resource_counts_by_signature,
+                resource_counts_by_specialization=collected.resource_counts_by_specialization,
                 resource_counts_by_op=collected.resource_counts_by_op,
             )
         )

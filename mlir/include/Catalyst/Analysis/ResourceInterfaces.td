@@ -21,7 +21,7 @@ include "mlir/IR/OpBase.td"
 // implementing these interfaces so the analysis does not hard-code op names.
 // Each interface maps to one ResourceResult field:
 //   ResourceQuantumOpInterface      -> operations[name][{numQubits, numParams}], and
-//                                      detailedOperations[signature]
+//                                      detailedOperations[specialization]
 //   ResourceAllocQubitOpInterface   -> num_alloc_qubits
 //   ResourceMeasurementOpInterface  -> measurements[name]
 
@@ -44,8 +44,8 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
     `(name, numQubits, numParams)`. Region-level adjoint wrapping is handled
     by the analysis; ops only expose their own adjoint flag when present.
 
-    Each op also has an operator signature, its identity. When detailed operations
-    are collected, the analysis counts them by signature in
+    Each op also has an operator specialization, its identity. When detailed operations
+    are collected, the analysis counts them by specialization in
     `ResourceResult::detailedOperations`.
   }];
 
@@ -84,10 +84,11 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
         /*default=*/[{ return mlir::DictionaryAttr::get($_op->getContext()); }]
     >,
     InterfaceMethod<
-        "Return the operator signature of this op, with its own modifiers. By default, the "
-        "signature is the resource name, the target qubits as one wire argument, and the static "
-        "data. Ops of a frontend operator return that operator's signature.",
-        "::catalyst::quantum::OpSignatureAttr", "getResourceSignature", (ins), /*methodBody*/[{}],
+        "Return the operator specialization of this op, with its own modifiers. By default, the "
+        "specialization is the resource name, the target qubits as one wire argument, and the "
+        "static data. Ops of a frontend operator return that operator's specialization.",
+        "::catalyst::quantum::OpSpecializationAttr", "getResourceSpecialization", (ins),
+        /*methodBody*/[{}],
         /*default=*/[{
             ::catalyst::quantum::WireLens wires;
             if (uint64_t numQubits = $_op.getResourceNumQubits()) {
@@ -96,7 +97,7 @@ def ResourceQuantumOpInterface : OpInterface<"ResourceQuantumOpInterface"> {
             ::catalyst::quantum::OpModifiers modifiers;
             modifiers.adjoint = $_op.getResourceAdjointFlag();
             modifiers.numCtrls = $_op.getResourceNumCtrlQubits();
-            return ::catalyst::quantum::OpSignatureAttr::get(
+            return ::catalyst::quantum::OpSpecializationAttr::get(
                 $_op->getContext(), $_op.getResourceName(), {}, wires,
                 $_op.getResourceStaticData(), std::nullopt, modifiers);
         }]

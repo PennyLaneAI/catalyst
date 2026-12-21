@@ -102,13 +102,14 @@ struct GraphDecompositionPass : public impl::GraphDecompositionPassBase<GraphDec
             catalyst::ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/true);
             llvm::StringRef entryFuncName = analysis.getEntryFunc();
 
-            llvm::SmallVector<OpSignatureAttr> signatures;
+            llvm::SmallVector<OpSpecializationAttr> specializations;
             if (const catalyst::ResourceResult *flat =
                     analysis.getFlattenedResource(entryFuncName)) {
-                signatures.append(flat->observedSignatures.begin(), flat->observedSignatures.end());
+                specializations.append(flat->observedSpecializations.begin(),
+                                       flat->observedSpecializations.end());
             }
 
-            graph = GraphPrep::prepareGraph(module, signatures,
+            graph = GraphPrep::prepareGraph(module, specializations,
                                             {
                                                 .targetGateSetOption = targetGateSetOption,
                                                 .fixedDecompsOption = fixedDecompsOption,

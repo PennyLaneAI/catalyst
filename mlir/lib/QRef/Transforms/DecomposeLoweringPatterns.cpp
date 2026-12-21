@@ -147,17 +147,18 @@ func::CallOp cloneAndCallRule(PatternRewriter &rewriter, func::FuncOp originalRu
 
 struct DecomposableOpPattern final : public OpInterfaceRewritePattern<DecomposableOp> {
   private:
-    const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &decompositionRegistry;
+    const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &decompositionRegistry;
     bool inlineRuleBody;
     const llvm::StringSet<llvm::MallocAllocator> &targetGateSet;
     SymbolTable &moduleSymbolTable;
     mutable llvm::DenseMap<func::FuncOp, func::FuncOp> rulesToClonedFuncs;
 
   public:
-    DecomposableOpPattern(MLIRContext *context,
-                          const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &registry,
-                          bool inlineRule, const llvm::StringSet<llvm::MallocAllocator> &gateSet,
-                          SymbolTable &symbolTable)
+    DecomposableOpPattern(
+        MLIRContext *context,
+        const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &registry,
+        bool inlineRule, const llvm::StringSet<llvm::MallocAllocator> &gateSet,
+        SymbolTable &symbolTable)
         : OpInterfaceRewritePattern<DecomposableOp>(context), decompositionRegistry(registry),
           inlineRuleBody(inlineRule), targetGateSet(gateSet), moduleSymbolTable(symbolTable) {};
 
@@ -185,9 +186,10 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
             return failure();
         }
 
-        // Find the decomposition rule for the op's signature. A modified op (`Adjoint(Op)`/`C(Op)`)
-        // has its own signature, so it never matches the rule of its base gate.
-        func::FuncOp rule = decompositionRegistry.lookup(op.getSignature());
+        // Find the decomposition rule for the op's specialization. A modified op
+        // (`Adjoint(Op)`/`C(Op)`) has its own specialization, so it never matches the rule of its
+        // base gate.
+        func::FuncOp rule = decompositionRegistry.lookup(op.getSpecialization());
         if (!rule) {
             return failure();
         }
@@ -244,7 +246,7 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
 
 void populateDecomposeLoweringPatterns(
     RewritePatternSet &patterns,
-    const llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &decompositionRegistry,
+    const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &decompositionRegistry,
     bool inlineRuleBody, const llvm::StringSet<llvm::MallocAllocator> &targetGateSet,
     SymbolTable &moduleSymbolTable) {
     patterns.add<DecomposableOpPattern>(patterns.getContext(), decompositionRegistry,

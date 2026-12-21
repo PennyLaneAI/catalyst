@@ -76,15 +76,15 @@ struct DecomposeLoweringPass : impl::DecomposeLoweringPassBase<DecomposeLowering
     }
 
   private:
-    llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> decompositionRegistry;
+    llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> decompositionRegistry;
     llvm::StringSet<llvm::MallocAllocator> targetGateSet;
 
     // Function to discover and register decomposition functions from a module
-    // It's bookkeeping the signature each rule decomposes, and the decomposition function that
+    // It's bookkeeping the specialization each rule decomposes, and the decomposition function that
     // decomposes it
     void discoverAndRegisterDecompositions(
         ModuleOp module,
-        llvm::DenseMap<quantum::OpSignatureAttr, func::FuncOp> &decompositionRegistry,
+        llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &decompositionRegistry,
         llvm::StringSet<> targetRules) {
         module.walk([&](func::FuncOp func) {
             // if targetRules is provided, only add requested rules
@@ -92,7 +92,7 @@ struct DecomposeLoweringPass : impl::DecomposeLoweringPassBase<DecomposeLowering
                 return WalkResult::skip();
             }
 
-            if (quantum::OpSignatureAttr target = DecompUtils::getTargetSignature(func)) {
+            if (quantum::OpSpecializationAttr target = DecompUtils::getTargetSpecialization(func)) {
                 decompositionRegistry[target] = func;
             }
             // No need to walk into the function body

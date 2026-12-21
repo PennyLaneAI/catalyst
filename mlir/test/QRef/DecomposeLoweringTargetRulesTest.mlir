@@ -18,21 +18,21 @@
 // Test that decompose-lowering only applies the rules requested by the `target-rules` option when present
 
 // ALL: func.func private @my_X_decomp
-func.func private @my_X_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"X", wires = [wires: 1]>} {
+func.func private @my_X_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"X", wires = [wires: 1]>} {
     %angle = arith.constant 1.57 : f64
     %out = quantum.custom "RX"(%angle) %q : !quantum.bit
     return %out : !quantum.bit
 }
 
 // ALL: func.func private @my_Y_decomp
-func.func private @my_Y_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Y", wires = [wires: 1]>} {
+func.func private @my_Y_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Y", wires = [wires: 1]>} {
     %angle = arith.constant 1.57 : f64
     %out = quantum.custom "RY"(%angle) %q : !quantum.bit
     return %out : !quantum.bit
 }
 
 // ALL: func.func private @my_Z_decomp
-func.func private @my_Z_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Z", wires = [wires: 1]>} {
+func.func private @my_Z_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Z", wires = [wires: 1]>} {
     %angle = arith.constant 1.57 : f64
     %out = quantum.custom "RZ"(%angle) %q : !quantum.bit
     return %out : !quantum.bit

@@ -197,13 +197,13 @@ TEST(ResourceAnalysis, MutualRecursionKeepsExternalModifiersAndNonrecursiveCalls
         EXPECT_EQ(flat->functionCalls.lookup("second"), 1);
         if (detailed) {
             EXPECT_EQ(flat->detailedOperations.size(), 2u);
-            EXPECT_EQ(flat->observedSignatures.size(), 2u);
+            EXPECT_EQ(flat->observedSpecializations.size(), 2u);
         }
     }
     EXPECT_EQ(warnings, 2u);
 }
 
-TEST(ResourceAnalysis, DetailedOperationsAreCountedBySignature) {
+TEST(ResourceAnalysis, DetailedOperationsAreCountedBySpecialization) {
     MLIRContext context;
     context.loadDialect<func::FuncDialect, quantum::QuantumDialect, pbc::PBCDialect>();
     auto module = parseSourceString<ModuleOp>(R"mlir(
@@ -223,9 +223,10 @@ TEST(ResourceAnalysis, DetailedOperationsAreCountedBySignature) {
     ASSERT_NE(flat, nullptr);
 
     Builder builder(&context);
-    auto hadamard = quantum::OpSignatureAttr::get(&context, "Hadamard", {}, {{"wires", 1}});
-    auto measure = quantum::OpSignatureAttr::get(&context, "MidCircuitMeasure", {}, {{"wires", 1}});
-    auto ppr = quantum::OpSignatureAttr::get(
+    auto hadamard = quantum::OpSpecializationAttr::get(&context, "Hadamard", {}, {{"wires", 1}});
+    auto measure =
+        quantum::OpSpecializationAttr::get(&context, "MidCircuitMeasure", {}, {{"wires", 1}});
+    auto ppr = quantum::OpSpecializationAttr::get(
         &context, "PPR-pi/4", {}, {{"wires", 2}},
         builder.getDictionaryAttr(builder.getNamedAttr("pauli_word", builder.getStringAttr("XZ"))));
     EXPECT_EQ(flat->detailedOperations.size(), 3u);
@@ -234,7 +235,7 @@ TEST(ResourceAnalysis, DetailedOperationsAreCountedBySignature) {
     EXPECT_EQ(flat->detailedOperations.lookup(ppr), 2);
 
     // Only decomposable operations are registered with the decomposition graph.
-    EXPECT_EQ(flat->observedSignatures.size(), 1u);
-    EXPECT_TRUE(flat->observedSignatures.contains(hadamard));
+    EXPECT_EQ(flat->observedSpecializations.size(), 1u);
+    EXPECT_TRUE(flat->observedSpecializations.contains(hadamard));
 }
 } // namespace

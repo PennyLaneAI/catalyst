@@ -35,7 +35,7 @@ namespace qref {
 using quantum::DynamicShape;
 using quantum::WireLens;
 
-quantum::OpSignatureAttr defaultGetSignature(mlir::Operation *op);
+quantum::OpSpecializationAttr defaultGetSpecialization(mlir::Operation *op);
 
 } // namespace qref
 } // namespace catalyst

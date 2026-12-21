@@ -140,13 +140,13 @@ void QuantumDialect::registerAttributes() {
 }
 
 //===----------------------------------------------------------------------===//
-// OpSignatureAttr
+// OpSpecializationAttr
 //===----------------------------------------------------------------------===//
 
-OpSignatureAttr OpSignatureAttr::get(MLIRContext *context, StringRef name,
-                                     const DynamicShape &params, const WireLens &wires,
-                                     DictionaryAttr staticData, std::optional<uint64_t> uid,
-                                     OpModifiers modifiers) {
+OpSpecializationAttr OpSpecializationAttr::get(MLIRContext *context, StringRef name,
+                                               const DynamicShape &params, const WireLens &wires,
+                                               DictionaryAttr staticData,
+                                               std::optional<uint64_t> uid, OpModifiers modifiers) {
     return Base::get(context, StringAttr::get(context, name), buildParams(context, params),
                      buildWires(context, wires),
                      staticData ? staticData : DictionaryAttr::get(context), uid, modifiers.adjoint,
@@ -154,11 +154,11 @@ OpSignatureAttr OpSignatureAttr::get(MLIRContext *context, StringRef name,
                      modifiers.numWorkWires > 0 && modifiers.borrowedWorkWires);
 }
 
-LogicalResult OpSignatureAttr::verify(function_ref<InFlightDiagnostic()> emitError, StringAttr name,
-                                      ArrayAttr params, DictionaryAttr wires,
-                                      DictionaryAttr staticData, std::optional<uint64_t> uid,
-                                      bool adjoint, unsigned numCtrls, unsigned numWorkWires,
-                                      bool borrowedWorkWires) {
+LogicalResult OpSpecializationAttr::verify(function_ref<InFlightDiagnostic()> emitError,
+                                           StringAttr name, ArrayAttr params, DictionaryAttr wires,
+                                           DictionaryAttr staticData, std::optional<uint64_t> uid,
+                                           bool adjoint, unsigned numCtrls, unsigned numWorkWires,
+                                           bool borrowedWorkWires) {
     if (!name || name.getValue().empty()) {
         return emitError() << "expected a non-empty operator name";
     }
@@ -202,7 +202,7 @@ LogicalResult OpSignatureAttr::verify(function_ref<InFlightDiagnostic()> emitErr
     return success();
 }
 
-Attribute OpSignatureAttr::parse(AsmParser &parser, Type) {
+Attribute OpSpecializationAttr::parse(AsmParser &parser, Type) {
     MLIRContext *context = parser.getContext();
     std::string name;
     if (parser.parseLess() || parser.parseString(&name)) {
@@ -288,7 +288,7 @@ Attribute OpSignatureAttr::parse(AsmParser &parser, Type) {
                 return {};
             }
         } else {
-            parser.emitError(loc) << "unknown operator signature field '" << field << "'";
+            parser.emitError(loc) << "unknown operator specialization field '" << field << "'";
             return {};
         }
     }
@@ -313,7 +313,7 @@ Attribute OpSignatureAttr::parse(AsmParser &parser, Type) {
                       modifiers.numWorkWires > 0 && modifiers.borrowedWorkWires);
 }
 
-void OpSignatureAttr::print(AsmPrinter &printer) const {
+void OpSpecializationAttr::print(AsmPrinter &printer) const {
     printer << '<';
     printer.printString(getName().getValue());
 
@@ -363,7 +363,7 @@ void OpSignatureAttr::print(AsmPrinter &printer) const {
     printer << '>';
 }
 
-DynamicShape OpSignatureAttr::getDynamicShape() const {
+DynamicShape OpSpecializationAttr::getDynamicShape() const {
     DynamicShape params;
     for (Attribute param : getParams()) {
         auto entry = cast<ArrayAttr>(param);
@@ -376,7 +376,7 @@ DynamicShape OpSignatureAttr::getDynamicShape() const {
     return params;
 }
 
-WireLens OpSignatureAttr::getWireLens() const {
+WireLens OpSpecializationAttr::getWireLens() const {
     WireLens wires;
     for (NamedAttribute wire : getWires()) {
         int64_t length = cast<IntegerAttr>(wire.getValue()).getValue().getSExtValue();
@@ -386,7 +386,7 @@ WireLens OpSignatureAttr::getWireLens() const {
     return wires;
 }
 
-size_t OpSignatureAttr::getNumBaseWires() const {
+size_t OpSpecializationAttr::getNumBaseWires() const {
     size_t count = 0;
     for (const auto &wire : getWireLens()) {
         if (wire.second == kDynamicNumWires) {
@@ -397,21 +397,21 @@ size_t OpSignatureAttr::getNumBaseWires() const {
     return count;
 }
 
-OpModifiers OpSignatureAttr::getModifiers() const {
+OpModifiers OpSpecializationAttr::getModifiers() const {
     return {getAdjoint(), getNumCtrls(), getNumWorkWires(), getBorrowedWorkWires()};
 }
 
-OpSignatureAttr OpSignatureAttr::withModifiers(const OpModifiers &modifiers) const {
+OpSpecializationAttr OpSpecializationAttr::withModifiers(const OpModifiers &modifiers) const {
     return Base::get(getContext(), getName(), getParams(), getWires(), getStaticData(), getUid(),
                      modifiers.adjoint, modifiers.numCtrls, modifiers.numWorkWires,
                      modifiers.numWorkWires > 0 && modifiers.borrowedWorkWires);
 }
 
-std::string OpSignatureAttr::getModifiedName() const {
+std::string OpSpecializationAttr::getModifiedName() const {
     return wrapModifiers(getName().getValue(), getAdjoint(), getNumCtrls());
 }
 
-std::string OpSignatureAttr::serialize() const {
+std::string OpSpecializationAttr::serialize() const {
     std::string out;
     llvm::raw_string_ostream os(out);
     os << getModifiedName();

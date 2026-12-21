@@ -47,7 +47,7 @@ module @two_hadamards {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @Hadamard_to_RY_decomp
-  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     %cst = arith.constant 3.1415926535897931 : f64
     %cst_0 = arith.constant 1.5707963267948966 : f64
     %out_qubits = quantum.custom "RZ"(%cst) %arg0 : !quantum.bit
@@ -89,7 +89,7 @@ module @single_hadamard {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @Hadamard_to_RY_decomp
-  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
       %cst = arith.constant 3.1415926535897931 : f64
       %cst_0 = arith.constant 1.5707963267948966 : f64
       %out_qubits = quantum.custom "RZ"(%cst) %arg0 : !quantum.bit
@@ -135,14 +135,14 @@ module @recursive {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @Hadamard_to_RY_decomp
-  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     %out_qubits_0 = quantum.custom "RZRY"() %arg0 : !quantum.bit
     return %out_qubits_0 : !quantum.bit
   }
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @RZRY_decomp
-  func.func private @RZRY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"RZRY", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @RZRY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"RZRY", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     %cst = arith.constant 3.1415926535897931 : f64
     %cst_0 = arith.constant 1.5707963267948966 : f64
     %out_qubits_1 = quantum.custom "RZ"(%cst) %arg0 : !quantum.bit
@@ -201,7 +201,7 @@ module @param_rxry {
   // Decomposition function expects tensor<f64> while operation provides f64
   // ALL: func.func private @ParametrizedRXRY_decomp
   func.func private @ParametrizedRXRY_decomp(%arg0: tensor<f64>, %arg1: !quantum.bit) -> !quantum.bit
-      attributes {target_gate = #quantum.op_signature<"ParametrizedRXRY", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+      attributes {target_gate = #quantum.op_specialization<"ParametrizedRXRY", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     %extracted = tensor.extract %arg0[] : tensor<f64>
     %out_qubits = quantum.custom "RX"(%extracted) %arg1 : !quantum.bit
     %extracted_0 = tensor.extract %arg0[] : tensor<f64>
@@ -275,7 +275,7 @@ module @qreg_base_circuit {
     // Decomposition function should be retained for future passes
     // ALL: func.func private @Test_rule_1
     func.func private @Test_rule_1(%arg0: !quantum.reg, %arg1: tensor<f64>, %arg2: tensor<1xi64>) -> !quantum.reg
-        attributes {target_gate = #quantum.op_signature<"Test", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+        attributes {target_gate = #quantum.op_specialization<"Test", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
       %cst = stablehlo.constant dense<0.000000e+00> : tensor<f64>
       %10 = quantum.extract %arg0[ 0] : !quantum.reg -> !quantum.bit
       %mres, %out_qubit = quantum.measure %10 : i1, !quantum.bit
@@ -309,7 +309,7 @@ module @qreg_base_circuit {
     // Decomposition function should be retained for future passes
     // ALL: func.func private @RzDecomp_rule_1
     func.func private @RzDecomp_rule_1(%arg0: !quantum.reg, %arg1: tensor<f64>, %arg2: tensor<1xi64>) -> !quantum.reg
-        attributes {target_gate = #quantum.op_signature<"RzDecomp", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+        attributes {target_gate = #quantum.op_specialization<"RzDecomp", params = [0: f64], wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
       %0 = stablehlo.slice %arg2 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
       %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
       %extracted = tensor.extract %1[] : tensor<i64>
@@ -374,7 +374,7 @@ module @multi_wire_cnot_decomposition {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @CNOT_rule_cz_rz_ry
-  func.func private @CNOT_rule_cz_rz_ry(%arg0: !quantum.reg, %arg1: tensor<2xi64>) -> !quantum.reg attributes {target_gate = #quantum.op_signature<"CNOT", wires = [wires: 2]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @CNOT_rule_cz_rz_ry(%arg0: !quantum.reg, %arg1: tensor<2xi64>) -> !quantum.reg attributes {target_gate = #quantum.op_specialization<"CNOT", wires = [wires: 2]>, llvm.linkage = #llvm.linkage<internal>} {
     // CNOT decomposition: CNOT = (I ⊗ H) * CZ * (I ⊗ H)
     %cst = arith.constant 1.5707963267948966 : f64
     %cst_0 = arith.constant 3.1415926535897931 : f64
@@ -460,7 +460,7 @@ module @cnot_alternative_decomposition {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @CNOT_rule_h_cnot_h
-  func.func private @CNOT_rule_h_cnot_h(%arg0: !quantum.bit, %arg1: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {target_gate = #quantum.op_signature<"CNOT", wires = [wires: 2]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @CNOT_rule_h_cnot_h(%arg0: !quantum.bit, %arg1: !quantum.bit) -> (!quantum.bit, !quantum.bit) attributes {target_gate = #quantum.op_specialization<"CNOT", wires = [wires: 2]>, llvm.linkage = #llvm.linkage<internal>} {
     // CNOT decomposition: CNOT = (I ⊗ H) * CZ * (I ⊗ H)
     %cst = arith.constant 1.5707963267948966 : f64
     %cst_0 = arith.constant 3.1415926535897931 : f64
@@ -518,7 +518,7 @@ module @mcm_example {
 
   // Decomposition function should be retained for future passes
   // ALL: func.func private @rz_ry
-  func.func private @rz_ry(%arg0: !quantum.reg, %arg1: tensor<1xi64>) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1]>} {
+  func.func private @rz_ry(%arg0: !quantum.reg, %arg1: tensor<1xi64>) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1]>} {
     %cst = arith.constant 3.1415926535897931 : f64
     %cst_0 = arith.constant 1.5707963267948966 : f64
     %0 = stablehlo.slice %arg1 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
@@ -579,7 +579,7 @@ module @circuit_with_multirz {
   }
 
   // ALL: func.func private @Hadamard_to_RY_decomp
-  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
+  func.func private @Hadamard_to_RY_decomp(%arg0: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1]>, llvm.linkage = #llvm.linkage<internal>} {
     %cst = arith.constant 3.1415926535897931 : f64
     %cst_0 = arith.constant 1.5707963267948966 : f64
     %out_qubits = quantum.custom "RZ"(%cst) %arg0 : !quantum.bit
@@ -588,7 +588,7 @@ module @circuit_with_multirz {
   }
 
   // ALL: func.func private @_multi_rz_decomposition_wires_1
-  func.func private @_multi_rz_decomposition_wires_1(%arg0: !quantum.reg, %arg1: tensor<1xf64>, %arg2: tensor<1xi64>) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_signature<"MultiRZ", params = [theta: f64], wires = [wires: 1]>} {
+  func.func private @_multi_rz_decomposition_wires_1(%arg0: !quantum.reg, %arg1: tensor<1xf64>, %arg2: tensor<1xi64>) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_specialization<"MultiRZ", params = [theta: f64], wires = [wires: 1]>} {
     %0 = stablehlo.slice %arg2 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %extracted = tensor.extract %1[] : tensor<i64>
@@ -623,7 +623,7 @@ module @circuit_with_operator_op {
 
   // ALL-LABEL: func.func private @_my_dummy_decomp
   func.func private @_my_dummy_decomp(%arg0: !quantum.reg, %arg1: tensor<1xf64>, %arg2: tensor<1xi64>) -> !quantum.reg attributes
-      {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_signature<"DummyOp", params = [arg: f64], wires = [wires: 1], static = {metadata = "word"}>} {
+      {llvm.linkage = #llvm.linkage<internal>, num_wires = 1 : i64, target_gate = #quantum.op_specialization<"DummyOp", params = [arg: f64], wires = [wires: 1], static = {metadata = "word"}>} {
     %0 = stablehlo.slice %arg2 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %extracted = tensor.extract %1[] : tensor<i64>
@@ -672,7 +672,7 @@ module @qreg_at_not_first_arg {
   }
 
   // ALL: func.func private @my_cnot
-  func.func private @my_cnot(%arg0: tensor<2xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {target_gate = #quantum.op_signature<"CNOT", wires = [wires: 2]>} {
+  func.func private @my_cnot(%arg0: tensor<2xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {target_gate = #quantum.op_specialization<"CNOT", wires = [wires: 2]>} {
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<2xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %2 = stablehlo.slice %arg0 [1:2] : (tensor<2xi64>) -> tensor<1xi64>
@@ -717,7 +717,7 @@ module @test_paulirot {
     }
 
     // ALL: my_paulirot_decomp
-    func.func private @my_paulirot_decomp(%inreg : !quantum.reg, %angle_tensor : tensor<f64>, %q_tensor : tensor<3xi64>) -> !quantum.reg attributes {target_gate = #quantum.op_signature<"PauliRot", params = [theta: f64], wires = [wires: 3], static = {pauli_word = "ZXY"}>} {
+    func.func private @my_paulirot_decomp(%inreg : !quantum.reg, %angle_tensor : tensor<f64>, %q_tensor : tensor<3xi64>) -> !quantum.reg attributes {target_gate = #quantum.op_specialization<"PauliRot", params = [theta: f64], wires = [wires: 3], static = {pauli_word = "ZXY"}>} {
         %pi_by_2 = arith.constant 1.57 : f64
         %m_pi_by_2 = arith.constant -1.57 : f64
         %angle = tensor.extract %angle_tensor[] : tensor<f64>
@@ -775,7 +775,7 @@ module @null_decomp_rule{
   }
 
   // ALL: func.func private @null_decomp
-  func.func private @null_decomp() attributes {target_gate = #quantum.op_signature<"PauliX", wires = [wires: 1]>} {
+  func.func private @null_decomp() attributes {target_gate = #quantum.op_specialization<"PauliX", wires = [wires: 1]>} {
     return
   }
 }
@@ -797,7 +797,7 @@ module @wireless_decomp_rule{
   }
 
   // ALL: func.func private @adj_gphase
-  func.func private @adj_gphase(%arg0: f64, %arg1: tensor<0xi64>) attributes {target_gate = #quantum.op_signature<"GlobalPhase", params = [phi: f64], adjoint>} {
+  func.func private @adj_gphase(%arg0: f64, %arg1: tensor<0xi64>) attributes {target_gate = #quantum.op_specialization<"GlobalPhase", params = [phi: f64], adjoint>} {
     %0 = arith.negf %arg0 : f64
     quantum.gphase(%0)
     return
@@ -843,7 +843,7 @@ module @different_qreg_values{
   }
 
   // ALL: func.func private @my_cnot
-  func.func private @my_cnot(%arg0: tensor<2xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {target_gate = #quantum.op_signature<"CNOT", wires = [wires: 2]>} {
+  func.func private @my_cnot(%arg0: tensor<2xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {target_gate = #quantum.op_specialization<"CNOT", wires = [wires: 2]>} {
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<2xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
     %2 = stablehlo.slice %arg0 [1:2] : (tensor<2xi64>) -> tensor<1xi64>
@@ -894,7 +894,7 @@ module @test_if {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_specialization<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_specialization<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -941,7 +941,7 @@ module @test_for_loop {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>,  target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>,  target_gate = #quantum.op_specialization<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -996,7 +996,7 @@ module @test_while_loop {
   }
 
   // ALL-LABEL: func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"
-  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_signature<"T", wires = [wires: 1]>} {
+  func.func private @"__builtin__t_phaseshift_T{}{wires:1}{}"(%arg0: tensor<1xi64>, %arg1: !quantum.reg) -> !quantum.reg attributes {llvm.linkage = #llvm.linkage<internal>, resources = {operations = [[#quantum.op_specialization<"PhaseShift", params = [0: f64], wires = [wires: 1]>, 1]]}, target_gate = #quantum.op_specialization<"T", wires = [wires: 1]>} {
     %cst = arith.constant 0.78539816339744828 : f64
     %0 = stablehlo.slice %arg0 [0:1] : (tensor<1xi64>) -> tensor<1xi64>
     %1 = stablehlo.reshape %0 : (tensor<1xi64>) -> tensor<i64>
@@ -1060,7 +1060,7 @@ func.func @shared_groups() attributes {quantum.node} {
 }
 
 func.func private @shared_rule(%r: !quantum.reg, %wires: tensor<5xi64>, %ctrls: tensor<1xi64>, %values: tensor<1xi1>) -> !quantum.reg
-    attributes {target_gate = #quantum.op_signature<"Composite", wires = [a_reg: 2, empty: 0, z_reg: 2], ctrls = 1, borrowed_work_wires = 1>} {
+    attributes {target_gate = #quantum.op_specialization<"Composite", wires = [a_reg: 2, empty: 0, z_reg: 2], ctrls = 1, borrowed_work_wires = 1>} {
   %i0 = arith.constant 0 : index
   %i1 = arith.constant 1 : index
   %i2 = arith.constant 2 : index

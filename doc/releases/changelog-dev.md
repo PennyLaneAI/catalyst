@@ -137,17 +137,17 @@
   }
   ```
 
-  These fields also make up the operator's signature, a `#quantum.op_signature` attribute, which
-  the graph-decomposition pass uses to identify it (see the graph-decomposition entry below).
-  Decomposition-rule functions carry the signature of the operator they decompose in their
-  `target_gate` attribute, and the signatures of the operators they produce, with their counts,
-  in their `resources` attribute:
+  These fields also make up the operator's specialization, a `#quantum.op_specialization`
+  attribute, which the graph-decomposition pass uses to identify it (see the graph-decomposition
+  entry below). Decomposition-rule functions carry the specialization of the operator they
+  decompose in their `target_gate` attribute, and the specializations of the operators they
+  produce, with their counts, in their `resources` attribute:
 
   ```mlir
   func.func private @__builtin_sparse_state_isometry(%arg0: !qref.reg<?>,
       %arg1: tensor<4xcomplex<f64>>, %arg2: tensor<7xi64>) attributes {
     ...,
-    target_gate = #quantum.op_signature<"SumOfSlatersPrep",
+    target_gate = #quantum.op_specialization<"SumOfSlatersPrep",
         params = [coefficients: tensor<4xcomplex<f64>>],
         wires = [enumeration_wires: 2, identification_wires: 0, mcx_cache_wires: 1,
                  qrom_work_wires: 1, wires: 3],
@@ -156,11 +156,11 @@
       %arg1: tensor<f64>, %arg2: tensor<f64>, %arg3: tensor<3xi64>) attributes {
     ...,
     resources = {operations = [
-        [#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 1],
-        [#quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 1],
-                               static = {dim = 1 : i64}>, 2]]},
-    target_gate = #quantum.op_signature<"QSVT", wires = [UA: 1, projectors: 2],
-                                        uid = 1122369414372265340>}
+        [#quantum.op_specialization<"Hadamard", wires = [wires: 1]>, 1],
+        [#quantum.op_specialization<"PCPhase", params = [phi: f64], wires = [wires: 1],
+                                    static = {dim = 1 : i64}>, 2]]},
+    target_gate = #quantum.op_specialization<"QSVT", wires = [UA: 1, projectors: 2],
+                                             uid = 1122369414372265340>}
   ```
 
 * The graph-based decomposition system has been greatly improved, in part thanks to the operator
@@ -1804,13 +1804,14 @@
 
 <h3>Internal changes ⚙️</h3>
 
-* The compiler identifies an operator by a `#quantum.op_signature` attribute, which holds its name,
-  the shapes and types of its parameters, the size of each wire argument, its static data, an
-  optional UID and its modifiers. Decomposition rules give their target gate and resources as
-  signatures, and `decompose-lowering` matches rules to operations by signature. Resource analysis
-  counts operations by signature, including PBC, MBQC and mid-circuit measurement operations. A
-  graph op id is now only the serialized form of a signature, the key of an operator in the
-  decomposition graph and in resource results. In the frontend, `OpSignature` replaces `GraphOpID`.
+* The compiler identifies an operator by a `#quantum.op_specialization` attribute, which holds its
+  name, the shapes and types of its parameters, the size of each wire argument, its static data,
+  an optional UID and its modifiers. Decomposition rules give their target gate and resources as
+  specializations, and `decompose-lowering` matches rules to operations by specialization.
+  Resource analysis counts operations by specialization, including PBC, MBQC and mid-circuit
+  measurement operations. A graph op id is now only the serialized form of a specialization, the
+  key of an operator in the decomposition graph and in resource results. In the frontend,
+  `OpSpecialization` replaces `GraphOpID`.
   [(#3566)](https://github.com/PennyLaneAI/catalyst/pull/3566)
 
 * Updates `catalyst.decomposition` internals to no longer use concrete dummy values and

@@ -89,7 +89,7 @@ class TestMeasurementOperatorLowering:
 
     def test_special_measurement_lowering_takes_precedence(self, monkeypatch):
         """A registered specialized lowering takes precedence over the fallback."""
-        from catalyst.decomposition.op_signature import _SPECIAL_LOWERINGS
+        from catalyst.decomposition.op_specialization import _SPECIAL_LOWERINGS
         from catalyst.from_plxpr.qref_jax_primitives import MeasureOp
         from catalyst.from_plxpr.qref_operator2_primitives import ir
 

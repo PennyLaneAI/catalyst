@@ -703,8 +703,8 @@ void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &r
     if (!inst) {
         return;
     }
-    quantum::OpSignatureAttr signature = inst.getResourceSignature();
-    quantum::OpModifiers own = signature.getModifiers();
+    quantum::OpSpecializationAttr specialization = inst.getResourceSpecialization();
+    quantum::OpModifiers own = specialization.getModifiers();
 
     // Combine the modifiers of the enclosing regions with the operation's own.
     auto [adj, nCtrl] =
@@ -713,10 +713,10 @@ void ResourceAnalysis::collectDetailedOperation(Operation *op, ResourceResult &r
         numWorkWires, isBorrowed, own.numWorkWires,
         own.borrowedWorkWires ? CTRL_WORK_WIRE_TYPE_BORROWED : CTRL_WORK_WIRE_TYPE_ZEROED);
 
-    signature = signature.withModifiers({adj, nCtrl, finalWorkWires, finalBorrowed});
-    result.detailedOperations[signature] += 1;
+    specialization = specialization.withModifiers({adj, nCtrl, finalWorkWires, finalBorrowed});
+    result.detailedOperations[specialization] += 1;
     if (isa<quantum::DecomposableOp>(op)) {
-        result.observedSignatures.insert(signature);
+        result.observedSpecializations.insert(specialization);
     }
 }
 
@@ -737,10 +737,10 @@ static void accumulateScaled(ResourceResult &dest, const ResourceResult &source,
             innerDst[sizeEntry.first] += sizeEntry.second * count;
         }
     }
-    for (const auto &[signature, opCount] : source.detailedOperations) {
-        dest.detailedOperations[signature] += opCount * count;
+    for (const auto &[specialization, opCount] : source.detailedOperations) {
+        dest.detailedOperations[specialization] += opCount * count;
     }
-    dest.observedSignatures.insert_range(source.observedSignatures);
+    dest.observedSpecializations.insert_range(source.observedSpecializations);
     for (const auto &m : source.measurements) {
         dest.measurements[m.getKey()] += m.getValue() * count;
     }
@@ -814,7 +814,7 @@ const ResourceResult *ResourceAnalysis::getFlattenedResource(StringRef funcName)
         if (!child || child == &flat) {
             continue;
         }
-        flat.observedSignatures.insert_range(child->observedSignatures);
+        flat.observedSpecializations.insert_range(child->observedSpecializations);
     }
     return &flat;
 }

@@ -74,8 +74,8 @@ def test_on_demand_adjoint_id_routes_to_adjoint_rules():
         print(out)
 
     # CHECK: module {
-    # CHECK-DAG: func.func private @__builtin_adj_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
-    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}, adjoint>{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
+    # CHECK-DAG: func.func private @__builtin_adj_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>
+    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}"SingleParam"{{.*}}, adjoint>{{.*}}target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>
     # CHECK: qref.adjoint
 
 

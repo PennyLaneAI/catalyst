@@ -53,38 +53,40 @@ class DictValuesOfType<string attrCppType> : AttrConstraint<
 def I64ArrayDictAttr : ConfinedAttr<DictionaryAttr, [DictValuesOfType<"DenseI64ArrayAttr">]>;
 
 //===----------------------------------------------------------------------===//
-// Operator signatures.
+// Operator specializations.
 //===----------------------------------------------------------------------===//
 
-def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
-    let mnemonic = "op_signature";
+def OpSpecializationAttr : AttrDef<QuantumDialect, "OpSpecialization"> {
+    let mnemonic = "op_specialization";
     let summary = "The identity of an operator: its name and the abstract types of its arguments";
     let description = [{
-        An operator signature names a frontend operator and the abstract types of its arguments:
-        the types of its dynamic parameters, the number of wires in each wire argument, the values
-        of its static arguments, an optional UID, and the modifiers applied to it. It is the
-        compiler's form of a PennyLane signature, a fully abstract operator instance. Two operators
-        have the same decomposition rules exactly when they have the same signature.
+        An operator specialization identifies one variant of an operator: its name, the types of its
+        dynamic parameters, the number of wires in each wire argument, the values of its static
+        arguments, an optional UID, and the modifiers applied to it. It holds only what is known at
+        compile time; the parameter values and the wires themselves stay operands. It is the
+        compiler's form of a fully abstract PennyLane operator. Two operators have the same
+        decomposition rules exactly when they have the same specialization.
 
         Parameters keep their operand order, which is the order the operator's decomposition rules
         take them in. Wire arguments are kept in name order, which is the order rules take them in.
         A parameter may have several types, one for each leaf of a hybrid argument.
 
-        Modifiers are part of the signature: `adjoint`, the number of control wires, and the number
-        and type of the work wires available to the controls.
+        Modifiers are part of the specialization: `adjoint`, the number of control wires, and the
+        number and type of the work wires available to the controls.
 
-        `serialize` prints a signature as a string, its graph op id, which identifies the operator
-        in the decomposition graph and in resource results.
+        `serialize` prints a specialization as a string, its graph op id, which identifies the
+        operator in the decomposition graph and in resource results.
 
         Examples:
 
         ```mlir
-        #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1]>
-        #quantum.op_signature<"PauliRot", params = [theta: f64], wires = [wires: 3],
-                              static = {pauli_word = "XYZ"}>
-        #quantum.op_signature<"RX", params = [0: f64], wires = [wires: 1], adjoint, ctrls = 2,
-                              zeroed_work_wires = 1>
-        #quantum.op_signature<"MyOp", params = [angles: (f64, f64)], wires = [a: 1, b: 2], uid = 42>
+        #quantum.op_specialization<"RX", params = [0: f64], wires = [wires: 1]>
+        #quantum.op_specialization<"PauliRot", params = [theta: f64], wires = [wires: 3],
+                                   static = {pauli_word = "XYZ"}>
+        #quantum.op_specialization<"RX", params = [0: f64], wires = [wires: 1], adjoint,
+                                   ctrls = 2, zeroed_work_wires = 1>
+        #quantum.op_specialization<"MyOp", params = [angles: (f64, f64)], wires = [a: 1, b: 2],
+                                   uid = 42>
         ```
     }];
 
@@ -129,16 +131,16 @@ def OpSignatureAttr : AttrDef<QuantumDialect, "OpSignature"> {
         /// The modifiers applied to the operator.
         ::catalyst::quantum::OpModifiers getModifiers() const;
 
-        /// This signature with `modifiers` in place of its own.
-        OpSignatureAttr withModifiers(const ::catalyst::quantum::OpModifiers &modifiers) const;
+        /// This specialization with `modifiers` in place of its own.
+        OpSpecializationAttr withModifiers(const ::catalyst::quantum::OpModifiers &modifiers) const;
 
-        /// The signature of the unmodified operator.
-        OpSignatureAttr getBase() const { return withModifiers({}); }
+        /// The specialization of the unmodified operator.
+        OpSpecializationAttr getBase() const { return withModifiers({}); }
 
         /// The name with its modifiers, e.g. `2C(Adjoint(RX))`.
         std::string getModifiedName() const;
 
-        /// The signature as a string, its graph op id: the modified name, then the parameters,
+        /// The specialization as a string, its graph op id: the modified name, then the parameters,
         /// wire arguments and static data each sorted by name, then the UID, e.g.
         /// `2C(Adjoint(RX)){0:[f64]}{wires:1}{}`.
         std::string serialize() const;

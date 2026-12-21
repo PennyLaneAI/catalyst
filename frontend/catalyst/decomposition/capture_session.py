@@ -22,8 +22,8 @@ from jax.extend.core import ClosedJaxpr
 from pennylane2.core.operator import abstractify
 
 from catalyst.decomposition.modifier_state import ModifierState
-from catalyst.decomposition.op_signature import (
-    OpSignature,
+from catalyst.decomposition.op_specialization import (
+    OpSpecialization,
     parse_is_custom_op,
     parse_wire_lens,
 )
@@ -56,13 +56,21 @@ class RuleIdentity:
 
     @classmethod
     def of(
-        cls, target_gate: OpSignature, frontend_name: str, resources: dict[OpSignature, int]
+        cls,
+        target_gate: OpSpecialization,
+        frontend_name: str,
+        resources: dict[OpSpecialization, int],
     ) -> "RuleIdentity":
         """Identify a rule by the graph op ids of its target and resources."""
         return cls(
             target_gate.serialize(),
             frontend_name,
-            tuple(sorted((signature.serialize(), count) for signature, count in resources.items())),
+            tuple(
+                sorted(
+                    (specialization.serialize(), count)
+                    for specialization, count in resources.items()
+                )
+            ),
         )
 
 
@@ -71,7 +79,7 @@ class OpDecompRequest:
     """Dataclass with information needed to discover decomposition rules for one operator (variant).
 
     Attributes:
-        base: Signature of the unmodified base operator. Used as the traversal key and as the
+        base: Specialization of the unmodified base operator. Used as the traversal key and as the
             starting point for adjoint/control targets. Intentionally excludes modifiers.
         op_name: Frontend operator name used to query PennyLane's decomposition registry.
         op_cls: Concrete Operator class used for registry lookup and to rebuild the base for
@@ -89,7 +97,7 @@ class OpDecompRequest:
             adjoint and control transform regions around it.
     """
 
-    base: OpSignature
+    base: OpSpecialization
     op_name: str
     op_cls: type | None
     dynamic_shape: dict
@@ -118,17 +126,17 @@ class OpDecompRequest:
             op = abstractify(op)
 
         base, modifiers = ModifierState.peel_modifiers(op)
-        signature = OpSignature.from_operator(base)
+        specialization = OpSpecialization.from_operator(base)
         static_data = {
             name: getattr(base, name) for name in (*base.compilable_argnames, *base.static_argnames)
         }
         return cls(
-            base=signature,
-            op_name=signature.name,
+            base=specialization,
+            op_name=specialization.name,
             op_cls=type(base),
             dynamic_shape={
                 name: list(types)
-                for name, types in signature.params
+                for name, types in specialization.params
                 if name not in base.hybrid_argnames
             },
             wire_lens=parse_wire_lens(base),
@@ -150,15 +158,16 @@ class TracedRule:
         prepared_rule_fn: Adapted rule callable retained for naming and lowering the function.
         closed_jaxpr: Converted Catalyst JAXPR containing the rule body, or an empty JAXPR
             retaining only its signature when body compilation is skipped.
-        target_gate: Signature of the operation decomposed by the rule, with its modifiers.
-        resources: Signatures of the operations produced by the rule, with their multiplicities.
+        target_gate: Specialization of the operation decomposed by the rule, with its modifiers.
+        resources: Specializations of the operations produced by the rule, with their
+            multiplicities.
         frontend_name: PennyLane rule name used for fixed and alternative rule selection.
     """
 
     prepared_rule_fn: Callable[..., None]
     closed_jaxpr: ClosedJaxpr
-    target_gate: OpSignature
-    resources: dict[OpSignature, int]
+    target_gate: OpSpecialization
+    resources: dict[OpSpecialization, int]
     frontend_name: str
 
     @property
@@ -172,12 +181,12 @@ class DecompositionScope:
     """A context to collect decomposition requests and the resulting traced rules.
 
     Attributes:
-        roots: Map of base signatures to a request object and observed modifier states.
+        roots: Map of base specializations to a request object and observed modifier states.
         definitions: Map of rule identifiers to traced rules, in first-seen order.
         estimate_decomps: Whether to prepare rules for resource estimation without tracing bodies.
     """
 
-    roots: dict[OpSignature, tuple[OpDecompRequest, set[ModifierState]]] = field(
+    roots: dict[OpSpecialization, tuple[OpDecompRequest, set[ModifierState]]] = field(
         default_factory=dict
     )
     definitions: dict[RuleIdentity, TracedRule] = field(default_factory=dict)

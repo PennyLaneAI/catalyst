@@ -24,8 +24,8 @@ func.func @circuit(%ctrl: !quantum.bit, %q: !quantum.bit) -> (!quantum.bit, !qua
 // A decomposition for the base Bar op. It is never applicable to the controlled
 // Bar above, illustrating that Bar and C(Bar) require separate rules.
 func.func private @bar_to_foo(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = #quantum.op_signature<"Bar", wires = [wires: 1]>,
-    resources = {operations = [[#quantum.op_signature<"Foo", wires = [wires: 1]>, 1]]} } {
+    target_gate = #quantum.op_specialization<"Bar", wires = [wires: 1]>,
+    resources = {operations = [[#quantum.op_specialization<"Foo", wires = [wires: 1]>, 1]]} } {
   %o = quantum.custom "Foo"() %q : !quantum.bit
   return %o : !quantum.bit
 }

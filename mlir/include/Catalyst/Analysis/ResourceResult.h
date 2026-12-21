@@ -48,14 +48,14 @@ struct ResourceResult {
     // name -> ((numWires, numParams) -> count)
     llvm::StringMap<llvm::DenseMap<std::pair<int, int>, double>> operations;
 
-    // quantum, qref, pbc, mbqc operations counted by signature, with the modifiers of their
+    // quantum, qref, pbc, mbqc operations counted by specialization, with the modifiers of their
     // context, when `collectDetailedOperations` is enabled
-    llvm::MapVector<quantum::OpSignatureAttr, double> detailedOperations;
+    llvm::MapVector<quantum::OpSpecializationAttr, double> detailedOperations;
 
-    // Signatures of the decomposable operations observed under this result, when
+    // Specializations of the decomposable operations observed under this result, when
     // `collectDetailedOperations` is enabled. These are the operations registered with the
     // decomposition graph. Accounts for dynamic-trip loops.
-    llvm::SetVector<quantum::OpSignatureAttr> observedSignatures;
+    llvm::SetVector<quantum::OpSpecializationAttr> observedSpecializations;
 
     // Modifier region contexts under which this (real) function should be
     // analyzed when `collectDetailedOperations` is enabled, mapped to the

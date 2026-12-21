@@ -49,13 +49,13 @@ func.func private @helper(%q: !quantum.bit) -> !quantum.bit {
 
 // resource-estimate only reads the target gate and resources of a rule.
 func.func private @ctrl_x_to_toffoli(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = #quantum.op_signature<"PauliX", wires = [wires: 1], ctrls = 2>,
-    resources = {operations = [[#quantum.op_signature<"PauliX", wires = [wires: 1]>, 2], [#quantum.op_signature<"Toffoli", wires = [wires: 3]>, 1]]}} {
+    target_gate = #quantum.op_specialization<"PauliX", wires = [wires: 1], ctrls = 2>,
+    resources = {operations = [[#quantum.op_specialization<"PauliX", wires = [wires: 1]>, 2], [#quantum.op_specialization<"Toffoli", wires = [wires: 3]>, 1]]}} {
     return %q : !quantum.bit
 }
 
 func.func private @toffoli_to_clifford_t(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = #quantum.op_signature<"Toffoli", wires = [wires: 3]>,
-    resources = {operations = [[#quantum.op_signature<"T", wires = [wires: 1], adjoint>, 3], [#quantum.op_signature<"CNOT", wires = [wires: 2]>, 6], [#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 2], [#quantum.op_signature<"T", wires = [wires: 1]>, 4]]}} {
+    target_gate = #quantum.op_specialization<"Toffoli", wires = [wires: 3]>,
+    resources = {operations = [[#quantum.op_specialization<"T", wires = [wires: 1], adjoint>, 3], [#quantum.op_specialization<"CNOT", wires = [wires: 2]>, 6], [#quantum.op_specialization<"Hadamard", wires = [wires: 1]>, 2], [#quantum.op_specialization<"T", wires = [wires: 1]>, 4]]}} {
     return %q : !quantum.bit
 }

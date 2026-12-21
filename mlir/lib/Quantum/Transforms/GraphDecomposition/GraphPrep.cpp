@@ -159,19 +159,19 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
     return success();
 }
 
-/// The graph node of an operator signature: the serialized signature, and the modified name
-/// without the number of controls, e.g. `C(Adjoint(RX))`.
-OperatorNode getOperatorNode(OpSignatureAttr signature) {
+/// The graph node of an operator specialization: the serialized specialization, and the modified
+/// name without the number of controls, e.g. `C(Adjoint(RX))`.
+OperatorNode getOperatorNode(OpSpecializationAttr specialization) {
     OperatorNode node;
-    node.id = signature.serialize();
-    node.name = llvm::StringRef(signature.getModifiedName()).drop_while(llvm::isDigit).str();
+    node.id = specialization.serialize();
+    node.name = llvm::StringRef(specialization.getModifiedName()).drop_while(llvm::isDigit).str();
     return node;
 }
 
-using RuleOperations = llvm::SmallVector<std::pair<OpSignatureAttr, int64_t>>;
+using RuleOperations = llvm::SmallVector<std::pair<OpSpecializationAttr, int64_t>>;
 
 /// The operators a rule produces with their counts: the `operations` entry of its resources, a
-/// list of `[signature, count]` pairs.
+/// list of `[specialization, count]` pairs.
 FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
     auto operations = dyn_cast_or_null<ArrayAttr>(resources.get("operations"));
     if (!operations) {
@@ -183,12 +183,12 @@ FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
         if (!pair || pair.size() != 2) {
             return failure();
         }
-        auto signature = dyn_cast<OpSignatureAttr>(pair[0]);
+        auto specialization = dyn_cast<OpSpecializationAttr>(pair[0]);
         auto count = dyn_cast<IntegerAttr>(pair[1]);
-        if (!signature || !count || count.getType().isInteger(1)) {
+        if (!specialization || !count || count.getType().isInteger(1)) {
             return failure();
         }
-        result.emplace_back(signature, count.getInt());
+        result.emplace_back(specialization, count.getInt());
     }
     return result;
 }
@@ -197,11 +197,11 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     llvm::StringRef ruleName = rule.getName();
 
     // 1. Mandatory Attribute Check (Target Gate and Resources)
-    OpSignatureAttr target = DecompUtils::getTargetSignature(rule);
+    OpSpecializationAttr target = DecompUtils::getTargetSpecialization(rule);
     auto resourcesAttr = rule->getAttrOfType<DictionaryAttr>("resources");
     if (!target) {
         llvm::errs() << "Cannot parse decomposition rule " << ruleName
-                     << " without an operator signature as its `target_gate` attribute.\n";
+                     << " without an operator specialization as its `target_gate` attribute.\n";
         LDBG() << rule;
         return failure();
     }
@@ -227,7 +227,7 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     FailureOr<RuleOperations> operations = getRuleOperations(resourcesAttr);
     if (failed(operations)) {
         llvm::errs() << "Cannot parse resource for decomposition rule " << ruleName
-                     << " without `operations`, a list of [signature, count] pairs.\n";
+                     << " without `operations`, a list of [specialization, count] pairs.\n";
         LDBG() << rule;
         return failure();
     }
@@ -237,8 +237,8 @@ LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     ruleNode.name = ruleName.str();
     ruleNode.output = getOperatorNode(target);
 
-    for (const auto &[signature, count] : *operations) {
-        ruleNode.inputs.push_back({getOperatorNode(signature), static_cast<uint32_t>(count)});
+    for (const auto &[specialization, count] : *operations) {
+        ruleNode.inputs.push_back({getOperatorNode(specialization), static_cast<uint32_t>(count)});
     }
 
     // 4. Add RuleNode
@@ -350,7 +350,7 @@ LogicalResult loadDecompositionRules(ModuleOp module,
             // Fixed and excluded rules are chosen per operator name and modifiers, for any number
             // of controls, e.g. "C(Adjoint(RX))" for "2C(Adjoint(RX))".
             std::string targetGate;
-            if (OpSignatureAttr target = DecompUtils::getTargetSignature(func)) {
+            if (OpSpecializationAttr target = DecompUtils::getTargetSpecialization(func)) {
                 targetGate = getOperatorNode(target).name;
             }
 
@@ -394,14 +394,14 @@ LogicalResult loadDecompositionRules(ModuleOp module,
 
 // Capture the combined closure of missing roots through Python and add it to the rule library.
 LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
-                                ArrayRef<OpSignatureAttr> signatures,
+                                ArrayRef<OpSpecializationAttr> specializations,
                                 const WeightedGateset &targetGateSet, llvm::StringRef libQPDPath,
                                 llvm::StringRef libpythonPath) {
     MLIRContext *context = module.getContext();
     SymbolTable circuitSymbols(module);
     SymbolTable librarySymbols(ruleLibrary);
 
-    llvm::DenseSet<OpSignatureAttr> handled;
+    llvm::DenseSet<OpSpecializationAttr> handled;
     llvm::SmallVector<DictionaryAttr> availableRules;
     // Add the operators of existing decomposition rules
     // NOTE: if one decomposition rule for an op is available, a fetch for that op will not be
@@ -409,7 +409,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
     // closure of the fetched rules.
     for (ModuleOp source : {module, ruleLibrary}) {
         source.walk([&](func::FuncOp func) {
-            OpSignatureAttr target = DecompUtils::getTargetSignature(func);
+            OpSpecializationAttr target = DecompUtils::getTargetSpecialization(func);
             if (!target) {
                 return;
             }
@@ -426,8 +426,8 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
             }
             // Python identifies a rule by the graph op ids of its target and resources.
             NamedAttrList resourceIds;
-            for (const auto &[signature, count] : *operations) {
-                resourceIds.set(signature.serialize(),
+            for (const auto &[specialization, count] : *operations) {
+                resourceIds.set(specialization.serialize(),
                                 IntegerAttr::get(IntegerType::get(context, 64), count));
             }
             NamedAttrList entry;
@@ -438,13 +438,13 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
         });
     }
 
-    llvm::SmallVector<OpSignatureAttr> requested;
-    for (OpSignatureAttr signature : signatures) {
+    llvm::SmallVector<OpSpecializationAttr> requested;
+    for (OpSpecializationAttr specialization : specializations) {
         // Rules can't be traced for a number of wires only known at run time.
-        bool dynamicWires = signature.getNumBaseWires() == kDynamicNumWires;
-        if (!dynamicWires && !handled.contains(signature) &&
-            !targetGateSet.contains(getOperatorNode(signature))) {
-            requested.push_back(signature);
+        bool dynamicWires = specialization.getNumBaseWires() == kDynamicNumWires;
+        if (!dynamicWires && !handled.contains(specialization) &&
+            !targetGateSet.contains(getOperatorNode(specialization))) {
+            requested.push_back(specialization);
         }
     }
     if (requested.empty()) {
@@ -494,7 +494,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
 /**
  * @brief Create RuleNodes for each rule available to be used in graph decomposition.
  */
-LogicalResult getRuleNodes(ModuleOp module, ArrayRef<OpSignatureAttr> signatures,
+LogicalResult getRuleNodes(ModuleOp module, ArrayRef<OpSpecializationAttr> specializations,
                            const WeightedGateset &targetGateSet, llvm::StringRef filename,
                            llvm::StringMap<std::string> &opToFixedDecompName,
                            llvm::StringMap<llvm::StringSet<>> &opToExcludedDecompNames,
@@ -510,7 +510,7 @@ LogicalResult getRuleNodes(ModuleOp module, ArrayRef<OpSignatureAttr> signatures
     if (!ruleLibrary) {
         ruleLibrary = ModuleOp::create(module.getLoc());
     }
-    if (failed(loadPythonDecomps(module, *ruleLibrary, signatures, targetGateSet, libQPDPath,
+    if (failed(loadPythonDecomps(module, *ruleLibrary, specializations, targetGateSet, libQPDPath,
                                  libpythonPath))) {
         return failure();
     }
@@ -581,7 +581,7 @@ LogicalResult materializeSelectedLibraryRules(ModuleOp module, ModuleOp ruleLibr
 }
 
 std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module,
-                                                 ArrayRef<OpSignatureAttr> signatures,
+                                                 ArrayRef<OpSpecializationAttr> specializations,
                                                  const PrepOptions &opts,
                                                  OwningOpRef<ModuleOp> &ruleLibrary) {
     LLVM_DEBUG(llvm::dbgs() << "Running GraphPrep with options:\n");
@@ -606,8 +606,8 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module,
     });
 
     std::vector<OperatorNode> setOfOps;
-    for (OpSignatureAttr signature : signatures) {
-        setOfOps.push_back(getOperatorNode(signature));
+    for (OpSpecializationAttr specialization : specializations) {
+        setOfOps.push_back(getOperatorNode(specialization));
     }
 
     std::vector<RuleNode> setOfRules;
@@ -622,7 +622,7 @@ std::unique_ptr<DecompositionGraph> prepareGraph(ModuleOp module,
         return nullptr;
     }
 
-    if (failed(getRuleNodes(module, signatures, targetGateSet, opts.bytecodeRulesFile,
+    if (failed(getRuleNodes(module, specializations, targetGateSet, opts.bytecodeRulesFile,
                             opToFixedDecompName, opToExcludedDecompNames, opts.libQPDPath,
                             opts.libpythonPath, setOfRules, ruleLibrary))) {
         return nullptr;

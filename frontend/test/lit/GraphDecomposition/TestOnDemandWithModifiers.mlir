@@ -62,5 +62,5 @@ func.func private @phase(%theta: f64, %r: !quantum.reg) -> !quantum.reg {
     return %r1 : !quantum.reg
 }
 
-// ALL-DAG: target_gate = #quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}, adjoint>
-// ALL-DAG: target_gate = #quantum.op_signature<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}>
+// ALL-DAG: target_gate = #quantum.op_specialization<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}, adjoint>
+// ALL-DAG: target_gate = #quantum.op_specialization<"PCPhase", params = [phi: f64], wires = [wires: 2], static = {dim = 2 : i64}>

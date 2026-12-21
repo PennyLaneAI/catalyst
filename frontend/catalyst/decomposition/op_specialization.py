@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Operator signatures, and their serialization to graph op ids."""
+"""Operator specializations, and their serialization to graph op ids."""
 
 import re
 from collections.abc import Mapping, Sequence
@@ -41,7 +41,7 @@ _SPECIAL_LOWERINGS = {}
 CTRL_WORK_WIRES = "ctrl_work_wires"
 CTRL_WORK_WIRE_TYPE = "ctrl_work_wire_type"
 
-# Names a signature prints without quotes: integers without leading zeros, and identifiers.
+# Names a specialization prints without quotes: integers without leading zeros, and identifiers.
 _BARE_NAME = re.compile(r"0|[1-9][0-9]*|[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -105,14 +105,14 @@ def format_dynamic_params_for_id(dynamic_shape):
 
 
 @dataclass(frozen=True)
-class OpSignature:
-    """An abstract operator instance, the frontend form of the compiler's ``#quantum.op_signature``.
+class OpSpecialization:
+    """An abstract operator instance, the frontend form of ``#quantum.op_specialization``.
 
-    Decomposition rules carry signatures as their ``target_gate`` and in their ``resources``. Two
-    operators have the same decomposition rules exactly when they have the same signature, e.g.
-    ``PauliRot`` with ``pauli_word="X"`` on one wire and ``pauli_word="XX"`` on two have different
-    rules. A signature serializes to a graph op id, as ``OpSignatureAttr::serialize`` does in the
-    compiler.
+    Decomposition rules carry specializations as their ``target_gate`` and in their
+    ``resources``. Two operators have the same decomposition rules exactly when they have the same
+    specialization, e.g. ``PauliRot`` with ``pauli_word="X"`` on one wire and ``pauli_word="XX"``
+    on two have different rules. A specialization serializes to a graph op id, as
+    ``OpSpecializationAttr::serialize`` does in the compiler.
 
     Attributes:
         name: the operator's name, without modifiers
@@ -140,8 +140,8 @@ class OpSignature:
         *,
         uid: int | None = None,
         modifiers: ModifierState = ModifierState(),
-    ) -> "OpSignature":
-        """Build a signature from an operator's components, with its parameters in operand order."""
+    ) -> "OpSpecialization":
+        """Build a specialization from an operator's components, with parameters in operand order."""
         return cls(
             name,
             tuple((param, tuple(types)) for param, types in (dynamic_shape or {}).items()),
@@ -154,13 +154,13 @@ class OpSignature:
     @classmethod
     def from_operator(
         cls, op: Operator, modifiers: ModifierState = ModifierState()
-    ) -> "OpSignature":
-        """Return the signature of an abstract operator instance.
+    ) -> "OpSpecialization":
+        """Return the specialization of an abstract operator instance.
 
         ``modifiers`` are the ones the *caller* applies on top of the operator, e.g. a rule being
         distributed over adjoint. They compose with the modifiers the operator carries itself, so
         an already-symbolic operator is spelled canonically instead of being wrapped twice. The
-        base operator, the one that owns the decomposition rules, is the signature's ``base``.
+        base operator, the one that owns the decomposition rules, is the specialization's ``base``.
 
         NOTE: do not modify this method without also modifying the corresponding DecomposableOp
         interface in MLIR.
@@ -180,18 +180,18 @@ class OpSignature:
         )
 
     @property
-    def base(self) -> "OpSignature":
-        """The signature of the unmodified operator."""
+    def base(self) -> "OpSpecialization":
+        """The specialization of the unmodified operator."""
         return replace(self, modifiers=ModifierState())
 
-    def with_modifiers(self, modifiers: ModifierState) -> "OpSignature":
-        """Return the signature of the operator under ``modifiers``, in place of its own."""
+    def with_modifiers(self, modifiers: ModifierState) -> "OpSpecialization":
+        """Return the specialization of the operator under ``modifiers``, in place of its own."""
         return replace(self, modifiers=modifiers)
 
     def serialize(self) -> SerializedGraphOpID:
-        """Serialize the signature to its graph op id: the modified name, then the parameters with
-        their types, the wire arguments with their lengths and the static data, each sorted by name,
-        then the UID::
+        """Serialize the specialization to its graph op id: the modified name, then the parameters
+        with their types, the wire arguments with their lengths and the static data, each sorted by
+        name, then the UID::
 
             op_name{param_types}{wire_lens}{static_data}[UID]
 
@@ -221,7 +221,7 @@ class OpSignature:
         return name + dynamic_id + wire_id + static_id + uid_id
 
     def __str__(self) -> str:
-        """The ``#quantum.op_signature`` attribute, as the compiler prints it."""
+        """The ``#quantum.op_specialization`` attribute, as the compiler prints it."""
         with mlir_build_context():
             fields = [str(ir.StringAttr.get(self.name))]
             if self.params:
@@ -246,11 +246,11 @@ class OpSignature:
             fields.append(
                 f"{self.modifiers.work_wire_type}_work_wires = {self.modifiers.num_work_wires}"
             )
-        return "#quantum.op_signature<" + ", ".join(fields) + ">"
+        return "#quantum.op_specialization<" + ", ".join(fields) + ">"
 
 
 def _print_name(name: str) -> str:
-    """Print a parameter or wire name of a signature: bare when it can be, else quoted."""
+    """Print a parameter or wire name of a specialization: bare when it can be, else quoted."""
     if _BARE_NAME.fullmatch(name):
         return name
     return str(ir.StringAttr.get(name))
@@ -275,7 +275,7 @@ def parse_dynamic_shape(op: Operator) -> dict[str, list[str]]:
         return {str(i): ["f64"] for i in range(len(op.dynamic_args))}
     if isinstance(op, qp.QubitUnitary):
         # `qref.unitary` always takes a complex matrix, so a real one is converted on the way
-        # in and the signature must spell the converted type, not the one the user passed.
+        # in and the specialization must spell the converted type, not the one the user passed.
         name, matrix = next(iter(op.dynamic_args.items()))
         spec = qp.typing.AbstractArray(qp.math.shape(matrix), complex)
         return {name: [convert_item_to_mlir_type(spec, is_special_lowering=True)]}

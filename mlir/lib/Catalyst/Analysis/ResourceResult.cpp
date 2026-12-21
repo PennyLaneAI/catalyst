@@ -72,12 +72,12 @@ void ResourceResult::mergeWith(const ResourceResult &other, MergeMethod method) 
     }
 
     mergeStringMap(measurements, other.measurements, method);
-    for (const auto &[signature, count] : other.detailedOperations) {
-        auto &slot = detailedOperations[signature];
+    for (const auto &[specialization, count] : other.detailedOperations) {
+        auto &slot = detailedOperations[specialization];
         slot = applyMerge(slot, count, method);
     }
 
-    observedSignatures.insert_range(other.observedSignatures);
+    observedSpecializations.insert_range(other.observedSpecializations);
     for (const auto &[ctx, name] : other.modifierContexts) {
         modifierContexts.emplace(ctx, name);
     }
@@ -241,8 +241,8 @@ llvm::json::Object ResourceResult::toJson() const {
 
     // Detail operations
     llvm::json::Object detailedOperationsObject;
-    for (const auto &[signature, count] : detailedOperations) {
-        detailedOperationsObject[signature.serialize()] = countToJson(count);
+    for (const auto &[specialization, count] : detailedOperations) {
+        detailedOperationsObject[specialization.serialize()] = countToJson(count);
     }
     if (collectDetailedOperations) {
         funcObj["quantum_operations_detailed"] = std::move(detailedOperationsObject);
@@ -255,7 +255,7 @@ llvm::json::Object ResourceResult::toJson() const {
  * @brief Build a DictionaryAttr from a ResourceResult for annotating functions.
  *
  * The structure of the DictionaryAttr will mirror the JSON output,
- * but with MLIR attributes. Operations are listed as [signature, count] pairs.
+ * but with MLIR attributes. Operations are listed as [specialization, count] pairs.
  *
  * Note that this is a simplified version of the ResourceResult
  * only including operations, measurements, and num_qubits,
@@ -275,11 +275,11 @@ DictionaryAttr buildResourceDict(MLIRContext *ctx, const ResourceResult &result)
     SmallVector<NamedAttribute> entries;
     // operations, in graph op id order
     SmallVector<std::pair<std::string, Attribute>> opsByGraphOpId;
-    for (const auto &[signature, count] : result.detailedOperations) {
+    for (const auto &[specialization, count] : result.detailedOperations) {
         auto countAttr =
             IntegerAttr::get(IntegerType::get(ctx, 64), static_cast<int64_t>(std::llround(count)));
-        opsByGraphOpId.emplace_back(signature.serialize(),
-                                    ArrayAttr::get(ctx, {signature, countAttr}));
+        opsByGraphOpId.emplace_back(specialization.serialize(),
+                                    ArrayAttr::get(ctx, {specialization, countAttr}));
     }
     llvm::sort(opsByGraphOpId, llvm::less_first());
     SmallVector<Attribute> opsEntries;

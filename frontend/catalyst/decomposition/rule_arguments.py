@@ -29,7 +29,7 @@ from pennylane2.core.operator import abstractify
 from pennylane2.typing import AbstractArray, AbstractWires
 from pennylane2.wires import Wires
 
-from catalyst.decomposition.op_signature import CTRL_WORK_WIRES
+from catalyst.decomposition.op_specialization import CTRL_WORK_WIRES
 from catalyst.decomposition.type_utils import abstract_array_from_mlir_str
 from catalyst.utils.exceptions import CompileError
 

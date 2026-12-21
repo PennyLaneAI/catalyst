@@ -63,7 +63,7 @@ from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.on_demand_rules import (
     compile_on_demand_decomposition_rules,
 )
-from catalyst.decomposition.op_signature import OpSignature
+from catalyst.decomposition.op_specialization import OpSpecialization
 from catalyst.decomposition.precompile_decomposition_rules import (
     precompile_decomp_rules,
 )
@@ -421,9 +421,9 @@ class TestGenericUtilities:
             assert args == ()
             assert kwargs["theta"] == AbstractArray((), np.float64)
 
-    def test_op_signature(self):
-        """A signature keeps its parameters in operand order, while its graph op id sorts them."""
-        signature = OpSignature.build(
+    def test_op_specialization(self):
+        """A specialization keeps its parameters in operand order; its graph op id sorts them."""
+        specialization = OpSpecialization.build(
             "Example",
             {"z": ["f64"], "a": ["i1"]},
             {"right": 2, "left": 1},
@@ -432,14 +432,14 @@ class TestGenericUtilities:
             modifiers=ModifierState(adjoint=True, control_count=2),
         )
 
-        assert str(signature) == (
-            '#quantum.op_signature<"Example", params = [z: f64, a: i1], wires = [left: 1, right: 2], '
+        assert str(specialization) == (
+            '#quantum.op_specialization<"Example", params = [z: f64, a: i1], wires = [left: 1, right: 2], '
             'static = {label = "value"}, uid = 7, adjoint, ctrls = 2>'
         )
-        assert signature.serialize() == (
+        assert specialization.serialize() == (
             '2C(Adjoint(Example)){a:[i1],z:[f64]}{left:1,right:2}{label = "value"}[7]'
         )
-        assert signature.base == OpSignature.build(
+        assert specialization.base == OpSpecialization.build(
             "Example",
             {"z": ["f64"], "a": ["i1"]},
             {"left": 1, "right": 2},
@@ -447,9 +447,9 @@ class TestGenericUtilities:
             uid=7,
         )
 
-    def test_op_signature_with_work_wires(self):
+    def test_op_specialization_with_work_wires(self):
         """Control work wires are spelled in the wire and static-data groups of the graph op id."""
-        signature = OpSignature.build(
+        specialization = OpSpecialization.build(
             "Example",
             {},
             {"wires": 1},
@@ -457,11 +457,11 @@ class TestGenericUtilities:
             modifiers=ModifierState(control_count=3, num_work_wires=2, work_wire_type="zeroed"),
         )
 
-        assert str(signature) == (
-            '#quantum.op_signature<"Example", wires = [wires: 1], static = {label = "value"}, '
+        assert str(specialization) == (
+            '#quantum.op_specialization<"Example", wires = [wires: 1], static = {label = "value"}, '
             "ctrls = 3, zeroed_work_wires = 2>"
         )
-        assert signature.serialize() == (
+        assert specialization.serialize() == (
             "3C(Example){}{ctrl_work_wires:2,wires:1}"
             '{ctrl_work_wire_type = "zeroed", label = "value"}'
         )
@@ -529,10 +529,10 @@ class TestGenericUtilities:
         ],
     )
     def test_graph_op_id_with_modifiers(self, modifiers, expected):
-        """The graph op id of a modified signature wraps its name and spells its work wires."""
-        signature = OpSignature.build("PauliRot", {}, {"wires": 2}, {"pauli_word": "XY"})
+        """The graph op id of a modified specialization wraps its name and spells its work wires."""
+        specialization = OpSpecialization.build("PauliRot", {}, {"wires": 2}, {"pauli_word": "XY"})
 
-        assert signature.with_modifiers(modifiers).serialize() == expected
+        assert specialization.with_modifiers(modifiers).serialize() == expected
 
     @pytest.mark.parametrize(
         "mlir_str, dtype, shape",
@@ -689,10 +689,10 @@ class TestGenericUtilities:
         ],
     )
     def test_serialize(self, op, id):
-        """Test that the frontend serializes signatures to the expected graph op ids."""
+        """Test that the frontend serializes specializations to the expected graph op ids."""
         # NOTE: use startswith to match ops with uids/extra_data
         # Pylint does not infer str methods on NewType values.
-        assert str.startswith(OpSignature.from_operator(op).serialize(), id)
+        assert str.startswith(OpSpecialization.from_operator(op).serialize(), id)
 
     @pytest.mark.parametrize(
         "op, name",
@@ -703,7 +703,7 @@ class TestGenericUtilities:
     )
     def test_graph_op_id_uses_class_name(self, op, name):
         """Graph IDs use class names, including for display and instance-dependent names."""
-        assert OpSignature.from_operator(op).serialize().partition("{")[0] == name
+        assert OpSpecialization.from_operator(op).serialize().partition("{")[0] == name
 
     @pytest.mark.parametrize(
         "op, expected_adjoint, expected_controls",
@@ -730,8 +730,10 @@ class TestGenericUtilities:
         """Test the identity components of a symbolic operator are the base operator's, since the
         base is what the compiler names and what owns the decomposition rules."""
 
-        wrapped = OpSignature.from_operator(qp.ctrl(qp.adjoint(qp.RX(Float, Wire[1])), Wire[2]))
-        base = OpSignature.from_operator(qp.RX(Float, Wire[1]))
+        wrapped = OpSpecialization.from_operator(
+            qp.ctrl(qp.adjoint(qp.RX(Float, Wire[1])), Wire[2])
+        )
+        base = OpSpecialization.from_operator(qp.RX(Float, Wire[1]))
 
         assert wrapped.name == base.name == "RX"
         assert wrapped.wires == base.wires == (("wires", 1),)
@@ -758,7 +760,7 @@ class TestGenericUtilities:
         """Test the modifiers the caller applies compose with the ones the operator carried rather
         than wrapping an already-wrapped id a second time."""
 
-        op_id = OpSignature.from_operator(
+        op_id = OpSpecialization.from_operator(
             op, ModifierState(caller_adjoint, caller_controls)
         ).serialize()
 
@@ -791,8 +793,10 @@ class TestGenericUtilities:
     def test_graph_op_id_spells_control_work_wires(self, op, expected):
         """Test the work wires a controlled operator carries are part of its identity."""
 
-        assert OpSignature.from_operator(op).serialize() == expected
-        assert OpSignature.from_operator(op).base == OpSignature.from_operator(op.base).base
+        assert OpSpecialization.from_operator(op).serialize() == expected
+        assert (
+            OpSpecialization.from_operator(op).base == OpSpecialization.from_operator(op.base).base
+        )
 
     @pytest.mark.parametrize(
         "own_type, caller_type, expected_type",
@@ -807,7 +811,9 @@ class TestGenericUtilities:
         borrowed contribution makes the whole set borrowed, as PennyLane merges them."""
 
         op = qp.ctrl(qp.S(Wire[1]), Wire[1], work_wires=Wire[1], work_wire_type=own_type)
-        op_id = OpSignature.from_operator(op, ModifierState(False, 1, 2, caller_type)).serialize()
+        op_id = OpSpecialization.from_operator(
+            op, ModifierState(False, 1, 2, caller_type)
+        ).serialize()
 
         assert op_id == (
             f'2C(S){{}}{{ctrl_work_wires:3,wires:1}}{{ctrl_work_wire_type = "{expected_type}"}}'
@@ -908,8 +914,8 @@ class TestGenericUtilities:
         collected = next(rule for rule in collected_rules if rule.source_rule.name == "to_rx_cliff")
         basis_change = qp.ops.ChangeOpBasis2(qp.H(Wire[1]), qp.RX(Float, Wire[1]), qp.H(Wire[1]))
         assert collected.resource_counts_by_op == {basis_change: 1}
-        assert collected.resource_counts_by_signature == {
-            OpSignature.from_operator(basis_change): 1
+        assert collected.resource_counts_by_specialization == {
+            OpSpecialization.from_operator(basis_change): 1
         }
 
     def test_collect_symbolic_resources_preserves_change_op_basis(self):
@@ -934,8 +940,8 @@ class TestGenericUtilities:
         (collected,) = collected_rules
         assert collected.source_rule is symbolic_rule
         assert collected.resource_counts_by_op == {basis_change: 1}
-        assert collected.resource_counts_by_signature == {
-            OpSignature.from_operator(basis_change): 1
+        assert collected.resource_counts_by_specialization == {
+            OpSpecialization.from_operator(basis_change): 1
         }
 
 
@@ -943,7 +949,7 @@ class TestCollectedResources:
     """Resource collection returns complete records in registry order."""
 
     @pytest.mark.parametrize("kind", ["distributed", "adjoint", "control"])
-    @pytest.mark.parametrize("failure_stage", ["compute_resources", "signature"])
+    @pytest.mark.parametrize("failure_stage", ["compute_resources", "specialization"])
     def test_failed_collection_keeps_successful_rules(self, kind, failure_stage, mocker):
         """A failed rule is omitted without losing populated or empty resource results."""
 
@@ -964,15 +970,15 @@ class TestCollectedResources:
                 failing_rule, "compute_resources", side_effect=ValueError("resource failure")
             )
         else:
-            original_from_operator = OpSignature.from_operator
+            original_from_operator = OpSpecialization.from_operator
 
             def from_operator(*args, **kwargs):
-                signature = original_from_operator(*args, **kwargs)
-                if signature.name == "PauliZ":
+                specialization = original_from_operator(*args, **kwargs)
+                if specialization.name == "PauliZ":
                     raise ValueError("resource failure")
-                return signature
+                return specialization
 
-            mocker.patch.object(OpSignature, "from_operator", side_effect=from_operator)
+            mocker.patch.object(OpSpecialization, "from_operator", side_effect=from_operator)
 
         kwargs = prepare_dynamic_op_kwargs({}, {"reg": 2})
         lookup_name = "NoParams" if kind == "distributed" else symbolic_op_name("NoParams", kind)
@@ -1001,13 +1007,13 @@ class TestCollectedResources:
         populated, empty = collected_rules
         assert populated.source_rule is populated_rule
         assert populated.resource_counts_by_op == {qp.X(Wire[1]): 2}
-        resource = OpSignature("PauliX", wires=(("wires", 1),))
+        resource = OpSpecialization("PauliX", wires=(("wires", 1),))
         if kind == "distributed":
             resource = resource.with_modifiers(ModifierState(True, 1))
-        assert populated.resource_counts_by_signature == {resource: 2}
+        assert populated.resource_counts_by_specialization == {resource: 2}
         assert empty.source_rule is empty_rule
         assert empty.resource_counts_by_op == {}
-        assert empty.resource_counts_by_signature == {}
+        assert empty.resource_counts_by_specialization == {}
 
 
 class TestPrecompiled:
@@ -1037,7 +1043,7 @@ class TestPrecompiled:
         for frontend_name, target_gate in expected_rules:
             assert any(
                 f'frontend_name = "{frontend_name}"' in line
-                and f"target_gate = #quantum.op_signature<{target_gate}>" in line
+                and f"target_gate = #quantum.op_specialization<{target_gate}>" in line
                 for line in bytecode.splitlines()
             ), f"Missing precompiled rule {frontend_name!r} for {target_gate!r}"
 
@@ -1144,25 +1150,26 @@ class TestPrecompiled:
             precompile_decomp_rules(bytecode_path)
 
         bytecode = _quantum_opt("--empty", str(bytecode_path))
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>' in bytecode
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1]>' in bytecode
         assert (
-            'target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>'
+            'target_gate = #quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>'
             in bytecode
         )
 
         # we should include adjoint variants
         assert (
-            'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], adjoint>' in bytecode
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1], adjoint>'
+            in bytecode
         )
         # children of adjoint variants should be synthesized as well
         assert (
-            'target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1], adjoint>'
+            'target_gate = #quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1], adjoint>'
             in bytecode
         )
 
         # we should not include control variants
         assert (
-            'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], ctrls = 1>'
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1], ctrls = 1>'
             not in bytecode
         )
 
@@ -1205,7 +1212,7 @@ class TestPrecompiled:
 
         bytecode = _quantum_opt("--empty", str(bytecode_path))
         load_cache.assert_not_called()
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>' in bytecode
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1]>' in bytecode
         manifest = json.loads(get_precompiled_manifest_path(bytecode_path).read_text())
         assert any(
             rule["target_gate"] == "NoParams{}{reg:1}{}"
@@ -1309,7 +1316,7 @@ class TestStandaloneCompilation:
             add_decomps(NoParams, prepared_rule)
             target_spec = build_decomp_target_spec(
                 "NoParams",
-                OpSignature("NoParams", wires=(("reg", 1),)),
+                OpSpecialization("NoParams", wires=(("reg", 1),)),
                 {},
                 {"reg": 1},
                 {},
@@ -1323,8 +1330,10 @@ class TestStandaloneCompilation:
         rule_string = str(capture_target(target_spec))
 
         assert 'frontend_name = "prepared_rule"' in rule_string
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>' in rule_string
-        assert '[#quantum.op_signature<"PauliX", wires = [wires: 1]>, 1]' in rule_string
+        assert (
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1]>' in rule_string
+        )
+        assert '[#quantum.op_specialization<"PauliX", wires = [wires: 1]>, 1]' in rule_string
 
 
 class TestTraceTime:
@@ -1368,9 +1377,10 @@ class TestTraceTime:
 
             mlir = circuit.mlir
 
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>' in mlir
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2]>' in mlir
         assert (
-            'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>' not in mlir
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>'
+            not in mlir
         )
 
     def test_adjoint_gate_captures_only_adjoint(self):
@@ -1391,8 +1401,11 @@ class TestTraceTime:
             mlir = circuit.mlir
 
         assert 'qref.operator "NoParams"() adj' in mlir
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>' not in mlir
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>' in mlir
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2]>' not in mlir
+        assert (
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>'
+            in mlir
+        )
 
     def test_distribution_rule_synthesized_from_base_only(self):
         """An adjoint root with only a base rule synthesizes a distributed adjoint rule."""
@@ -1410,11 +1423,14 @@ class TestTraceTime:
 
             mlir = circuit.mlir
 
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>' not in mlir
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2]>' not in mlir
         # A distribution rule for Adjoint(NoParams) is synthesized even though none was registered.
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>' in mlir
         assert (
-            "resources = {operations = [[#quantum.op_signature<"
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>'
+            in mlir
+        )
+        assert (
+            "resources = {operations = [[#quantum.op_specialization<"
             '"SingleParam", params = [x: tensor<f64>], wires = [reg: 2], adjoint>, 1]]}' in mlir
         )
         assert "qref.adjoint" in mlir
@@ -1455,15 +1471,15 @@ class TestTraceTime:
         # print an id for the op that matches the rules compiled here.
         assert "static_data = {angles = dense<5> : tensor<3xi64>}" in mlir
         assert (
-            'target_gate = #quantum.op_signature<"ArrayData", wires = [wires: 2], static = {angles = dense<5> : tensor<3xi64>}>'
+            'target_gate = #quantum.op_specialization<"ArrayData", wires = [wires: 2], static = {angles = dense<5> : tensor<3xi64>}>'
             in mlir
         )
         assert (
-            'target_gate = #quantum.op_signature<"ArrayData", wires = [wires: 2], static = {angles = dense<[1, 2]> : tensor<2xi64>}>'
+            'target_gate = #quantum.op_specialization<"ArrayData", wires = [wires: 2], static = {angles = dense<[1, 2]> : tensor<2xi64>}>'
             in mlir
         )
         assert (
-            'target_gate = #quantum.op_signature<"ArrayData", wires = [wires: 2], static = {angles = dense<[3, 4]> : tensor<2xi64>}>'
+            'target_gate = #quantum.op_specialization<"ArrayData", wires = [wires: 2], static = {angles = dense<[3, 4]> : tensor<2xi64>}>'
             in mlir
         )
 
@@ -1492,9 +1508,10 @@ class TestTraceTime:
 
             mlir = circuit.mlir
 
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2]>' in mlir
+        assert 'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2]>' in mlir
         assert (
-            'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>' not in mlir
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>'
+            not in mlir
         )
 
     # NOTE: This is not a lit test as we need to verify that no warnings
@@ -1541,7 +1558,7 @@ class TestTraceTime:
 
         assert not any("borrow_two_work_wires" in message for message in lowering_warnings)
         assert (
-            'target_gate = #quantum.op_signature<"MultipleRegisters", wires = [reg1: 2, reg2: 1]>'
+            'target_gate = #quantum.op_specialization<"MultipleRegisters", wires = [reg1: 2, reg2: 1]>'
             in mlir
         )
         assert "no_work_wires" in mlir
@@ -1788,7 +1805,7 @@ class TestOnDemand:
         )
         assert module_str.lstrip().startswith("module")
 
-        assert 'target_gate = #quantum.op_signature<"S", wires = [wires: 1]>' in module_str
+        assert 'target_gate = #quantum.op_specialization<"S", wires = [wires: 1]>' in module_str
 
     @pytest.mark.parametrize("modifiers", [ModifierState(True), ModifierState(False, 2)])
     def test_reachable_wrapper_registered_symbolic_rule(self, modifiers):
@@ -1799,7 +1816,7 @@ class TestOnDemand:
             SingleParam(0.37, reg=base.reg)
 
         kind = "adjoint" if modifiers.adjoint else "control"
-        target = OpSignature("NoParams", wires=(("reg", 1),), modifiers=modifiers)
+        target = OpSpecialization("NoParams", wires=(("reg", 1),), modifiers=modifiers)
         with local_decomps():
             add_decomps(symbolic_op_name("NoParams", kind), symbolic_rule)
             module_str = compile_on_demand_decomposition_rules(
@@ -1817,7 +1834,7 @@ class TestOnDemand:
         assert 'frontend_name = "symbolic_rule"' in module_str
         assert f"target_gate = {target}" in module_str
         assert (
-            '[#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]'
+            '[#quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>, 1]'
             in module_str
         )
         assert "!qref.reg<?>" in module_str
@@ -1863,9 +1880,11 @@ class TestOnDemand:
         assert tracer.call_count == 2
         assert compile_rules.call_count == 1
         assert module_str.count('frontend_name = "shared_rule"') == 2
-        assert 'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1]>' in module_str
         assert (
-            'target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>'
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1]>' in module_str
+        )
+        assert (
+            'target_gate = #quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], wires = [reg: 1]>'
             in module_str
         )
         assert _quantum_opt(stdin=module_str)
@@ -1946,7 +1965,7 @@ class TestOnDemand:
         def empty_rule(reg):
             del reg
 
-        base = OpSignature("NoParams", wires=(("reg", 1),))
+        base = OpSpecialization("NoParams", wires=(("reg", 1),))
         states = [ModifierState(), ModifierState(True), ModifierState(False, 2, 1, "zeroed")]
         requests = [
             {
@@ -1990,7 +2009,7 @@ class TestOnDemand:
         ]
         with pytest.warns(RuleLoweringWarning, match="OnDemandUnregisteredClass"):
             module_str = compile_on_demand_decomposition_rules(requests)
-        assert 'target_gate = #quantum.op_signature<"S", wires = [wires: 1]>' in module_str
+        assert 'target_gate = #quantum.op_specialization<"S", wires = [wires: 1]>' in module_str
 
     def test_reachable_wrapper_empty_batch(self, mocker):
         """An empty batch does not start rule capture."""
@@ -2068,13 +2087,15 @@ class TestOnDemand:
             ]
         )
 
-        target = f'#quantum.op_signature<"S", wires = [wires: 1], ctrls = {num_ctrls}>'
+        target = f'#quantum.op_specialization<"S", wires = [wires: 1], ctrls = {num_ctrls}>'
         assert f"target_gate = {target}" in module_str
         if num_ctrls == 2:
             # Reachable controlled rotation rules use singly controlled S.
-            assert '[#quantum.op_signature<"S", wires = [wires: 1], ctrls = 1>, 1]' in module_str
             assert (
-                'target_gate = #quantum.op_signature<"S", wires = [wires: 1], ctrls = 1>'
+                '[#quantum.op_specialization<"S", wires = [wires: 1], ctrls = 1>, 1]' in module_str
+            )
+            assert (
+                'target_gate = #quantum.op_specialization<"S", wires = [wires: 1], ctrls = 1>'
                 in module_str
             )
 
@@ -2083,7 +2104,7 @@ class TestOnDemand:
     def test_reachable_wrapper_control_work_wires(self, work_wire_type, adjoint):
         """Control work wires reach the target of PauliRot's rules, apart from its arguments."""
         modifiers = ModifierState(adjoint, 2, 1, work_wire_type)
-        base = OpSignature(
+        base = OpSpecialization(
             "PauliRot",
             (("theta", ("tensor<f64>",)),),
             (("wires", 2),),
@@ -2206,10 +2227,11 @@ class TestOnDemand:
             )
 
         # the resource the rule declares ...
-        assert '[#quantum.op_signature<"S", wires = [wires: 1], ctrls = 2>, 1]' in module_str
+        assert '[#quantum.op_specialization<"S", wires = [wires: 1], ctrls = 2>, 1]' in module_str
         # ... and the rules that decompose it
         assert (
-            'target_gate = #quantum.op_signature<"S", wires = [wires: 1], ctrls = 2>' in module_str
+            'target_gate = #quantum.op_specialization<"S", wires = [wires: 1], ctrls = 2>'
+            in module_str
         )
 
     def test_compile_rules_reports_missing_mlir_module(self, mocker):
@@ -2275,9 +2297,11 @@ class TestModifierState:
     )
     def test_wrap_name(self, modifiers, expected_name):
         """Names and graph op ids use the same canonical modifier spelling."""
-        signature = OpSignature("RX", (("0", ("f64",)),), (("wires", 1),), modifiers=modifiers)
+        specialization = OpSpecialization(
+            "RX", (("0", ("f64",)),), (("wires", 1),), modifiers=modifiers
+        )
         assert modifiers.wrap_name("RX") == expected_name
-        assert signature.serialize() == expected_name + "{0:[f64]}{wires:1}{}"
+        assert specialization.serialize() == expected_name + "{0:[f64]}{wires:1}{}"
 
     @pytest.mark.parametrize(
         "modifier, expected",
@@ -2332,10 +2356,12 @@ class TestModifierState:
             ModifierState(adjoint=True).wrap_name(op_name)
 
 
-_PPR_8 = OpSignature("PPR_8", wires=(("wires", 2),), static='{pauli_word = "XY", sign = 1 : i64}')
-_RZ = OpSignature("RZ", (("0", ("f64",)),), (("wires", 1),))
-_HYBRID = OpSignature("HybridOp", (("a", ("f64",)),), (("w", 1),), uid=42)
-_HADAMARD = OpSignature("Hadamard", wires=(("wires", 1),))
+_PPR_8 = OpSpecialization(
+    "PPR_8", wires=(("wires", 2),), static='{pauli_word = "XY", sign = 1 : i64}'
+)
+_RZ = OpSpecialization("RZ", (("0", ("f64",)),), (("wires", 1),))
+_HYBRID = OpSpecialization("HybridOp", (("a", ("f64",)),), (("w", 1),), uid=42)
+_HADAMARD = OpSpecialization("Hadamard", wires=(("wires", 1),))
 
 
 @pytest.mark.parametrize(
@@ -2357,7 +2383,7 @@ _HADAMARD = OpSignature("Hadamard", wires=(("wires", 1),))
         ({_RZ.with_modifiers(ModifierState(adjoint=True)): 1}, _RZ, False),
         # More than one copy, or extra resources, do not fold.
         ({_RZ: 2}, _RZ, False),
-        ({_RZ: 1, OpSignature("GlobalPhase", (("0", ("f64",)),)): 1}, _RZ, False),
+        ({_RZ: 1, OpSpecialization("GlobalPhase", (("0", ("f64",)),)): 1}, _RZ, False),
         ({}, _RZ, False),
     ],
 )
@@ -2376,7 +2402,7 @@ class TestSymbolicRules:
         module = capture_target(
             build_registered_decomp_target_spec(
                 "Hadamard",
-                OpSignature("Hadamard", wires=(("wires", 1),)),
+                OpSpecialization("Hadamard", wires=(("wires", 1),)),
                 {},
                 {"wires": 1},
                 {},
@@ -2387,10 +2413,11 @@ class TestSymbolicRules:
         mlir = str(module)
 
         assert (
-            'target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1], adjoint>' in mlir
+            'target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1], adjoint>'
+            in mlir
         )
         assert (
-            'resources = {operations = [[#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 1]]}'
+            'resources = {operations = [[#quantum.op_specialization<"Hadamard", wires = [wires: 1]>, 1]]}'
             in mlir
         )
         assert "qref.adjoint" not in mlir
@@ -2403,7 +2430,7 @@ class TestSymbolicRules:
         module = capture_target(
             build_registered_decomp_target_spec(
                 "RZ",
-                OpSignature("RZ", (("0", ("f64",)),), (("wires", 1),)),
+                OpSpecialization("RZ", (("0", ("f64",)),), (("wires", 1),)),
                 {"0": ["f64"]},
                 {"wires": 1},
                 {},
@@ -2415,12 +2442,12 @@ class TestSymbolicRules:
         mlir = str(module)
 
         assert (
-            'target_gate = #quantum.op_signature<"RZ", params = [0: f64], wires = [wires: 1], adjoint>'
+            'target_gate = #quantum.op_specialization<"RZ", params = [0: f64], wires = [wires: 1], adjoint>'
             in mlir
         )
         assert (
             "resources = {operations = "
-            '[[#quantum.op_signature<"RZ", params = [0: f64], wires = [wires: 1]>, 1]]}'
+            '[[#quantum.op_specialization<"RZ", params = [0: f64], wires = [wires: 1]>, 1]]}'
         ) in mlir
         assert "qref.adjoint" not in mlir
         assert "stablehlo.negate" in mlir
@@ -2433,7 +2460,7 @@ class TestSymbolicRules:
         module = capture_target(
             build_registered_decomp_target_spec(
                 "PPR_8",
-                OpSignature(
+                OpSpecialization(
                     "PPR_8",
                     wires=(("wires", 2),),
                     static='{pauli_word = "XY", sign = 1 : i64}',
@@ -2449,7 +2476,7 @@ class TestSymbolicRules:
 
         ctrls = ", ctrls = 1" if wrap_control else ""
         resource = (
-            '#quantum.op_signature<"PPR_8", wires = [wires: 2], '
+            '#quantum.op_specialization<"PPR_8", wires = [wires: 2], '
             f'static = {{pauli_word = "XY", sign = -1 : si64}}{ctrls}>'
         )
         assert f"resources = {{operations = [[{resource}, 1]]}}" in mlir
@@ -2461,12 +2488,12 @@ class TestSymbolicRules:
             (
                 1,
                 "(%arg0: !qref.reg<?>, %arg1: tensor<1xi64>, %arg2: tensor<1xi64>, %arg3: tensor<1xi1>)",
-                '[#quantum.op_signature<"CH", wires = [wires: 2]>, 1]',
+                '[#quantum.op_specialization<"CH", wires = [wires: 2]>, 1]',
             ),
             (
                 2,
                 "(%arg0: !qref.reg<?>, %arg1: tensor<1xi64>, %arg2: tensor<2xi64>, %arg3: tensor<2xi1>)",
-                '[#quantum.op_signature<"MultiControlledX", params = [control_values: tensor<2xi1>], '
+                '[#quantum.op_specialization<"MultiControlledX", params = [control_values: tensor<2xi1>], '
                 'wires = [wires: 3, work_wires: 0], static = {work_wire_type = "borrowed"}>, 1]',
             ),
         ],
@@ -2479,7 +2506,7 @@ class TestSymbolicRules:
         module = capture_target(
             build_registered_decomp_target_spec(
                 "Hadamard",
-                OpSignature("Hadamard", wires=(("wires", 1),)),
+                OpSpecialization("Hadamard", wires=(("wires", 1),)),
                 {},
                 {"wires": 1},
                 {},
@@ -2490,7 +2517,7 @@ class TestSymbolicRules:
         mlir = str(module)
 
         assert 'frontend_name = "to_mcx"' in mlir
-        target = f'#quantum.op_signature<"Hadamard", wires = [wires: 1], ctrls = {n_ctrl}>'
+        target = f'#quantum.op_specialization<"Hadamard", wires = [wires: 1], ctrls = {n_ctrl}>'
         assert f"target_gate = {target}" in mlir
         assert resource in mlir
         assert signature in mlir
@@ -2608,7 +2635,7 @@ class TestSymbolicRules:
             module = capture_target(
                 build_registered_decomp_target_spec(
                     "Hadamard",
-                    OpSignature("Hadamard", wires=(("wires", 1),)),
+                    OpSpecialization("Hadamard", wires=(("wires", 1),)),
                     {},
                     {"wires": 1},
                     {},
@@ -2622,13 +2649,14 @@ class TestSymbolicRules:
 
         mlir = str(module)
         assert (
-            'target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1], ctrls = 3>' in mlir
+            'target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1], ctrls = 3>'
+            in mlir
         )
         assert (
             "(%arg0: !qref.reg<?>, %arg1: tensor<1xi64>, %arg2: tensor<3xi64>, %arg3: tensor<3xi1>)"
             in mlir
         )
-        assert '[#quantum.op_signature<"PauliX", wires = [wires: 1], ctrls = 3>, 1]' in mlir
+        assert '[#quantum.op_specialization<"PauliX", wires = [wires: 1], ctrls = 3>, 1]' in mlir
 
     @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
     def test_control_work_wires_reach_the_rule(self, work_wire_type, capture_target):
@@ -2664,7 +2692,7 @@ class TestSymbolicRules:
             module = capture_target(
                 build_registered_decomp_target_spec(
                     "Hadamard",
-                    OpSignature("Hadamard", wires=(("wires", 1),)),
+                    OpSpecialization("Hadamard", wires=(("wires", 1),)),
                     {},
                     {"wires": 1},
                     {},
@@ -2677,14 +2705,14 @@ class TestSymbolicRules:
 
         mlir = str(module)
         assert (
-            f'target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1], {modifiers}'
+            f'target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1], {modifiers}'
             in mlir
         )
         assert (
             "(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<3xi64>, "
             "%arg3: tensor<3xi1>)" in mlir
         )
-        assert f'[#quantum.op_signature<"PauliX", wires = [wires: 1], {modifiers}, 1]' in mlir
+        assert f'[#quantum.op_specialization<"PauliX", wires = [wires: 1], {modifiers}, 1]' in mlir
         # Three control qubits, three control values, and one work qubit.
         assert '"qref.ctrl"' in mlir
         assert "operandSegmentSizes = array<i32: 3, 3, 1>" in mlir
@@ -2718,7 +2746,7 @@ class TestSymbolicRules:
             module = capture_target(
                 build_registered_decomp_target_spec(
                     "Hadamard",
-                    OpSignature("Hadamard", wires=(("wires", 1),)),
+                    OpSpecialization("Hadamard", wires=(("wires", 1),)),
                     {},
                     {"wires": 1},
                     {},
@@ -2864,12 +2892,12 @@ class TestSymbolicRules:
             )
 
         assert (
-            'target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], ctrls = 3>'
+            'target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1], ctrls = 3>'
             in module_str
         )
         # Hadamard is only reached through NoParams' rule, and needs the same control count.
         assert (
-            'target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1], ctrls = 3>'
+            'target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1], ctrls = 3>'
             in module_str
         )
 
@@ -2909,7 +2937,7 @@ class TestSymbolicRules:
             module = capture_target(
                 build_registered_decomp_target_spec(
                     "DisjointRegisters",
-                    OpSignature("DisjointRegisters", wires=(("control", 2), ("target", 1))),
+                    OpSpecialization("DisjointRegisters", wires=(("control", 2), ("target", 1))),
                     {},
                     {"control": 2, "target": 1},
                     {},
@@ -2920,34 +2948,39 @@ class TestSymbolicRules:
 
         mlir = str(module)
         assert (
-            'target_gate = #quantum.op_signature<"DisjointRegisters", wires = [control: 2, target: 1], ctrls = 1>'
+            'target_gate = #quantum.op_specialization<"DisjointRegisters", wires = [control: 2, target: 1], ctrls = 1>'
             in mlir
         )
-        assert '[#quantum.op_signature<"CNOT", wires = [wires: 2]>, 1]' in mlir
+        assert '[#quantum.op_specialization<"CNOT", wires = [wires: 2]>, 1]' in mlir
 
     def test_symbolic_resource_id_is_canonical(self):
         """Test a resource that is itself symbolic is spelled the way the compiler spells a
         modified operator: the base op's id with the modifier folded into its name."""
 
         base = abstractify(qp.S(wires=jnp.array([0])))
-        assert OpSignature.from_operator(base).serialize() == "S{}{wires:1}{}"
-        assert OpSignature.from_operator(qp.adjoint(base)).serialize() == "Adjoint(S){}{wires:1}{}"
+        assert OpSpecialization.from_operator(base).serialize() == "S{}{wires:1}{}"
         assert (
-            OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).serialize()
+            OpSpecialization.from_operator(qp.adjoint(base)).serialize()
+            == "Adjoint(S){}{wires:1}{}"
+        )
+        assert (
+            OpSpecialization.from_operator(qp.ctrl(base, control=[1, 2])).serialize()
             == "2C(S){}{wires:1}{}"
         )
         # The modifiers a caller applies compose with the operator's own, control outermost.
         assert (
-            OpSignature.from_operator(qp.adjoint(base), ModifierState(control_count=1)).serialize()
+            OpSpecialization.from_operator(
+                qp.adjoint(base), ModifierState(control_count=1)
+            ).serialize()
             == "1C(Adjoint(S)){}{wires:1}{}"
         )
         # The base alone is what owns the rules, so its id leaves the modifiers off.
-        assert OpSignature.from_operator(qp.ctrl(base, control=[1, 2])).base.serialize() == (
+        assert OpSpecialization.from_operator(qp.ctrl(base, control=[1, 2])).base.serialize() == (
             "S{}{wires:1}{}"
         )
         # A concrete controlled class is *not* a generic wrapper and keeps its own id.
         assert (
-            OpSignature.from_operator(abstractify(qp.CH(wires=jnp.array([0, 1])))).serialize()
+            OpSpecialization.from_operator(abstractify(qp.CH(wires=jnp.array([0, 1])))).serialize()
             == "CH{}{wires:2}{}"
         )
 
@@ -2963,7 +2996,7 @@ class TestSymbolicRules:
             module = capture_target(
                 build_registered_decomp_target_spec(
                     "NoParams",
-                    OpSignature("NoParams", wires=(("reg", 2),)),
+                    OpSpecialization("NoParams", wires=(("reg", 2),)),
                     {},
                     {"reg": 2},
                     {},
@@ -2974,7 +3007,7 @@ class TestSymbolicRules:
 
         mlir = str(module)
         assert mlir.count("target_gate =") == 1
-        assert '[#quantum.op_signature<"S", wires = [wires: 1], ctrls = 2>, 1]' in mlir
+        assert '[#quantum.op_specialization<"S", wires = [wires: 1], ctrls = 2>, 1]' in mlir
 
     def test_no_registered_symbolic_rules(self, capture_target):
         """Test an op with no symbolic rules registered against its adjoint yields no module."""
@@ -2984,7 +3017,7 @@ class TestSymbolicRules:
                 capture_target(
                     build_registered_decomp_target_spec(
                         "NoParams",
-                        OpSignature("NoParams", wires=(("reg", 2),)),
+                        OpSpecialization("NoParams", wires=(("reg", 2),)),
                         {},
                         {"reg": 2},
                         {},
@@ -3011,7 +3044,7 @@ class TestSymbolicRules:
             adjoint_module = capture_target(
                 build_registered_decomp_target_spec(
                     "NoParams",
-                    OpSignature("NoParams", wires=(("reg", 1),)),
+                    OpSpecialization("NoParams", wires=(("reg", 1),)),
                     {},
                     {"reg": 1},
                     {},
@@ -3025,7 +3058,7 @@ class TestSymbolicRules:
                 control_module = capture_target(
                     build_registered_decomp_target_spec(
                         "NoParams",
-                        OpSignature("NoParams", wires=(("reg", 1),)),
+                        OpSpecialization("NoParams", wires=(("reg", 1),)),
                         {},
                         {"reg": 1},
                         {},
@@ -3045,7 +3078,7 @@ class TestSymbolicRules:
             capture_target(
                 build_registered_decomp_target_spec(
                     "Hadamard",
-                    OpSignature("Hadamard", wires=(("wires", 1),)),
+                    OpSpecialization("Hadamard", wires=(("wires", 1),)),
                     {},
                     {"wires": 1},
                     {},
@@ -3060,7 +3093,7 @@ class TestSymbolicRules:
             capture_target(
                 build_registered_decomp_target_spec(
                     "Hadamard",
-                    OpSignature("Hadamard", wires=(("wires", 1),)),
+                    OpSpecialization("Hadamard", wires=(("wires", 1),)),
                     {},
                     {"wires": 1},
                     {},
@@ -3080,7 +3113,7 @@ class TestApplicabilityFilterOrdering:
     """
 
     TARGET = (
-        'target_gate = #quantum.op_signature<"SingleParam", params = [x: tensor<f64>], '
+        'target_gate = #quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], '
         "wires = [reg: 1]>"
     )
 

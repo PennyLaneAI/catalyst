@@ -60,14 +60,15 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/true);
         llvm::StringRef entryFuncName = analysis.getEntryFunc();
 
-        llvm::SmallVector<OpSignatureAttr> signatures;
+        llvm::SmallVector<OpSpecializationAttr> specializations;
         if (const catalyst::ResourceResult *flat = analysis.getFlattenedResource(entryFuncName)) {
-            signatures.append(flat->observedSignatures.begin(), flat->observedSignatures.end());
+            specializations.append(flat->observedSpecializations.begin(),
+                                   flat->observedSpecializations.end());
         }
 
         OwningOpRef<ModuleOp> ruleLibrary;
         std::unique_ptr<DecompositionGraph> graph =
-            GraphPrep::prepareGraph(module, signatures,
+            GraphPrep::prepareGraph(module, specializations,
                                     {
                                         .targetGateSetOption = targetGateSetOption,
                                         .fixedDecompsOption = fixedDecompsOption,
@@ -89,11 +90,11 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         }
 
         // Operations outside the decomposition graph are reported under their detailed names,
-        // e.g. `PPR-pi/4[X,Z]`, by their unmodified signature.
-        llvm::DenseMap<OpSignatureAttr, llvm::StringRef> detailedNames;
+        // e.g. `PPR-pi/4[X,Z]`, by their unmodified specialization.
+        llvm::DenseMap<OpSpecializationAttr, llvm::StringRef> detailedNames;
         module.walk([&](ResourceQuantumOpInterface op) {
             if (!isa<DecomposableOp>(op.getOperation())) {
-                detailedNames.try_emplace(op.getResourceSignature().getBase(),
+                detailedNames.try_emplace(op.getResourceSpecialization().getBase(),
                                           op.getResourceDetailedName());
             }
         });
@@ -121,7 +122,7 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
     /// decomposition rule, scaled by the op's count.
     static ResourceResult
     estimateResources(const ResourceResult &result, const GraphResult &solution,
-                      const llvm::DenseMap<OpSignatureAttr, llvm::StringRef> &detailedNames) {
+                      const llvm::DenseMap<OpSpecializationAttr, llvm::StringRef> &detailedNames) {
         ResourceResult estimate;
         estimate.measurements = result.measurements;
         estimate.classicalInstructions = result.classicalInstructions;
@@ -135,14 +136,14 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         estimate.hasDynLoop = result.hasDynLoop;
         estimate.autoQubitManagement = result.autoQubitManagement;
 
-        for (const auto &[signature, scale] : result.detailedOperations) {
+        for (const auto &[specialization, scale] : result.detailedOperations) {
             OperatorNode operatorNode;
-            operatorNode.id = signature.serialize();
+            operatorNode.id = specialization.serialize();
 
             auto graphOp = solution.find(operatorNode);
             if (graphOp == solution.end()) {
                 // Not a graph operator (e.g. a mid-circuit measurement): count the op itself.
-                llvm::StringRef name = detailedNames.lookup(signature.getBase());
+                llvm::StringRef name = detailedNames.lookup(specialization.getBase());
                 estimate.operations[name.empty() ? operatorNode.id : name.str()][{-1, -1}] += scale;
                 continue;
             }

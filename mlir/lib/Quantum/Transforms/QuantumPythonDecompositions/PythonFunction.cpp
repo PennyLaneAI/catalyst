@@ -219,11 +219,11 @@ static nb::object getPyvalFromMlirAttribute(mlir::Attribute attr) {
         });
 }
 
-// Describe the operator of a signature to the frontend, which rebuilds it to trace its rules.
+// Describe the operator of a specialization to the frontend, which rebuilds it to trace its rules.
 // Modifiers, including those inherited from regions and subroutine callers, are given apart from
 // the base operator that supplies the rules.
-static nb::dict buildRuleRequest(catalyst::quantum::OpSignatureAttr signature) {
-    catalyst::quantum::OpSignatureAttr base = signature.getBase();
+static nb::dict buildRuleRequest(catalyst::quantum::OpSpecializationAttr specialization) {
+    catalyst::quantum::OpSpecializationAttr base = specialization.getBase();
     catalyst::quantum::DynamicShape dynamicShape = base.getDynamicShape();
 
     // Custom gates take their parameters positionally, so they are named by position. Control
@@ -234,7 +234,7 @@ static nb::dict buildRuleRequest(catalyst::quantum::OpSignatureAttr signature) {
             return !parameter.first.empty() && llvm::all_of(parameter.first, llvm::isDigit);
         });
 
-    catalyst::quantum::OpModifiers modifiers = signature.getModifiers();
+    catalyst::quantum::OpModifiers modifiers = specialization.getModifiers();
     nb::dict request;
     request["op_name"] = nb::cast(base.getName().str());
     request["dynamic_shape"] = getPyvalFromDynamicShape(dynamicShape);
@@ -253,7 +253,7 @@ static nb::dict buildRuleRequest(catalyst::quantum::OpSignatureAttr signature) {
 
 } // namespace
 
-bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSignatureAttr> requested,
+bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSpecializationAttr> requested,
                         llvm::ArrayRef<mlir::DictionaryAttr> availableRules, std::string &mlirText,
                         std::string &errorMessage) {
     try {
@@ -269,10 +269,10 @@ bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSignatureAttr> reque
 
                 nb::list requests;
                 llvm::SmallVector<std::string> requestedIds;
-                for (catalyst::quantum::OpSignatureAttr signature : requested) {
-                    requestedIds.push_back(signature.serialize());
+                for (catalyst::quantum::OpSpecializationAttr specialization : requested) {
+                    requestedIds.push_back(specialization.serialize());
                     tracingContext = requestedIds.back();
-                    requests.append(buildRuleRequest(signature));
+                    requests.append(buildRuleRequest(specialization));
                 }
 
                 tracingContext = llvm::join(requestedIds, ", ");

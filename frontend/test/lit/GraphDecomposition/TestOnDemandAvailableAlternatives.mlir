@@ -19,11 +19,11 @@
 // discovery must retain the cheaper builtin rule with a different identity for that same target.
 // This rule performs ten small rotations instead of one full rotation.
 func.func private @expensive_phase(%theta: f64, %q: !quantum.bit) -> !quantum.bit attributes {
-  target_gate = #quantum.op_signature<"PhaseShift", params = [0: f64], wires = [wires: 1]>,
+  target_gate = #quantum.op_specialization<"PhaseShift", params = [0: f64], wires = [wires: 1]>,
   frontend_name = "expensive_phase",
   resources = {operations = [
-    [#quantum.op_signature<"GlobalPhase", params = [phi: f64]>, 1],
-    [#quantum.op_signature<"RZ", params = [0: f64], wires = [wires: 1]>, 10]
+    [#quantum.op_specialization<"GlobalPhase", params = [phi: f64]>, 1],
+    [#quantum.op_specialization<"RZ", params = [0: f64], wires = [wires: 1]>, 10]
   ]}
 } {
   %tenth = arith.constant 0.1 : f64
@@ -46,7 +46,7 @@ func.func private @expensive_phase(%theta: f64, %q: !quantum.bit) -> !quantum.bi
 
 // A loaded rule with incomplete identity metadata must not produce a malformed Python entry.
 func.func private @incomplete_rz(%theta: f64, %q: !quantum.bit) -> !quantum.bit attributes {
-  target_gate = #quantum.op_signature<"RZ", params = [0: f64], wires = [wires: 1]>
+  target_gate = #quantum.op_specialization<"RZ", params = [0: f64], wires = [wires: 1]>
 } {
   %out = quantum.custom "RZ"(%theta) %q : !quantum.bit
   return %out : !quantum.bit

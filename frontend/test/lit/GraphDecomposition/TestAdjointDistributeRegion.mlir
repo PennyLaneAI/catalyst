@@ -31,8 +31,8 @@ func.func @distribute_region(%q: !quantum.bit) -> !quantum.bit {
 // Adjoint(U) via distribution:
 // ALL-LABEL: func.func private @adj_u
 func.func private @adj_u(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = #quantum.op_signature<"U", wires = [wires: 1], adjoint>,
-    resources = {operations = [[#quantum.op_signature<"Hadamard", wires = [wires: 1], adjoint>, 2]]} } {
+    target_gate = #quantum.op_specialization<"U", wires = [wires: 1], adjoint>,
+    resources = {operations = [[#quantum.op_specialization<"Hadamard", wires = [wires: 1], adjoint>, 2]]} } {
   %out = quantum.adjoint(%q) : !quantum.bit {
   ^bb0(%arg0: !quantum.bit):
     %a = quantum.custom "Hadamard"() %arg0 : !quantum.bit
@@ -44,8 +44,8 @@ func.func private @adj_u(%q: !quantum.bit) -> !quantum.bit attributes {
 
 // Self-adjoint:
 func.func private @adj_h(%q: !quantum.bit) -> !quantum.bit attributes {
-    target_gate = #quantum.op_signature<"Hadamard", wires = [wires: 1], adjoint>,
-    resources = {operations = [[#quantum.op_signature<"Hadamard", wires = [wires: 1]>, 1]]} } {
+    target_gate = #quantum.op_specialization<"Hadamard", wires = [wires: 1], adjoint>,
+    resources = {operations = [[#quantum.op_specialization<"Hadamard", wires = [wires: 1]>, 1]]} } {
   %o = quantum.custom "Hadamard"() %q : !quantum.bit
   return %o : !quantum.bit
 }

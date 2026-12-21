@@ -24,7 +24,7 @@
 namespace catalyst::quantum {
 
 // Keep Python exceptions inside the plugin: compiler passes are built without exception support.
-using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<OpSignatureAttr> requested,
+using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<OpSpecializationAttr> requested,
                                       llvm::ArrayRef<mlir::DictionaryAttr> availableRules,
                                       std::string &mlirText, std::string &errorMessage);
 

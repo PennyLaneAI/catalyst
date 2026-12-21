@@ -24,7 +24,7 @@ import pennylane2 as qp
 
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.modifier_state import ModifierState
-from catalyst.decomposition.op_signature import OpSignature
+from catalyst.decomposition.op_specialization import OpSpecialization
 from catalyst.decomposition.rule_preparation import DecompTargetSpec, build_decomp_rule_variants
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -55,7 +55,7 @@ def walk_reachable_decomp_rule_sets(
         for request, required_states in initial_requests
     )
 
-    processed_states: dict[OpSignature, set[ModifierState]] = {}
+    processed_states: dict[OpSpecialization, set[ModifierState]] = {}
     target_specs = []
 
     def child_requests(rule_sets):

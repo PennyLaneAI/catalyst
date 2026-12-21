@@ -1593,7 +1593,7 @@ WireLens OperatorOp::getWireLens() {
                                    static_cast<bool>(getInQreg()));
 }
 
-std::optional<uint64_t> OperatorOp::getSignatureUID() { return getUID(); }
+std::optional<uint64_t> OperatorOp::getSpecializationUID() { return getUID(); }
 
 // MeasurementOp
 
@@ -1653,7 +1653,7 @@ static llvm::StringRef getObservableName(MLIRContext *ctx, llvm::StringRef baseN
 }
 
 llvm::StringRef MeasurementOp::getResourceName() { return getOpName(); }
-OpSignatureAttr MeasurementOp::getResourceSignature() { return getSignature(); }
+OpSpecializationAttr MeasurementOp::getResourceSpecialization() { return getSpecialization(); }
 // Note: getResourceNumQubits for MeasurementOp does not consider QReg mode.
 // This is currently consistent with behavior of OperatorOp, and must be updated together if the
 // behavior is to be modifed.

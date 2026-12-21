@@ -33,7 +33,7 @@ using namespace catalyst::quantum;
 namespace catalyst {
 namespace quantum {
 
-OpSignatureAttr defaultGetSignature(Operation *op) {
+OpSpecializationAttr defaultGetSpecialization(Operation *op) {
     auto decomposable = cast<DecomposableOp>(op);
     MLIRContext *context = op->getContext();
 
@@ -62,9 +62,9 @@ OpSignatureAttr defaultGetSignature(Operation *op) {
         modifiers.numCtrls = cast<QuantumGate>(op).getCtrlQubitOperands().size();
     }
 
-    return OpSignatureAttr::get(
+    return OpSpecializationAttr::get(
         context, decomposable.getOperatorName(), decomposable.getDynamicShape(), wireLens,
-        staticData.getDictionary(context), decomposable.getSignatureUID(), modifiers);
+        staticData.getDictionary(context), decomposable.getSpecializationUID(), modifiers);
 }
 
 } // namespace quantum

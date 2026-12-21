@@ -215,13 +215,14 @@ def DecomposableOp : OpInterface<"DecomposableOp"> {
         >,
         InterfaceMethod<
             "Return the unique ID that summarizes the operator's non-lowerable arguments, if any.",
-            "std::optional<uint64_t>", "getSignatureUID", (ins), [{}], [{ return std::nullopt; }]
+            "std::optional<uint64_t>", "getSpecializationUID", (ins), [{}],
+            [{ return std::nullopt; }]
         >,
         InterfaceMethod<
-            "Return the operator signature of this operation, with its own modifiers. "
+            "Return the operator specialization of this operation, with its own modifiers. "
             "In general, this should be computed by the default here and not overridden.",
-            "::catalyst::quantum::OpSignatureAttr", "getSignature", (ins), [{}],
-            [{ return ::catalyst::quantum::defaultGetSignature($_op.getOperation()); }]
+            "::catalyst::quantum::OpSpecializationAttr", "getSpecialization", (ins), [{}],
+            [{ return ::catalyst::quantum::defaultGetSpecialization($_op.getOperation()); }]
         >
     ];
 }

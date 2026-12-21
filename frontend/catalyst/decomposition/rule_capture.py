@@ -50,7 +50,7 @@ def _convert_decomp_target_spec(
     for rule in target_spec.rules:
         if (
             RuleIdentity.of(
-                target_spec.target, rule.frontend_name, rule.resource_counts_by_signature
+                target_spec.target, rule.frontend_name, rule.resource_counts_by_specialization
             )
             in precompiled_rule_identities
         ):
@@ -103,7 +103,7 @@ def _convert_decomp_target_spec(
                 prepared_rule_fn=prepared_rule_fn,
                 closed_jaxpr=converted,
                 target_gate=target_spec.target,
-                resources=rule.resource_counts_by_signature,
+                resources=rule.resource_counts_by_specialization,
                 frontend_name=rule.frontend_name,
             )
         )

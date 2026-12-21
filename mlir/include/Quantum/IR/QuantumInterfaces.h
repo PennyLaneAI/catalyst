@@ -32,7 +32,7 @@
 namespace catalyst {
 namespace quantum {
 
-OpSignatureAttr defaultGetSignature(mlir::Operation *op);
+OpSpecializationAttr defaultGetSpecialization(mlir::Operation *op);
 
 } // namespace quantum
 } // namespace catalyst

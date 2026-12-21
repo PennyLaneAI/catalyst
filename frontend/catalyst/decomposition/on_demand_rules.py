@@ -20,7 +20,7 @@ from pennylane2.core.operator import get_op_class_by_name
 
 from catalyst.decomposition.capture_session import DecompositionScope, OpDecompRequest
 from catalyst.decomposition.modifier_state import ModifierState
-from catalyst.decomposition.op_signature import OpSignature
+from catalyst.decomposition.op_specialization import OpSpecialization
 from catalyst.decomposition.precompiled_rule_loading import _RuleEntry, _validate_rule_entry
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
 
@@ -69,7 +69,7 @@ def compile_on_demand_decomposition_rules(
         )
         scope.record_root(
             OpDecompRequest(
-                base=OpSignature.build(
+                base=OpSpecialization.build(
                     op_name,
                     data["dynamic_shape"],
                     data["wire_lens"],

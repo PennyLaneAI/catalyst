@@ -73,7 +73,7 @@ def test_registered_self_adjoint_rule_targets_the_adjoint_op():
             )
         )
 
-    # CHECK-DAG: func.func private @__builtin_self_adjoint{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>){{.*}}[#quantum.op_signature<"NoParams", wires = [reg: 2]>, 1]{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], adjoint>
+    # CHECK-DAG: func.func private @__builtin_self_adjoint{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>){{.*}}[#quantum.op_specialization<"NoParams", wires = [reg: 2]>, 1]{{.*}}target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], adjoint>
 
 
 test_registered_self_adjoint_rule_targets_the_adjoint_op()
@@ -106,7 +106,7 @@ def test_registered_symbolic_rule_accepts_mcm():
         )
 
     # CHECK-LABEL: func.func private @__builtin_rule_with_mcm{{(_[0-9]+)?}}
-    # CHECK-SAME: target_gate = #quantum.op_signature<"NoParams", wires = [reg: 1], adjoint>
+    # CHECK-SAME: target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 1], adjoint>
 
 
 test_registered_symbolic_rule_accepts_mcm()
@@ -144,8 +144,8 @@ def test_registered_control_rule_targets_the_controlled_op():
             )
         )
 
-    # CHECK-DAG: func.func private @__builtin_controlled{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<2xi64>, %arg3: tensor<2xi1>){{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], ctrls = 2>
-    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}[#quantum.op_signature<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2], ctrls = 2>, 1]{{.*}}target_gate = #quantum.op_signature<"NoParams", wires = [reg: 2], ctrls = 2>
+    # CHECK-DAG: func.func private @__builtin_controlled{{(_[0-9]+)?}}(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<2xi64>, %arg3: tensor<2xi1>){{.*}}target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], ctrls = 2>
+    # CHECK-DAG: func.func private @__builtin_base_rule{{(_[0-9]+)?}}{{.*}}[#quantum.op_specialization<"SingleParam", params = [x: tensor<f64>], wires = [reg: 2], ctrls = 2>, 1]{{.*}}target_gate = #quantum.op_specialization<"NoParams", wires = [reg: 2], ctrls = 2>
 
 
 test_registered_control_rule_targets_the_controlled_op()

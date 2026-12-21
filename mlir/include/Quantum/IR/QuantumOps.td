@@ -375,9 +375,9 @@ class UnitaryGate_Op<string mnemonic, list<Trait> traits = []> :
             return getAdjointFlag();
         }
 
-        // A gate is counted under the signature it has for decomposition.
-        ::catalyst::quantum::OpSignatureAttr getResourceSignature() {
-            return getSignature();
+        // A gate is counted under the specialization it has for decomposition.
+        ::catalyst::quantum::OpSpecializationAttr getResourceSpecialization() {
+            return getSpecialization();
         }
 
     }];
@@ -576,7 +576,7 @@ def CustomOp : UnitaryGate_Op<"custom", [DifferentiableGate, NoMemoryEffect,
 def OperatorOp : UnitaryGate_Op<"operator", [ParametrizedGate, NoMemoryEffect,
                                              AttrSizedOperandSegments, AttrSizedResultSegments,
                                              DeclareOpInterfaceMethods<DecomposableOp,
-                                                ["getSignatureUID"]>]> {
+                                                ["getSpecializationUID"]>]> {
     let summary = "A generalized quantum operation with arbitrary input signature.";
     let description = [{
         The `quantum.operator` is a generic representation for arbitrary quantum operations
@@ -1261,7 +1261,7 @@ class Measurement_Op<string mnemonic, list<Trait> traits = []> :
 def MeasurementOp : Quantum_Op<"measurement", [
         MeasurementProcess, AttrSizedOperandSegments, AttrSizedResultSegments,
         DeclareOpInterfaceMethods<DecomposableOp>,
-        DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceSignature"]>]> {
+        DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceSpecialization"]>]> {
     let summary = "A generic mid-circuit measurement with classical results.";
     let description = [{
         Represents a named measurement with arbitrary classical parameters and

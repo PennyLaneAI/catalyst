@@ -28,13 +28,13 @@ namespace qref {
 /**
  * @brief Shared helpers for the graph-decomposition and decompose-lowering passes.
  *
- * A decomposition rule is a `func.func` carrying the `target_gate` attribute: the signature of
+ * A decomposition rule is a `func.func` carrying the `target_gate` attribute: the specialization of
  * the operator it decomposes. These utilities centralize the attribute names and the queries that
  * identify such rules so the passes agree on a single definition.
  */
 namespace DecompUtils {
 
-/// Attribute marking a `func.func` as a decomposition rule. It holds the signature of the
+/// Attribute marking a `func.func` as a decomposition rule. It holds the specialization of the
 /// operator the rule decomposes.
 inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 
@@ -42,8 +42,8 @@ inline constexpr llvm::StringRef target_gate_attr_name = "target_gate";
 inline constexpr llvm::StringRef decomp_gateset_attr_name = "decomp_gateset";
 
 /// The operator a decomposition rule decomposes, or null if @p func does not target an operator
-/// signature.
-catalyst::quantum::OpSignatureAttr getTargetSignature(mlir::func::FuncOp func);
+/// specialization.
+catalyst::quantum::OpSpecializationAttr getTargetSpecialization(mlir::func::FuncOp func);
 
 /// True if @p op is nested inside a decomposition rule function.
 bool isInDecompRule(mlir::Operation *op);

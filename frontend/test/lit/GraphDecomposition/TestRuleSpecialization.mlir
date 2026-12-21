@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Test that graph-decomposition applies a rule whose target_gate is an operator signature
+// Test that graph-decomposition applies a rule whose target_gate is an operator specialization
 
 // RUN: catalyst --tool=opt --pass-pipeline='builtin.module(graph-decomposition{gate-set=testPauliX=1.0})' %s | FileCheck %s --check-prefixes=ALL,CALL
 
@@ -28,7 +28,7 @@ func.func @circuit(%q: !quantum.bit) -> !quantum.bit {
 }
 
 // ALL: func.func private @my_decomp(
-func.func private @my_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_signature<"testHadamard", wires = [wires: 1]>, frontend_name = "my_decomp"
+func.func private @my_decomp(%q: !quantum.bit) -> !quantum.bit attributes {target_gate=#quantum.op_specialization<"testHadamard", wires = [wires: 1]>, frontend_name = "my_decomp"
 } {
   %q0 = quantum.custom "testPauliX"() %q : !quantum.bit
   %q1 = quantum.custom "testPauliX"() %q0 : !quantum.bit
