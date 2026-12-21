@@ -25,6 +25,7 @@ import pennylane2 as qp
 from pennylane2.decomposition.resources import resolve_work_wire_type
 from pennylane2.ops.op_math.adjoint2 import Adjoint2
 from pennylane2.ops.op_math.controlled2 import ControlledOp2
+from pennylane2.typing import AbstractWires
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
@@ -70,9 +71,9 @@ class ModifierState:
     def compose(self, inner: ModifierState) -> ModifierState:
         """Return the result of composing the current modifiers with `inner`."""
         work_wire_type = resolve_work_wire_type(
-            range(self.num_work_wires),
+            AbstractWires(self.num_work_wires),
             self.work_wire_type,
-            range(inner.num_work_wires),
+            AbstractWires(inner.num_work_wires),
             inner.work_wire_type,
         )
         return ModifierState(

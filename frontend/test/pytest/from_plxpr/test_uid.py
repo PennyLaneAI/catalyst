@@ -15,9 +15,11 @@
 
 import pennylane2 as qp
 import pytest
+from jax.core import ShapedArray
+from operator2_dummy_gates import HybridOpArgs
 from pennylane2.pytrees import flatten
-from pennylane2.typing import AbstractArray
-from pennylane2.wires import AbstractQubit
+from pennylane2.typing import AbstractArray, AbstractWires, Wire
+from pennylane2.wires import AbstractQubit, Wires
 
 from catalyst.decomposition.op_signature import OpSignature
 from catalyst.from_plxpr.uid import _serialize_static, generate_uid
@@ -90,6 +92,78 @@ def _static_kwargs(label):
 
 class TestGenerateUID:
     """Tests for generate_uid and helpers."""
+
+    @pytest.mark.parametrize("wires", [Wires([3, 7]), AbstractWires(2), Wires([]), Wire[0]])
+    @pytest.mark.parametrize("nested", [False, True], ids=["wire-argument", "nested-operator"])
+    def test_wire_containers_match_lowering_uid(self, wires, nested):
+        """Wire containers and flattened qubit operands produce the same UID."""
+        value = InnerOp(AbstractArray((), float), wires) if nested else wires
+        lowering_value = (
+            InnerOp(AbstractArray((), float), Wires(range(len(wires))))
+            if nested
+            else Wires(range(len(wires)))
+        )
+        leaves, tree = flatten(value, is_leaf=lambda leaf: isinstance(leaf, (Wires, AbstractWires)))
+        lowering_leaves, lowering_tree = flatten(lowering_value)
+        lowering_leaves = [
+            (
+                ShapedArray(leaf.shape, leaf.dtype)
+                if isinstance(leaf, AbstractArray)
+                else AbstractQubit()
+            )
+            for leaf in lowering_leaves
+        ]
+        kwargs = {
+            "op_cls": HybridOp if nested else HybridWiresOp,
+            "wire_lens": (),
+            "static_args": {},
+        }
+
+        uid = generate_uid(*leaves, hybrid_lens=(len(leaves),), hybrid_trees=(tree,), **kwargs)
+        lowering_uid = generate_uid(
+            *lowering_leaves,
+            hybrid_lens=(len(lowering_leaves),),
+            hybrid_trees=(lowering_tree,),
+            **kwargs,
+        )
+
+        assert uid == lowering_uid
+
+    def test_signature_with_nested_controls(self):
+        """Abstract and concrete nested controls share a signature without rebuilding operators."""
+        abstract_op = HybridOp(qp.ctrl(qp.RX(AbstractArray((), float), Wire[1]), Wire[1]))
+        concrete_inner = qp.ctrl(qp.RX(AbstractArray((), float), 7), 3)
+        concrete_op = HybridOp(concrete_inner)
+        original_wires = concrete_inner.wires
+        original_arguments = concrete_inner.arguments.copy()
+
+        assert OpSignature.from_operator(abstract_op) == OpSignature.from_operator(concrete_op)
+        assert concrete_op.op is concrete_inner
+        assert concrete_inner.wires == original_wires
+        assert all(
+            concrete_inner.arguments[name] is value for name, value in original_arguments.items()
+        )
+
+    def test_multiple_hybrid_args_match_lowering_uid(self):
+        """Multiple hybrid arguments retain operand order and nested static metadata."""
+        angle = AbstractArray((), float)
+        abstract_op = HybridOpArgs(
+            qp.RX(angle, Wire[1]),
+            qp.ctrl(qp.RY(angle, Wire[1]), Wire[1]),
+            qp.PauliRot(angle, "XZ", Wire[2]),
+        )
+
+        @qp.qjit(capture=True, target="mlir", collect_decomp_rules=False)
+        @qp.qnode(qp.device("null.qubit", wires=8))
+        def circuit(angle: float):
+            HybridOpArgs(
+                qp.RX(angle, 7),
+                qp.ctrl(qp.RY(angle, 6), 3),
+                qp.PauliRot(angle, "XZ", [1, 2]),
+            )
+            return qp.state()
+
+        assert f"UID({OpSignature.from_operator(abstract_op).uid})" in circuit.mlir
 
     def test_same_static_args_same_uid(self):
         """Test that operators with the same static arguments have the same UID."""

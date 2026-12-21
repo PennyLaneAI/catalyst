@@ -936,7 +936,7 @@ def test_multiple_rules():
 
     @qp.register_resources(rule1_resource_fn)
     def rule1(reg):
-        SingleParam(x=0.1, reg=[reg])
+        SingleParam(x=0.1, reg=reg)
 
     def rule2_resource_fn(reg):
         return {
@@ -945,7 +945,7 @@ def test_multiple_rules():
 
     @qp.register_resources(rule2_resource_fn)
     def rule2(reg):
-        CompilableData(b="b", thing="thing", a="a", wires=[reg, reg + 1, reg + 2])
+        CompilableData(b="b", thing="thing", a="a", wires=[reg[0], reg[0] + 1, reg[0] + 2])
 
     with qp.decomposition.local_decomps():
         qp.add_decomps(NoParams, rule1)

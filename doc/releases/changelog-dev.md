@@ -1813,6 +1813,10 @@
   decomposition graph and in resource results. In the frontend, `OpSignature` replaces `GraphOpID`.
   [(#3566)](https://github.com/PennyLaneAI/catalyst/pull/3566)
 
+* Updates `catalyst.decomposition` internals to no longer use concrete dummy values and
+  cuts out some unnecessary processing.
+  [(#3612)](https://github.com/PennyLaneAI/catalyst/pull/3612)
+
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which
   PennyLane2 removed, and now check that `decode` sends Catalyst's Steane decoder one byte per
   syndrome check.
