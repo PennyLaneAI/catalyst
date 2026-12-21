@@ -273,9 +273,7 @@ def qjit(
 
         Catalyst also supports capturing imperative Python control flow in compiled programs. You
         can enable this feature via the ``autograph=True`` parameter. Note that it does come with
-        some restrictions, in particular whenever global state is involved. Refer to the
-        :doc:`AutoGraph guide </dev/autograph>` for a complete discussion of the
-        supported and unsupported use-cases.
+        some restrictions, in particular whenever global state is involved.
 
         .. code-block:: python
 
