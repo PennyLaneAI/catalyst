@@ -127,11 +127,9 @@ def qjit(
         fn (Callable): The quantum or classical function.
         autograph (bool): Experimental support for automatically converting Python control
             flow statements (including ``if`` statements, ``for`` and ``while`` loops) to
-            Catalyst-compatible control flow, and more. For more details, see the
-            :doc:`AutoGraph guide </dev/autograph>`. Requires program capture;
-            selecting ``capture=False`` with ``autograph=True`` raises ``ValueError``.
+            Catalyst-compatible control flow, and more. Requires program capture.
         autograph_include: Reserved for allow-listing modules for AutoGraph conversion.
-            Nonempty values are not supported by capture AutoGraph.
+            Not currently supported.
         async_qnodes (bool): Experimental support for automatically executing
             QNodes asynchronously, if supported by the device runtime.
         target (str): The ahead-of-time compilation target.
