@@ -1286,10 +1286,10 @@ class TestCondPredicateConversion:
 
         assert workflow(3) == 9
 
-    def test_conversion_int_autograph(self, capture_mode):
+    def test_conversion_int_autograph(self):
         """Test entry predicate conversion from integer to bool using Autograph."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def workflow(x):
             n = 1
 
@@ -1302,10 +1302,10 @@ class TestCondPredicateConversion:
 
         assert workflow(3) == 9
 
-    def test_conversion_int_autograph_elif(self, capture_mode):
+    def test_conversion_int_autograph_elif(self):
         """Test elif predicate conversion from integer to bool using Autograph."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def workflow(x):
             n = 1
 
@@ -1320,10 +1320,10 @@ class TestCondPredicateConversion:
 
         assert workflow(3) == 9
 
-    def test_string_conversion_works(self, capture_mode):
+    def test_string_conversion_works(self):
         """Test that truthy values in conditionals work."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def workflow(x):
             n = "fail"
 
@@ -1337,10 +1337,10 @@ class TestCondPredicateConversion:
         out = workflow(0.5)
         assert qp.math.allclose(out, 0.25)
 
-    def test_array_conversion_failed(self, capture_mode):
+    def test_array_conversion_failed(self):
         """Test failure at converting array to bool using Autograph."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def workflow(x):
             n = jnp.array([[1], [2]])
 
@@ -1351,14 +1351,8 @@ class TestCondPredicateConversion:
 
             return y
 
-        if capture_mode:
-            with pytest.raises(ValueError, match="Condition predicate must be a scalar"):
-                workflow(3)
-        else:
-            with pytest.raises(
-                TypeError, match="Array with multiple elements is not a valid predicate"
-            ):
-                workflow(3)
+        with pytest.raises(ValueError, match="Condition predicate must be a scalar"):
+            workflow(3)
 
 
 class TestStaticConditionalFolding:

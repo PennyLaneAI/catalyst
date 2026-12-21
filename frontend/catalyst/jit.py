@@ -36,7 +36,6 @@ from pennylane2.core.transforms import Transform
 from pennylane2.logging import debug_logger, debug_logger_init
 
 import catalyst
-from catalyst.autograph import run_autograph
 from catalyst.backline import (
     attach_backline_attr,
     find_placement,
@@ -129,8 +128,10 @@ def qjit(
         autograph (bool): Experimental support for automatically converting Python control
             flow statements (including ``if`` statements, ``for`` and ``while`` loops) to
             Catalyst-compatible control flow, and more. For more details, see the
-            :doc:`AutoGraph guide </dev/autograph>`.
-        autograph_include: A list of (sub)modules to be allow-listed for autograph conversion.
+            :doc:`AutoGraph guide </dev/autograph>`. Requires program capture;
+            selecting ``capture=False`` with ``autograph=True`` raises ``ValueError``.
+        autograph_include: Reserved for allow-listing modules for AutoGraph conversion.
+            Nonempty values are not supported by capture AutoGraph.
         async_qnodes (bool): Experimental support for automatically executing
             QNodes asynchronously, if supported by the device runtime.
         target (str): The ahead-of-time compilation target.
@@ -223,8 +224,9 @@ def qjit(
         FileExistsError: Unable to create temporary directory
         PermissionError: Problems creating temporary directory
         OSError: Problems while creating folder for intermediate files
-        AutoGraphError: Raised if there was an issue converting the given the function(s).
-        ImportError: Raised if AutoGraph is turned on and TensorFlow could not be found.
+        ValueError: AutoGraph was requested with program capture disabled.
+        pennylane2.exceptions.AutoGraphError: There was an issue converting the function(s).
+        ImportError: AutoGraph is enabled and diastatic-malt could not be found.
 
     **Example**
 
@@ -854,13 +856,13 @@ class QJIT(CatalystCallable):
     def pre_compilation(self):
         """Perform pre-processing tasks on the Python function, such as AST transformations."""
         if self.compile_options.autograph:
-            if qp.capture.enabled():
-                if self.compile_options.autograph_include:
-                    raise NotImplementedError(
-                        "capture autograph does not yet support autograph_include."
-                    )
-                return qp.capture.run_autograph(self.original_function)
-            return run_autograph(self.original_function, *self.compile_options.autograph_include)
+            if not qp.capture.enabled():
+                raise ValueError("autograph=True requires capture=True on qjit.")
+            if self.compile_options.autograph_include:
+                raise NotImplementedError(
+                    "capture autograph does not yet support autograph_include."
+                )
+            return qp.capture.run_autograph(self.original_function)
 
         return self.original_function
 

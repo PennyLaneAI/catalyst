@@ -26,7 +26,6 @@ from xdsl.dialects.builtin import ModuleOp
 from xdsl.ir import Operation
 from xdsl.ir.core import Block, Region
 
-from catalyst import measure
 from catalyst.python_interface.conversion import parse_generic_to_xdsl_module, xdsl_from_qjit
 from catalyst.python_interface.inspection.construct_circuit_dag import (
     ConstructCircuitDAG,
@@ -209,15 +208,13 @@ class TestFuncOpVisualization:
         with pytest.raises(VisualizationError, match=expected_error):
             utility.construct(module)
 
-    def test_standard_qnode(self, capture_mode):
+    def test_standard_qnode(self):
         """Tests that a standard QJIT'd QNode is visualized correctly"""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -245,7 +242,7 @@ class TestFuncOpVisualization:
         assert graph_clusters["cluster1"]["label"] == "my_workflow"
         assert graph_clusters["cluster1"]["parent_cluster_uid"] == "cluster0"
 
-    def test_nested_qnodes(self, capture_mode):
+    def test_nested_qnodes(self):
         """Tests that nested QJIT'd QNodes are visualized correctly"""
 
         dev = qp.device("null.qubit", wires=1)
@@ -260,9 +257,7 @@ class TestFuncOpVisualization:
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -298,16 +293,14 @@ class TestFuncOpVisualization:
 class TestDeviceNode:
     """Tests that the device node is correctly visualized."""
 
-    def test_standard_qnode(self, capture_mode):
+    def test_standard_qnode(self):
         """Tests that a standard setup works."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -335,7 +328,7 @@ class TestDeviceNode:
         # Assert label is as expected
         assert graph_nodes["node0"]["label"] == "NullQubit"
 
-    def test_nested_qnodes(self, capture_mode):
+    def test_nested_qnodes(self):
         """Tests that nested QJIT'd QNodes are visualized correctly"""
 
         dev1 = qp.device("null.qubit", wires=1)
@@ -351,9 +344,7 @@ class TestDeviceNode:
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -394,7 +385,7 @@ class TestDeviceNode:
 class TestForOp:
     """Tests that the for loop control flow can be visualized correctly."""
 
-    def test_basic_example(self, capture_mode):
+    def test_basic_example(self):
         """Tests that the for loop cluster can be visualized correctly."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -403,7 +394,6 @@ class TestForOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -424,7 +414,7 @@ class TestForOp:
         assert clusters["cluster2"]["label"] == "for loop"
         assert clusters["cluster2"]["parent_cluster_uid"] == "cluster1"
 
-    def test_nested_loop(self, capture_mode):
+    def test_nested_loop(self):
         """Tests that nested for loops are visualized correctly."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -433,7 +423,6 @@ class TestForOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -461,7 +450,7 @@ class TestForOp:
 class TestWhileOp:
     """Tests that the while loop control flow can be visualized correctly."""
 
-    def test_basic_example(self, capture_mode):
+    def test_basic_example(self):
         """Test that the while loop is visualized correctly."""
         dev = qp.device("null.qubit", wires=1)
 
@@ -469,7 +458,6 @@ class TestWhileOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -492,7 +480,7 @@ class TestWhileOp:
         assert clusters["cluster2"]["label"] == "while loop"
         assert clusters["cluster2"]["parent_cluster_uid"] == "cluster1"
 
-    def test_nested_loop(self, capture_mode):
+    def test_nested_loop(self):
         """Tests that nested while loops are visualized correctly."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -501,7 +489,6 @@ class TestWhileOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -533,7 +520,7 @@ class TestWhileOp:
 class TestIfOp:
     """Tests that the conditional control flow can be visualized correctly."""
 
-    def test_basic_example(self, capture_mode):
+    def test_basic_example(self):
         """Test that the conditional operation is visualized correctly."""
         dev = qp.device("null.qubit", wires=1)
 
@@ -541,7 +528,6 @@ class TestIfOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -572,7 +558,7 @@ class TestIfOp:
         assert clusters["cluster4"]["label"] == "else"
         assert clusters["cluster4"]["parent_cluster_uid"] == "cluster2"
 
-    def test_if_elif_else_conditional(self, capture_mode):
+    def test_if_elif_else_conditional(self):
         """Test that the conditional operation is visualized correctly."""
         dev = qp.device("null.qubit", wires=1)
 
@@ -580,7 +566,6 @@ class TestIfOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -615,7 +600,7 @@ class TestIfOp:
         assert clusters["cluster5"]["label"] == "else"
         assert clusters["cluster5"]["parent_cluster_uid"] == "cluster2"
 
-    def test_nested_conditionals(self, capture_mode):
+    def test_nested_conditionals(self):
         """Tests that nested conditionals are visualized correctly."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -624,7 +609,6 @@ class TestIfOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -677,7 +661,7 @@ class TestIfOp:
         assert clusters["cluster7"]["label"] == "else"
         assert clusters["cluster7"]["parent_cluster_uid"] == "cluster2"
 
-    def test_nested_conditionals_with_quantum_ops(self, capture_mode):
+    def test_nested_conditionals_with_quantum_ops(self):
         """Tests that nested conditionals are unflattend if quantum operations
         are present"""
         dev = qp.device("null.qubit", wires=1)
@@ -686,7 +670,6 @@ class TestIfOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -751,7 +734,7 @@ class TestIfOp:
         assert clusters["cluster9"]["label"] == "else"
         assert clusters["cluster9"]["parent_cluster_uid"] == "cluster6"
 
-    def test_nested_conditionals_with_nested_quantum_ops(self, capture_mode):
+    def test_nested_conditionals_with_nested_quantum_ops(self):
         """Tests that nested conditionals are unflattend if quantum operations
         are present but nested in other operations"""
         dev = qp.device("null.qubit", wires=1)
@@ -760,7 +743,6 @@ class TestIfOp:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -895,7 +877,7 @@ class TestCreateStaticOperatorNodes:
             # pylint: disable=protected-access
             utility._visit_operation(unknown_op)
 
-    def test_custom_op(self, capture_mode):
+    def test_custom_op(self):
         """Tests that the CustomOp operation node can be created and visualized."""
 
         # Build module with only a CustomOp
@@ -903,9 +885,7 @@ class TestCreateStaticOperatorNodes:
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -928,13 +908,13 @@ class TestCreateStaticOperatorNodes:
         assert nodes["node1"]["label"] == get_label(qp.H(0))
         assert nodes["node2"]["label"] == get_label(qp.SWAP([0, 1]))
 
-    def test_global_phase_op(self, capture_mode):
+    def test_global_phase_op(self):
         """Test that GlobalPhase can be handled."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
             qp.GlobalPhase(0.5)
@@ -952,15 +932,13 @@ class TestCreateStaticOperatorNodes:
         # Compiler throws out the wires and they get converted to wires=[] no matter what
         assert nodes["node1"]["label"] == "GlobalPhase"
 
-    def test_qubit_unitary_op(self, capture_mode):
+    def test_qubit_unitary_op(self):
         """Test that QubitUnitary operations can be handled."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -982,15 +960,13 @@ class TestCreateStaticOperatorNodes:
         assert nodes["node1"]["label"] == get_label(qp.QubitUnitary([[0, 1], [1, 0]], wires=0))
         assert nodes["node2"]["label"] == get_label(qp.QubitUnitary([[1, 0], [0, 1j]], wires=0))
 
-    def test_multi_rz_op(self, capture_mode):
+    def test_multi_rz_op(self):
         """Test that MultiRZ operations can be handled."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1010,20 +986,15 @@ class TestCreateStaticOperatorNodes:
 
         assert nodes["node1"]["label"] == get_label(qp.MultiRZ(0.5, wires=[0]))
 
-    def test_projective_measurement_op(self, capture_mode):
+    def test_projective_measurement_op(self):
         """Test that projective measurements can be captured as nodes."""
         dev = qp.device("null.qubit", wires=1)
 
-        if capture_mode:
-            fn = qp.measure
-        else:
-            fn = measure
-
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
-            fn(0)
+            qp.measure(0)
 
         module = my_circuit()
 
@@ -1041,7 +1012,7 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(autograph=True, target="mlir", collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit():
             qp.pauli_measure("X", wires=[0])
@@ -1065,7 +1036,7 @@ class TestCreateStaticOperatorNodes:
         """Test that PPMs from the PBC dialect can be captured as nodes."""
         pipe = [("pipe", ["quantum-compilation-stage"])]
 
-        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(pipelines=pipe, target="mlir", collect_decomp_rules=False)
         @qp.transform(pass_name="to-ppr")
         @qp.qnode(qp.device("null.qubit", wires=2))
         def cir():
@@ -1115,7 +1086,7 @@ class TestCreateStaticOperatorNodes:
 
         multiplier = -1 if negative_angle else 1
 
-        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(pipelines=pipe, target="mlir", collect_decomp_rules=False)
         @qp.transform(pass_name="to-ppr")
         @qp.qnode(qp.device("null.qubit", wires=3))
         def cir():
@@ -1145,7 +1116,7 @@ class TestCreateStaticOperatorNodes:
 
         pipe = [("pipe", ["quantum-compilation-stage"])]
 
-        @qp.qjit(pipelines=pipe, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(pipelines=pipe, target="mlir", collect_decomp_rules=False)
         @qp.transform(pass_name="to-ppr")
         @qp.qnode(qp.device("null.qubit", wires=3))
         def cir():
@@ -1174,7 +1145,7 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(autograph=True, target="mlir", collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit():
             qp.PauliRot(0.5, "X", wires=0)
@@ -1198,7 +1169,7 @@ class TestCreateStaticOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False)
+        @qp.qjit(autograph=True, collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_workflow():
             coeffs = [0.2, -0.543]
@@ -1232,12 +1203,12 @@ class TestCreateStaticOperatorNodes:
             (jax.numpy.array([1, 0, 0, 0, 1, 0, 0, 0]), [0, 1, 2]),
         ),
     )
-    def test_state_prep(self, param, wires, capture_mode):
+    def test_state_prep(self, param, wires):
         """Tests that state preparation operators can be captured as nodes."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
             qp.StatePrep(param, wires=wires)
@@ -1261,16 +1232,14 @@ class TestCreateStaticOperatorNodes:
             (jax.numpy.array([1, 0, 0]), [0, 1, 2]),
         ),
     )
-    def test_basis_state(self, param, wires, capture_mode):
+    def test_basis_state(self, param, wires):
         """Tests that basis state operators can be captured as nodes."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1293,16 +1262,14 @@ class TestCreateStaticOperatorNodes:
 class TestCreateDynamicOperatorNodes:
     """Tests that operator nodes with dynamic parameters or wires can be created and visualized."""
 
-    def test_static_dynamic_mix(self, capture_mode):
+    def test_static_dynamic_mix(self):
         """Tests that static and dynamic wires can both be used."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1322,16 +1289,14 @@ class TestCreateDynamicOperatorNodes:
 
         assert nodes["node1"]["label"] == "<name> SWAP|<wire> [0, arg0]"
 
-    def test_qnode_argument(self, capture_mode):
+    def test_qnode_argument(self):
         """Tests that qnode arguments can be used as wires."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1353,7 +1318,7 @@ class TestCreateDynamicOperatorNodes:
         assert nodes["node1"]["label"] == "<name> Hadamard|<wire> [arg0]"
         assert nodes["node2"]["label"] == "<name> PauliX|<wire> [arg1]"
 
-    def test_for_loop_variable(self, capture_mode):
+    def test_for_loop_variable(self):
         """Tests that for loop iteration variables can be used as wires."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1362,7 +1327,6 @@ class TestCreateDynamicOperatorNodes:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1382,7 +1346,7 @@ class TestCreateDynamicOperatorNodes:
 
         assert nodes["node1"]["label"] == "<name> Hadamard|<wire> [arg0]"
 
-    def test_while_loop_variable(self, capture_mode):
+    def test_while_loop_variable(self):
         """Tests that while loop variables can be used as wires."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1391,7 +1355,6 @@ class TestCreateDynamicOperatorNodes:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1413,7 +1376,7 @@ class TestCreateDynamicOperatorNodes:
 
         assert nodes["node1"]["label"] == "<name> Hadamard|<wire> [arg0]"
 
-    def test_conditional_variable(self, capture_mode):
+    def test_conditional_variable(self):
         """Tests that conditional variables can be used."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1422,7 +1385,6 @@ class TestCreateDynamicOperatorNodes:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1443,7 +1405,7 @@ class TestCreateDynamicOperatorNodes:
 
         assert nodes["node1"]["label"] == "<name> Hadamard|<wire> [arg0]"
 
-    def test_through_clusters(self, capture_mode):
+    def test_through_clusters(self):
         """Tests that dynamic wire labels can be accessed through clusters."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1452,7 +1414,6 @@ class TestCreateDynamicOperatorNodes:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1475,7 +1436,7 @@ class TestCreateDynamicOperatorNodes:
         assert nodes["node1"]["label"] == "<name> Hadamard|<wire> [arg0]"
         assert nodes["node2"]["label"] == "<name> PauliX|<wire> [arg1]"
 
-    def test_visualize_pythonic_operators(self, capture_mode):
+    def test_visualize_pythonic_operators(self):
         """Tests that we can use operators like +,-,%"""
         pytest.xfail(
             "sc-127303: DAG reconstruction passes symbolic xDSL parameters as strings to typed "
@@ -1485,7 +1446,7 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_workflow(x):
             qp.RX(x % 3, wires=x % 3)
@@ -1511,7 +1472,7 @@ class TestCreateDynamicOperatorNodes:
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=True, collect_decomp_rules=False)
+        @qp.qjit(autograph=True, target="mlir", collect_decomp_rules=False)
         @qp.qnode(dev)
         def my_circuit(x, y):
             qp.pauli_measure("X", wires=[x])
@@ -1535,12 +1496,12 @@ class TestCreateDynamicOperatorNodes:
 class TestCreateStaticMeasurementNodes:
     """Tests that measurements with static parameters can be created and visualized as nodes."""
 
-    def test_state_op(self, capture_mode):
+    def test_state_op(self):
         """Test that qp.state can be handled."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
             return qp.state()
@@ -1558,12 +1519,12 @@ class TestCreateStaticMeasurementNodes:
         assert nodes["node1"]["label"] == get_label(qp.state())
 
     @pytest.mark.parametrize("meas_fn", [qp.expval, qp.var])
-    def test_expval_var_measurement_op(self, meas_fn, capture_mode):
+    def test_expval_var_measurement_op(self, meas_fn):
         """Test that statistical measurement operators can be captured as nodes."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
             return meas_fn(qp.Z(0))
@@ -1588,12 +1549,12 @@ class TestCreateStaticMeasurementNodes:
             {"wires": [0, 1]},
         ],
     )
-    def test_probs_measurement_op(self, kwargs, capture_mode):
+    def test_probs_measurement_op(self, kwargs):
         """Tests that the probs measurement function can be captured as a node."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit():
             return qp.probs(**kwargs)
@@ -1617,12 +1578,12 @@ class TestCreateStaticMeasurementNodes:
             {"wires": [0, 1]},
         ],
     )
-    def test_valid_sample_measurement_op(self, kwargs, capture_mode):
+    def test_valid_sample_measurement_op(self, kwargs):
         """Tests that the sample measurement function can be captured as a node."""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.set_shots(10)
         @qp.qnode(dev)
         def my_circuit():
@@ -1643,13 +1604,13 @@ class TestCreateStaticMeasurementNodes:
 class TestCreateDynamicMeasurementNodes:
     """Tests that measurements on dynamic wires render correctly."""
 
-    def test_static_dynamic_mix(self, capture_mode):
+    def test_static_dynamic_mix(self):
         """Tests that static and dynamic wires can both be used."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_circuit(x):
             return qp.probs(wires=[0, x])
@@ -1666,13 +1627,13 @@ class TestCreateDynamicMeasurementNodes:
 
         assert nodes["node1"]["label"] == "<name> probs|<wire> [0, arg0]"
 
-    def test_qnode_argument(self, capture_mode):
+    def test_qnode_argument(self):
         """Tests that qnode arguments can be used as wires."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.set_shots(10)
         @qp.qnode(dev)
         def my_circuit(x, y):
@@ -1701,15 +1662,13 @@ class TestCreateDynamicMeasurementNodes:
     @pytest.mark.xfail(
         reason="Circuit DAG wire labels use arg5 instead of the expected arg0", strict=True
     )
-    def test_visualize_pythonic_operators_on_meas(self, capture_mode):
+    def test_visualize_pythonic_operators_on_meas(self):
         """Tests that we can use operators like +,-,%"""
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1737,16 +1696,14 @@ class TestCreateDynamicMeasurementNodes:
 class TestOperatorConnectivity:
     """Tests that operators are properly connected."""
 
-    def test_global_phase_connectivity(self, capture_mode):
+    def test_global_phase_connectivity(self):
         """Tests the connectivity of the global phase operator."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1772,33 +1729,24 @@ class TestOperatorConnectivity:
         assert "Adjoint(GlobalPhase)" in nodes["node3"]["label"]
 
         # Ensure proper connectivity
-        if capture_mode:
-            # `qp.ctrl(qp.GlobalPhase, ...)` is a qfunc (class) control, so it lowers to a
-            # `quantum.ctrl` region. GlobalPhase has no target wires, so the controlled node floats
-            # in the `ctrl` cluster and the wire threads PauliX -> PauliY directly through the
-            # (control-only) region.
-            expected_edges = (
-                ("NullQubit", "PauliX"),
-                ("PauliX", "PauliY"),
-            )
-        else:
-            expected_edges = (
-                ("NullQubit", "PauliX"),
-                ("PauliX", "C(GlobalPhase)"),
-                ("C(GlobalPhase)", "PauliY"),
-            )
+        # `qp.ctrl(qp.GlobalPhase, ...)` is a qfunc (class) control, so it lowers to a
+        # `quantum.ctrl` region. GlobalPhase has no target wires, so the controlled node floats
+        # in the `ctrl` cluster and the wire threads PauliX -> PauliY directly through the
+        # (control-only) region.
+        expected_edges = (
+            ("NullQubit", "PauliX"),
+            ("PauliX", "PauliY"),
+        )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_static_connection_within_cluster(self, capture_mode):
+    def test_static_connection_within_cluster(self):
         """Tests that connections can be made within the same cluster."""
 
         dev = qp.device("null.qubit", wires=3)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1835,7 +1783,7 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_static_connection_through_for_loop(self, capture_mode):
+    def test_static_connection_through_for_loop(self):
         """Tests that connections can be made through a for loop cluster."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1844,7 +1792,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1878,7 +1825,7 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_static_connection_through_while_loop(self, capture_mode):
+    def test_static_connection_through_while_loop(self):
         """Tests that connections can be made through a while loop cluster."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -1887,7 +1834,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1923,7 +1869,7 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_static_connection_through_conditional(self, capture_mode):
+    def test_static_connection_through_conditional(self):
         """Tests that connections through conditionals make sense."""
         dev = qp.device("null.qubit", wires=1)
 
@@ -1931,7 +1877,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -1970,7 +1915,7 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_static_connection_through_nested_conditional(self, capture_mode):
+    def test_static_connection_through_nested_conditional(self):
         """Tests that connections through nested conditionals make sense."""
         dev = qp.device("null.qubit", wires=1)
 
@@ -1978,7 +1923,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2016,16 +1960,14 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_multi_wire_connectivity(self, capture_mode):
+    def test_multi_wire_connectivity(self):
         """Ensures that multi wire connectivity holds."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2056,16 +1998,14 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_dynamic_wire_connectivity(self, capture_mode):
+    def test_dynamic_wire_connectivity(self):
         """Tests standard scenario of interweaving static and dynamic operators."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2105,16 +2045,14 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_first_operator_is_dynamic(self, capture_mode):
+    def test_first_operator_is_dynamic(self):
         """Tests when the first operator is dynamic"""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2140,16 +2078,14 @@ class TestOperatorConnectivity:
         assert len(edges) == 1
         assert ("node0", "node1") in edges
 
-    def test_double_choke(self, capture_mode):
+    def test_double_choke(self):
         """Tests when two dynamic operators are back to back"""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2182,7 +2118,7 @@ class TestOperatorConnectivity:
         assert ("node2", "node3") in edges
         assert edges[("node2", "node3")]["attrs"]["style"] == "dashed"
 
-    def test_complex_connectivity_for_loop(self, capture_mode):
+    def test_complex_connectivity_for_loop(self):
         """Tests a complicated connectivity through a for loop."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -2191,7 +2127,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2221,7 +2156,7 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_while_loop(self, capture_mode):
+    def test_complex_connectivity_while_loop(self):
         """Tests a complicated connectivity through a while loop."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -2230,7 +2165,6 @@ class TestOperatorConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2262,14 +2196,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_basic_static_conditional(self, capture_mode):
+    def test_basic_static_conditional(self):
         """Tests a basic static example of a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2301,14 +2234,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_basic_static_conditional_in_between_dynamic(self, capture_mode):
+    def test_basic_static_conditional_in_between_dynamic(self):
         """Tests a basic static example of a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2342,14 +2274,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_basic_dynamic_conditional(self, capture_mode):
+    def test_basic_dynamic_conditional(self):
         """Tests a basic example of a conditional with dynamic wires."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2383,14 +2314,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_connectivity_through_simple_if(self, capture_mode):
+    def test_connectivity_through_simple_if(self):
         """Tests that a simple if can be visualized."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2418,14 +2348,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_if_elif_else(self, capture_mode):
+    def test_complex_connectivity_if_elif_else(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2464,14 +2393,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_nested_if_with_else(self, capture_mode):
+    def test_complex_connectivity_nested_if_with_else(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2501,14 +2429,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_nested_if(self, capture_mode):
+    def test_complex_connectivity_nested_if(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2542,14 +2469,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_conditional_inside_control_flow(self, capture_mode):
+    def test_complex_connectivity_conditional_inside_control_flow(self):
         """Tests the interaction with conditional inside of control flow"""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2585,16 +2511,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_conditional_dynamic_branching_static_node_after(
-        self, capture_mode
-    ):
+    def test_complex_connectivity_conditional_dynamic_branching_static_node_after(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2622,16 +2545,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_conditional_dynamic_branching_static_and_dyn_node_after(
-        self, capture_mode
-    ):
+    def test_complex_connectivity_conditional_dynamic_branching_static_and_dyn_node_after(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2661,14 +2581,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_conditional_dynamic_branching_no_node_before(self, capture_mode):
+    def test_complex_connectivity_conditional_dynamic_branching_no_node_before(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2696,14 +2615,13 @@ class TestOperatorConnectivity:
         )
         assert_dag_structure(nodes, edges, expected_edges)
 
-    def test_complex_connectivity_conditional_dynamic_branching(self, capture_mode):
+    def test_complex_connectivity_conditional_dynamic_branching(self):
         """Tests that complex connectivity can go through a conditional."""
 
         @xdsl_from_qjit
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2738,16 +2656,14 @@ class TestTerminalMeasurementConnectivity:
     """Test that terminal measurements connect properly."""
 
     @pytest.mark.parametrize("meas_fn", [qp.probs, qp.state])
-    def test_connect_all_wires(self, meas_fn, capture_mode):
+    def test_connect_all_wires(self, meas_fn):
         """Tests connection to terminal measurements that operate on all wires."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2779,16 +2695,14 @@ class TestTerminalMeasurementConnectivity:
         assert ("node1", "node3") in edges
         assert ("node2", "node3") in edges
 
-    def test_connect_specific_wires(self, capture_mode):
+    def test_connect_specific_wires(self):
         """Tests connection to terminal measurements that operate on specific wires."""
 
         dev = qp.device("null.qubit", wires=5)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2837,16 +2751,14 @@ class TestTerminalMeasurementConnectivity:
         assert ("node3", "node7") in edges
         assert ("node4", "node8") in edges
 
-    def test_multi_wire_connectivity(self, capture_mode):
+    def test_multi_wire_connectivity(self):
         """Ensures that multi wire connectivity holds."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2878,13 +2790,13 @@ class TestTerminalMeasurementConnectivity:
         assert ("node1", "node3") in edges
         assert ("node2", "node3") in edges
 
-    def test_no_quantum_ops_before_measurement(self, capture_mode):
+    def test_no_quantum_ops_before_measurement(self):
         """Tests a workflow with no quantum operations."""
 
         dev = qp.device("null.qubit", wires=2)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_empty_workflow():
             return qp.expval(qp.Z(0))
@@ -2899,16 +2811,14 @@ class TestTerminalMeasurementConnectivity:
         # Node0 = NullQubit
         assert ("node0", "node1") in edges
 
-    def test_terminal_measurement_after_static_dyn_op_mix(self, capture_mode):
+    def test_terminal_measurement_after_static_dyn_op_mix(self):
         """Tests that a terminal measurement on a mix of dynamic and static wires connects."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2945,7 +2855,7 @@ class TestTerminalMeasurementConnectivity:
         assert edges[("node2", "node3")]["attrs"]["style"] == "dashed"
         assert ("node3", "node4") in edges
 
-    def test_terminal_measurement_static_dyn_mix(self, capture_mode):
+    def test_terminal_measurement_static_dyn_mix(self):
         """Tests that a terminal measurement on a mix of dynamic and static wires connects."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -2954,7 +2864,6 @@ class TestTerminalMeasurementConnectivity:
         @qp.qjit(
             autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -2992,16 +2901,14 @@ class TestTerminalMeasurementConnectivity:
         assert ("node3", "node4") in edges
         assert edges[("node3", "node4")]["attrs"]["style"] == "dashed"
 
-    def test_terminal_measurement_dyn_after_static(self, capture_mode):
+    def test_terminal_measurement_dyn_after_static(self):
         """Tests that a terminal measurement on a mix of dynamic and static wires connects."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3034,13 +2941,13 @@ class TestTerminalMeasurementConnectivity:
         assert ("node2", "node3") in edges
         assert edges[("node2", "node3")]["attrs"]["style"] == "dashed"
 
-    def test_no_term_meas_interconnectivity(self, capture_mode):
+    def test_no_term_meas_interconnectivity(self):
         """Tests that terminal measurements don't connect amongst themselves."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(dev)
         def my_workflow(x, y):
             return qp.probs(), qp.expval(qp.Z(0)), qp.expval(qp.X(x))
@@ -3067,7 +2974,7 @@ class TestTerminalMeasurementConnectivity:
 class TestCtrl:
     """Tests that the ctrl transform is visualized correctly."""
 
-    def test_ctrl_function(self, capture_mode):
+    def test_ctrl_function(self):
         """Test that the ctrl of a function works."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -3077,9 +2984,7 @@ class TestCtrl:
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3097,26 +3002,19 @@ class TestCtrl:
 
         # cluster0 -> qjit
         # cluster1 -> my_workflow
-        if capture_mode:
-            # A qfunc control lowers to a `quantum.ctrl` region, shown as a `ctrl` cluster with the
-            # base gate inside it (the control is distributed onto it later by `ctrl-lowering`).
-            assert "Hadamard" in nodes["node1"]["label"]
-            assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
-        else:
-            assert "C(Hadamard)" in nodes["node1"]["label"]
-            assert "[1, 0]" in nodes["node1"]["label"]
-            assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
+        # A qfunc control lowers to a `quantum.ctrl` region, shown as a `ctrl` cluster with the
+        # base gate inside it (the control is distributed onto it later by `ctrl-lowering`).
+        assert "Hadamard" in nodes["node1"]["label"]
+        assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
 
-    def test_ctrl_operator_instance(self, capture_mode):
+    def test_ctrl_operator_instance(self):
         """Test that the ctrl of an operator instance works."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3138,16 +3036,14 @@ class TestCtrl:
         assert "[1, 0]" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
 
-    def test_ctrl_operator_type(self, capture_mode):
+    def test_ctrl_operator_type(self):
         """Test that the ctrl of an operator instance works."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3165,26 +3061,19 @@ class TestCtrl:
 
         # cluster0 -> qjit
         # cluster1 -> my_workflow
-        if capture_mode:
-            # `qp.ctrl(qp.H, ...)` is a qfunc (class) control -> `quantum.ctrl` region / `ctrl`
-            # cluster with the base gate inside.
-            assert "Hadamard" in nodes["node1"]["label"]
-            assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
-        else:
-            assert "C(Hadamard)" in nodes["node1"]["label"]
-            assert "[1, 0]" in nodes["node1"]["label"]
-            assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
+        # `qp.ctrl(qp.H, ...)` is a qfunc (class) control -> `quantum.ctrl` region / `ctrl`
+        # cluster with the base gate inside.
+        assert "Hadamard" in nodes["node1"]["label"]
+        assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
 
-    def test_ctrl_operator_without_alias(self, capture_mode):
+    def test_ctrl_operator_without_alias(self):
         """Test that the ctrl of an operator instance that doesn't have an alias works."""
 
         dev = qp.device("null.qubit", wires=2)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3207,19 +3096,14 @@ class TestCtrl:
         assert "C(Hadamard)" in nodes["node1"]["label"]
         assert "[1, 2, 0]" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
-        if capture_mode:
-            assert "Hadamard" in nodes["node2"]["label"]
-            assert nodes["node2"]["parent_cluster_uid"] == "cluster2"
-        else:
-            assert "C(Hadamard)" in nodes["node2"]["label"]
-            assert "[1, 2, 0]" in nodes["node2"]["label"]
-            assert nodes["node2"]["parent_cluster_uid"] == "cluster1"
+        assert "Hadamard" in nodes["node2"]["label"]
+        assert nodes["node2"]["parent_cluster_uid"] == "cluster2"
 
 
 class TestAdjoint:
     """Tests that the ctrl transform is visualized correctly."""
 
-    def test_adjoint_function(self, capture_mode):
+    def test_adjoint_function(self):
         """Test that the adjoint of a function works."""
 
         dev = qp.device("null.qubit", wires=1)
@@ -3229,9 +3113,7 @@ class TestAdjoint:
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3256,16 +3138,14 @@ class TestAdjoint:
         assert "Hadamard" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster2"
 
-    def test_adjoint_operator_instance(self, capture_mode):
+    def test_adjoint_operator_instance(self):
         """Test that the adjoint of an operator instance works."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )
@@ -3289,16 +3169,14 @@ class TestAdjoint:
         assert "Adjoint(T)" in nodes["node1"]["label"]
         assert nodes["node1"]["parent_cluster_uid"] == "cluster1"
 
-    def test_adjoint_operator_type(self, capture_mode):
+    def test_adjoint_operator_type(self):
         """Test that the adjoint of an operator instance works."""
 
         dev = qp.device("null.qubit", wires=1)
 
         @xdsl_from_qjit
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )

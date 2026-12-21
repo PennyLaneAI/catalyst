@@ -1377,6 +1377,12 @@
 
 <h3>Breaking changes 💔</h3>
 
+* Catalyst's legacy AutoGraph implementation has been removed.
+  `qjit(autograph=True, capture=False)` now raises `ValueError`.
+  `catalyst.run_autograph`, `catalyst.autograph_source`, `catalyst.disable_autograph`, 
+  `catalyst.autograph_ignore_fallbacks`, `catalyst.autograph_strict_converstion`, and
+  `catalyst.AutoGraphError` are all removed. Use `capture=True` instead.
+
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
   the `catalyst` import and package version scheme remain unchanged.
   These builds no longer support PennyLane Classic (``pennylane<=0.45.1``).
