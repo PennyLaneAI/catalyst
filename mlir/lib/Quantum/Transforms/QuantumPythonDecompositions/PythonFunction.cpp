@@ -24,6 +24,7 @@
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
@@ -219,6 +220,16 @@ static nb::object getPyvalFromMlirAttribute(mlir::Attribute attr) {
         });
 }
 
+// Add the modifiers of a specialization to its description for the frontend.
+static void addModifiers(nb::dict &fields, const catalyst::quantum::OpModifiers &modifiers) {
+    fields["adjoint"] = nb::bool_(modifiers.adjoint);
+    fields["num_ctrls"] = nb::cast(modifiers.numCtrls);
+    fields["num_work_wires"] = nb::cast(modifiers.numWorkWires);
+    fields["work_wire_type"] =
+        nb::cast(modifiers.borrowedWorkWires ? catalyst::CTRL_WORK_WIRE_TYPE_BORROWED
+                                             : catalyst::CTRL_WORK_WIRE_TYPE_ZEROED);
+}
+
 // Describe the operator of a specialization to the frontend, which rebuilds it to trace its rules.
 // Modifiers, including those inherited from regions and subroutine callers, are given apart from
 // the base operator that supplies the rules.
@@ -234,7 +245,6 @@ static nb::dict buildRuleRequest(catalyst::quantum::OpSpecializationAttr special
             return !parameter.first.empty() && llvm::all_of(parameter.first, llvm::isDigit);
         });
 
-    catalyst::quantum::OpModifiers modifiers = specialization.getModifiers();
     nb::dict request;
     request["op_name"] = nb::cast(base.getName().str());
     request["dynamic_shape"] = getPyvalFromDynamicShape(dynamicShape);
@@ -242,20 +252,57 @@ static nb::dict buildRuleRequest(catalyst::quantum::OpSpecializationAttr special
     request["static_data"] = getPyvalFromMlirAttribute(base.getStaticData());
     request["uid"] = base.getUid() ? nb::cast(*base.getUid()) : nb::object(nb::none());
     request["is_custom_op"] = nb::bool_(positionalParameters);
-    request["adjoint"] = nb::bool_(modifiers.adjoint);
-    request["num_ctrls"] = nb::cast(modifiers.numCtrls);
-    request["num_work_wires"] = nb::cast(modifiers.numWorkWires);
-    request["work_wire_type"] =
-        nb::cast(modifiers.borrowedWorkWires ? catalyst::CTRL_WORK_WIRE_TYPE_BORROWED
-                                             : catalyst::CTRL_WORK_WIRE_TYPE_ZEROED);
+    addModifiers(request, specialization.getModifiers());
     return request;
+}
+
+// Describe a specialization field by field, as the frontend's `OpSpecialization` holds it. The
+// static data stays in its printed form, which is how the frontend keeps it.
+static nb::dict getPyvalFromSpecialization(catalyst::quantum::OpSpecializationAttr specialization) {
+    nb::dict fields;
+    fields["name"] = nb::cast(specialization.getName().str());
+    fields["params"] = getPyvalFromDynamicShape(specialization.getDynamicShape());
+    fields["wires"] = getPyvalFromWireLens(specialization.getWireLens());
+    mlir::DictionaryAttr staticData = specialization.getStaticData();
+    fields["static"] = nb::cast(staticData ? mlir::debugString(staticData) : std::string("{}"));
+    fields["uid"] =
+        specialization.getUid() ? nb::cast(*specialization.getUid()) : nb::object(nb::none());
+    addModifiers(fields, specialization.getModifiers());
+    return fields;
+}
+
+// Describe the rules the compiler already has: their targets, frontend names and resources. The
+// same specializations recur across rules, so each is described once and shared.
+static nb::list getPyvalFromAvailableRules(llvm::ArrayRef<catalyst::quantum::AvailableRule> rules) {
+    llvm::DenseMap<catalyst::quantum::OpSpecializationAttr, nb::object> descriptions;
+    auto describe = [&](catalyst::quantum::OpSpecializationAttr specialization) {
+        auto [it, inserted] = descriptions.try_emplace(specialization);
+        if (inserted) {
+            it->second = getPyvalFromSpecialization(specialization);
+        }
+        return it->second;
+    };
+
+    nb::list entries;
+    for (const catalyst::quantum::AvailableRule &rule : rules) {
+        nb::list resources;
+        for (const auto &[specialization, count] : rule.resources) {
+            resources.append(nb::make_tuple(describe(specialization), count));
+        }
+        nb::dict entry;
+        entry["target_gate"] = describe(rule.target);
+        entry["frontend_name"] = nb::cast(rule.frontendName.getValue().str());
+        entry["resources"] = resources;
+        entries.append(entry);
+    }
+    return entries;
 }
 
 } // namespace
 
 bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSpecializationAttr> requested,
-                        llvm::ArrayRef<mlir::DictionaryAttr> availableRules, std::string &mlirText,
-                        std::string &errorMessage) {
+                        llvm::ArrayRef<catalyst::quantum::AvailableRule> availableRules,
+                        std::string &mlirText, std::string &errorMessage) {
     try {
         QuantumPythonDecompositions::PyInterpreterGuard guard;
         mlirText = guard.withGil([&] -> std::string {
@@ -276,10 +323,7 @@ bool pythonRuleLowering(llvm::ArrayRef<catalyst::quantum::OpSpecializationAttr> 
                 }
 
                 tracingContext = llvm::join(requestedIds, ", ");
-                nb::list availableEntries;
-                for (auto entry : availableRules) {
-                    availableEntries.append(getPyvalFromMlirAttribute(entry));
-                }
+                nb::list availableEntries = getPyvalFromAvailableRules(availableRules);
                 nb::object pythonResult = wrapperFunction(requests, availableEntries);
                 return nb::borrow<nb::str>(pythonResult).c_str();
             } catch (const std::exception &error) {

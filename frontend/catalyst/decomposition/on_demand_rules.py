@@ -18,15 +18,65 @@ import warnings
 
 from pennylane2.core.operator import get_op_class_by_name
 
-from catalyst.decomposition.capture_session import DecompositionScope, OpDecompRequest
+from catalyst.decomposition.capture_session import (
+    DecompositionScope,
+    OpDecompRequest,
+    RuleIdentity,
+)
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.op_specialization import OpSpecialization
-from catalyst.decomposition.precompiled_rule_loading import _RuleEntry, _validate_rule_entry
 from catalyst.decomposition.rule_lowering_warning import RuleLoweringWarning
 
 
+def _modifiers(fields: dict) -> ModifierState:
+    """Return the modifiers the compiler describes, by default those of an unmodified operator."""
+    return ModifierState(
+        adjoint=fields.get("adjoint", False),
+        control_count=fields.get("num_ctrls", 0),
+        num_work_wires=fields.get("num_work_wires", 0),
+        work_wire_type=fields.get("work_wire_type", "borrowed"),
+    )
+
+
+def _specialization(fields: dict) -> OpSpecialization:
+    """Rebuild a specialization the compiler describes field by field."""
+    return OpSpecialization(
+        fields["name"],
+        tuple((param, tuple(types)) for param, types in fields["params"].items()),
+        tuple(sorted(fields["wires"].items())),
+        fields["static"],
+        fields["uid"],
+        _modifiers(fields),
+    )
+
+
+def _rule_identities(rules: list[dict]) -> frozenset[RuleIdentity]:
+    """Return the identities of the rules the compiler already has.
+
+    The compiler shares the description of a specialization across the rules it recurs in, so
+    each description is serialized once.
+    """
+    serialized = {}
+
+    def serialize(fields: dict) -> str:
+        if id(fields) not in serialized:
+            serialized[id(fields)] = _specialization(fields).serialize()
+        return serialized[id(fields)]
+
+    return frozenset(
+        RuleIdentity(
+            serialize(rule["target_gate"]),
+            rule["frontend_name"],
+            tuple(
+                sorted({serialize(fields): count for fields, count in rule["resources"]}.items())
+            ),
+        )
+        for rule in rules
+    )
+
+
 def compile_on_demand_decomposition_rules(
-    requests: list[dict], available_rules: list[_RuleEntry] | None = None
+    requests: list[dict], available_rules: list[dict] | None = None
 ) -> str:
     """Return one MLIR module with the combined reachable closure of the requested operators.
 
@@ -40,9 +90,12 @@ def compile_on_demand_decomposition_rules(
             order, and an optional ``uid``. Optional ``is_custom_op`` defaults to False and
             ``extra_data`` to an empty dict. The optional modifiers ``adjoint``, ``num_ctrls``,
             ``num_work_wires`` and ``work_wire_type`` default to an unmodified operator.
-        available_rules (list[dict]): Identities of rules actually loaded by the compiler,
-            using the precompiled manifest's entry format. These rules are not retraced;
-            discovery still follows their dependencies. Defaults to no available rules.
+        available_rules (list[dict]): Rules the compiler already has, each with its
+            ``target_gate``, ``frontend_name`` and ``resources``, a list of (specialization, count)
+            pairs. A specialization is described by its ``name``, ``params`` in operand order,
+            ``wires``, ``static`` data as MLIR prints it, ``uid`` and modifiers. These rules are
+            not retraced; discovery still follows their dependencies. Defaults to no available
+            rules.
 
     Returns:
         str: a module holding the combined reachable rule closure
@@ -61,12 +114,7 @@ def compile_on_demand_decomposition_rules(
             )
             continue
 
-        modifiers = ModifierState(
-            adjoint=data.get("adjoint", False),
-            control_count=data.get("num_ctrls", 0),
-            num_work_wires=data.get("num_work_wires", 0),
-            work_wire_type=data.get("work_wire_type", "borrowed"),
-        )
+        modifiers = _modifiers(data)
         scope.record_root(
             OpDecompRequest(
                 base=OpSpecialization.build(
@@ -95,5 +143,5 @@ def compile_on_demand_decomposition_rules(
         _capture_rule_module,
     )
 
-    identities = frozenset(_validate_rule_entry(entry) for entry in available_rules or ())
+    identities = _rule_identities(available_rules or [])
     return str(_capture_rule_module(scope, precompiled_rule_identities=identities))

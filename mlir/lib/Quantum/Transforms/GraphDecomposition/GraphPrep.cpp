@@ -402,7 +402,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
     SymbolTable librarySymbols(ruleLibrary);
 
     llvm::DenseSet<OpSpecializationAttr> handled;
-    llvm::SmallVector<DictionaryAttr> availableRules;
+    llvm::SmallVector<AvailableRule> availableRules;
     // Add the operators of existing decomposition rules
     // NOTE: if one decomposition rule for an op is available, a fetch for that op will not be
     // triggered. Additional rules for that op may be acquired as a result of the traversal of the
@@ -424,17 +424,7 @@ LogicalResult loadPythonDecomps(ModuleOp module, ModuleOp ruleLibrary,
             if (!name || failed(operations)) {
                 return;
             }
-            // Python identifies a rule by the graph op ids of its target and resources.
-            NamedAttrList resourceIds;
-            for (const auto &[specialization, count] : *operations) {
-                resourceIds.set(specialization.serialize(),
-                                IntegerAttr::get(IntegerType::get(context, 64), count));
-            }
-            NamedAttrList entry;
-            entry.set("target_gate", StringAttr::get(context, target.serialize()));
-            entry.set("frontend_name", name);
-            entry.set("resources", resourceIds.getDictionary(context));
-            availableRules.push_back(entry.getDictionary(context));
+            availableRules.push_back({target, name, std::move(*operations)});
         });
     }
 

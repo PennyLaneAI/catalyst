@@ -110,6 +110,18 @@ def modifier_fields(modifiers: ModifierState) -> dict:
     }
 
 
+def specialization_fields(specialization: OpSpecialization) -> dict:
+    """Describe a specialization field by field, as the compiler does for the rules it has."""
+    return {
+        "name": specialization.name,
+        "params": {param: list(types) for param, types in specialization.params},
+        "wires": dict(specialization.wires),
+        "static": specialization.static,
+        "uid": specialization.uid,
+        **modifier_fields(specialization.modifiers),
+    }
+
+
 class TestGenericUtilities:
     """Tests for common decomposition rule lowering utilities."""
 
@@ -1911,25 +1923,27 @@ class TestOnDemand:
             leaf_calls()
             del x, reg
 
-        root_id = "NoParams{}{reg:1}{}"
-        leaf_id = "SingleParam{x:[tensor<f64>]}{reg:1}{}"
+        root = specialization_fields(OpSpecialization("NoParams", wires=(("reg", 1),)))
+        leaf = specialization_fields(
+            OpSpecialization("SingleParam", (("x", ("tensor<f64>",)),), (("reg", 1),))
+        )
         entries = []
         if available == "root":
             entries = [
                 {
-                    "target_gate": root_id,
+                    "target_gate": root,
                     "frontend_name": "on_demand_root",
-                    "resources": {leaf_id: 1},
+                    "resources": [(leaf, 1)],
                 }
             ]
         elif available != "none":
             entries = [
                 {
-                    "target_gate": leaf_id if available != "wrong_target" else root_id,
+                    "target_gate": leaf if available != "wrong_target" else root,
                     "frontend_name": (
                         "on_demand_leaf" if available != "wrong_name" else "another_leaf"
                     ),
-                    "resources": {} if available != "wrong_resources" else {root_id: 1},
+                    "resources": [] if available != "wrong_resources" else [(root, 1)],
                 }
             ]
         load_manifest = mocker.patch(

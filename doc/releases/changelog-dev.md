@@ -1811,7 +1811,8 @@
   Resource analysis counts operations by specialization, including PBC, MBQC and mid-circuit
   measurement operations. A graph op id is now only the serialized form of a specialization, the
   key of an operator in the decomposition graph and in resource results. In the frontend,
-  `OpSpecialization` replaces `GraphOpID`.
+  `OpSpecialization` replaces `GraphOpID`. The compiler describes the rules it already has to the
+  frontend field by field, so C++ and Python no longer need to print the same graph op ids.
   [(#3566)](https://github.com/PennyLaneAI/catalyst/pull/3566)
 
 * Updates `catalyst.decomposition` internals to no longer use concrete dummy values and

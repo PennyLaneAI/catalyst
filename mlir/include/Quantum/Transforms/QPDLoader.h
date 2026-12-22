@@ -14,18 +14,29 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <utility>
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "mlir/IR/BuiltinAttributes.h"
 
 #include "Quantum/IR/QuantumAttrDefs.h"
 
 namespace catalyst::quantum {
 
+/// A decomposition rule the compiler already has. The frontend doesn't trace a rule again when it
+/// has the same target, frontend name and resources.
+struct AvailableRule {
+    OpSpecializationAttr target;
+    mlir::StringAttr frontendName;
+    llvm::SmallVector<std::pair<OpSpecializationAttr, int64_t>> resources;
+};
+
 // Keep Python exceptions inside the plugin: compiler passes are built without exception support.
 using PythonRuleLoweringFn = bool (*)(llvm::ArrayRef<OpSpecializationAttr> requested,
-                                      llvm::ArrayRef<mlir::DictionaryAttr> availableRules,
+                                      llvm::ArrayRef<AvailableRule> availableRules,
                                       std::string &mlirText, std::string &errorMessage);
 
 extern PythonRuleLoweringFn pythonRuleLowering;
