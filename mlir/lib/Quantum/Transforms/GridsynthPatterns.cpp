@@ -526,7 +526,7 @@ std::pair<Value, Value> applyZY(PatternRewriter &rewriter, Location loc, Value c
  * applied to the target.
  *
  * In the PPR basis, CY = (Z ⊗ Y)π/4 · (Z ⊗ 1)−π/4 · (1 ⊗ Y)−π/4 up to a global phase, as in the
- * `to_ppr` pass. Since CY is self-inverse, the second CY is applied as its inverse, so that the
+ * `to_pbc` pass. Since CY is self-inverse, the second CY is applied as its inverse, so that the
  * (Z ⊗ 1) rotations on the target cancel. The (1 ⊗ Y) rotations commute with (Z ⊗ Y), so the
  * first one is moved past V, conjugating it to C† V C with C = (Y)−π/4, and then cancels the
  * second one. This leaves
