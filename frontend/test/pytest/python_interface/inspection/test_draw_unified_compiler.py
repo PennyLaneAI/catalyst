@@ -544,7 +544,7 @@ class TestDraw:
     def test_for_loop_not_implemented(self):
         """Test that NotImplementedError is raised when for loop is used."""
 
-        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False, skip_preprocess=True)
+        @qp.qjit(autograph=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def circuit():
             for _ in range(3):
@@ -557,7 +557,7 @@ class TestDraw:
     def test_while_loop_not_implemented(self):
         """Test that NotImplementedError is raised when while loop is used."""
 
-        @qp.qjit(autograph=True, capture=True, collect_decomp_rules=False, skip_preprocess=True)
+        @qp.qjit(autograph=True, collect_decomp_rules=False, skip_preprocess=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def circuit():
             i = 0
@@ -585,10 +585,10 @@ class TestDrawGraph:
             "cancel-inverses",
         ),
     )
-    def test_unsupported_levels(self, unsupported_level, capture_mode):
+    def test_unsupported_levels(self, unsupported_level):
         """Tests proper handling of the level argument."""
 
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(qp.device("null.qubit", wires=2))
         def qjit_qnode():
             qp.H(0)
@@ -597,10 +597,10 @@ class TestDrawGraph:
         with pytest.raises(TypeError, match="The 'level' argument must be an integer or 'None'"):
             _ = draw_graph(qjit_qnode, level=unsupported_level)()
 
-    def test_negative_level_integer(self, capture_mode):
+    def test_negative_level_integer(self):
         """Tests that a negative integer for a level is unsupported."""
 
-        @qp.qjit(autograph=True, target="mlir", capture=capture_mode)
+        @qp.qjit(target="mlir")
         @qp.qnode(qp.device("null.qubit", wires=2))
         def qjit_qnode():
             qp.H(0)
@@ -642,15 +642,13 @@ class TestDrawGraph:
         with pytest.raises(TypeError, match="The circuit must be a qjit-compiled qnode"):
             _ = draw_graph(qnode)()
 
-    def test_return_types(self, capture_mode):
+    def test_return_types(self):
         """Tests the return types of the function without crashing CI."""
         # pylint: disable=import-outside-toplevel
         import matplotlib
 
         @qp.qjit(
-            autograph=True,
             target="mlir",
-            capture=capture_mode,
             skip_preprocess=True,
             collect_decomp_rules=False,
         )

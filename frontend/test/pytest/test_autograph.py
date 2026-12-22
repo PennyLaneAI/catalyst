@@ -14,188 +14,23 @@
 
 """PyTests for the AutoGraph source-to-source transformation feature."""
 
-import itertools
-import traceback
-import warnings
-from collections import defaultdict
-
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pennylane2 as qp
 import pytest
-from jax.errors import TracerBoolConversionError
 from numpy.testing import assert_allclose
-from pennylane2.capture.autograph.transformer import TRANSFORMER as capture_TRANSFORMER
+from pennylane2.capture.autograph import autograph_source, disable_autograph, run_autograph
+from pennylane2.capture.autograph.transformer import TRANSFORMER
+from pennylane2.exceptions import AutoGraphError
 
-import catalyst
-from catalyst import AutoGraphError, debug, passes, qjit
-from catalyst.api_extensions import (
-    adjoint,
-    cond,
-    ctrl,
-    for_loop,
-    grad,
-    jacobian,
-    jvp,
-    measure,
-    vjp,
-    vmap,
-)
-from catalyst.autograph import autograph_source, disable_autograph, run_autograph
-from catalyst.autograph.transformer import TRANSFORMER
+from catalyst import debug, passes, qjit
+from catalyst.api_extensions import cond, for_loop, vmap
 from catalyst.utils.exceptions import CompileError
-from catalyst.utils.patching import Patcher
-
-
-def check_cache(*args):
-    """Dispatches between the two transform has cache calls."""
-    if qp.capture.enabled():
-        return capture_TRANSFORMER.has_cache(*args)
-    return TRANSFORMER.has_cache(*args)
-
 
 # pylint: disable=import-outside-toplevel
 # pylint: disable=unnecessary-lambda-assignment
 # pylint: disable=too-many-public-methods
 # pylint: disable=too-many-lines
-
-
-class Failing:
-    """
-    Test class that emulates failures in user-code.
-
-    When autograph fails to convert, it will fall back to native python control flow execution.
-    In such cases autograph would raise a warning.
-
-    We want to test that this warning is properly raised, but if we use an actual error to trigger
-    the autograph fallback, the fallback would also fail. Therefore, we raise an exception in a
-    controlled fashion.
-
-    This Failing class has a class-level dictionary to keep track of what labels it has already
-    seen. When it sees a new label for the first time, it raises an exception. In all other cases,
-    it just silently lets the input value flow through.
-
-    For example, consider this code
-        @qjit(autograph=True)
-        def f1():
-            acc = 0
-            while acc < 5:
-                acc = Failing(acc, "while").val + 1
-            return acc
-
-    When tracing, the first Failing instance will encounter an unseen label "while".
-    This raises an exception and fails autograph, causing it to fallback.
-    Then in the actual python while loop, future Failing instances will encounter the same "while"
-    label. Since the label is not new, no new exception is raised, and the test finishes without
-    errors.
-    """
-
-    triggered = defaultdict(bool)
-
-    def __init__(self, ref, label: str = "default"):
-        self.label = label
-        self.ref = ref
-
-    @property
-    def val(self):
-        """Get a reference to a variable or fail if programmed so."""
-        # pylint: disable=broad-exception-raised
-        if not Failing.triggered[self.label]:
-            Failing.triggered[self.label] = True
-            raise Exception(f"Emulated failure with label {self.label}")
-        return self.ref
-
-
-@pytest.fixture(autouse=True)
-def reset_Failing():
-    """Reset class variable on `Failing` class before each test"""
-    Failing.triggered = defaultdict(bool)
-    yield
-
-
-class TestSourceCodeInfo:
-    """Unit tests for exception utilities that retrieves traceback information for the original
-    source code."""
-
-    def test_non_converted_function(self):
-        """Test the robustness of traceback conversion on a non-converted function."""
-        from catalyst.autograph.ag_primitives import get_source_code_info
-
-        try:
-            result = ""
-            raise RuntimeError("Test failure")
-        except RuntimeError as e:
-            result = get_source_code_info(traceback.extract_tb(e.__traceback__, limit=1)[0])
-
-        assert result.split("\n")[1] == '    raise RuntimeError("Test failure")'
-
-    @pytest.mark.old_frontend
-    def test_qjit(self):
-        """Test source info retrieval for a qjit function."""
-
-        def main():
-            for _ in range(5):
-                raise RuntimeError("Test failure")
-            return 0
-
-        with pytest.warns(
-            UserWarning,
-            match=(
-                f'  File "{__file__}", line [0-9]+, in {main.__name__}\n'
-                r"    for _ in range\(5\):"
-            ),
-        ):
-            try:
-                qjit(autograph=True, capture=False)(main)
-            except RuntimeError as e:
-                assert e.args == ("Test failure",)
-
-    @pytest.mark.old_frontend
-    def test_qnode(self):
-        """Test source info retrieval for a qnode function."""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=2))
-        def main():
-            for _ in range(5):
-                raise RuntimeError("Test failure")
-            return 0
-
-        with pytest.warns(
-            UserWarning,
-            match=(
-                f'  File "{__file__}", line [0-9]+, in {main.__name__}\n'
-                r"    for _ in range\(5\):"
-            ),
-        ):
-            try:
-                qjit(autograph=True, capture=False)(main)
-            except RuntimeError as e:
-                assert e.args == ("Test failure",)
-
-    @pytest.mark.old_frontend
-    def test_func(self):
-        """Test source info retrieval for a nested function."""
-
-        def inner():
-            for _ in range(5):
-                raise RuntimeError("Test failure")
-
-        def main():
-            inner()
-            return 0
-
-        with pytest.warns(
-            UserWarning,
-            match=(
-                f'  File "{__file__}", line [0-9]+, in {inner.__name__}\n'
-                r"    for _ in range\(5\):"
-            ),
-        ):
-            try:
-                qjit(autograph=True, capture=False)(main)
-            except RuntimeError as e:
-                assert e.args == ("Test failure",)
 
 
 class TestIntegration:
@@ -230,60 +65,45 @@ class TestIntegration:
 
         assert qjit(autograph=True)(fn)(3) == 9
 
-    @pytest.mark.old_frontend
-    def test_lambda(self):
-        """Test autograph on a lambda function."""
-
-        fn = lambda x: x**2
-        fn = qjit(autograph=True, capture=False)(fn)
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
-        assert fn(4) == 16
-
-    @pytest.mark.old_frontend
     def test_classical_function(self):
         """Test autograph on a purely classical function."""
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x):
             return x**2
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
+        assert TRANSFORMER.has_cache(fn.original_function)
         assert fn(4) == 16
 
-    @pytest.mark.old_frontend
     def test_nested_function(self):
         """Test autograph on nested classical functions."""
 
         def inner(x):
             return x**2
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: int):
             return inner(x)
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
-        assert check_cache(inner)
+        assert TRANSFORMER.has_cache(fn.original_function)
+        assert TRANSFORMER.has_cache(inner)
         assert fn(4) == 16
 
-    @pytest.mark.old_frontend
     def test_qnode(self):
         """Test autograph on a QNode."""
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def fn(x: float):
             qp.RY(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function.func)
+        assert TRANSFORMER.has_cache(fn.original_function.func)
         assert fn(np.pi) == -1
 
-    @pytest.mark.old_frontend
     def test_indirect_qnode(self):
         """Test autograph on a QNode called from within a classical function."""
 
@@ -292,16 +112,15 @@ class TestIntegration:
             qp.RY(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: float):
             return inner(x)
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
-        assert check_cache(inner.func)
+        assert TRANSFORMER.has_cache(fn.original_function)
+        assert TRANSFORMER.has_cache(inner.func)
         assert fn(np.pi) == -1
 
-    @pytest.mark.old_frontend
     def test_multiple_qnode(self):
         """Test autograph on multiple QNodes called from different classical functions."""
 
@@ -315,140 +134,31 @@ class TestIntegration:
             qp.RX(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: float):
             return inner1(x) + inner2(x)
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
-        assert check_cache(inner1.func)
-        assert check_cache(inner2.func)
+        assert TRANSFORMER.has_cache(fn.original_function)
+        assert TRANSFORMER.has_cache(inner1.func)
+        assert TRANSFORMER.has_cache(inner2.func)
         assert fn(np.pi) == -2
 
-    @pytest.mark.old_frontend
-    def test_nested_qjit(self):
-        """Test autograph on a QJIT function called from within the compilation entry point."""
-
-        @qjit(capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def inner(x):
-            qp.RY(x, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        @qjit(autograph=True, capture=False)
-        def fn(x: float):
-            return inner(x)
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(fn.original_function)
-        assert check_cache(inner.user_function.func)
-        assert fn(np.pi) == -1
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("adjoint_fn", [adjoint, qp.adjoint])
-    def test_adjoint_wrapper(self, adjoint_fn):
-        """Test conversion is happening succesfully on functions wrapped with 'adjoint'."""
-
-        def inner(x):
-            qp.RY(x, wires=0)
-
-        @qjit(autograph=True, capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def fn(x: float):
-            adjoint_fn(inner)(x)
-            return qp.probs()
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(inner)
-        assert np.allclose(fn(np.pi), [0.0, 1.0])
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("ctrl_fn", [ctrl, qp.ctrl])
-    def test_ctrl_wrapper(self, ctrl_fn):
-        """Test conversion is happening succesfully on functions wrapped with 'ctrl'."""
-
-        def inner(x):
-            qp.RY(x, wires=0)
-
-        @qjit(autograph=True, capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=2))
-        def fn(x: float):
-            ctrl_fn(inner, control=1)(x)
-            return qp.probs()
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(inner)
-        assert np.allclose(fn(np.pi), [1.0, 0.0, 0.0, 0.0])
-
-    @pytest.mark.old_frontend
-    def test_grad_wrapper(self):
-        """Test conversion is happening succesfully on functions wrapped with 'grad'."""
-
-        def inner(x):
-            return 2 * x
-
-        @qjit(autograph=True, capture=False)
-        def fn(x: float):
-            return grad(inner)(x)
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(inner)
-        assert fn(3) == 2.0
-
-    @pytest.mark.old_frontend
-    def test_jacobian_wrapper(self):
-        """Test conversion is happening succesfully on functions wrapped with 'jacobian'."""
-
-        def inner(x):
-            return 2 * x, x**2
-
-        @qjit(autograph=True, capture=False)
-        def fn(x: float):
-            return jacobian(inner)(x)
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(inner)
-        assert fn(3) == tuple([jax.numpy.array(2.0), jax.numpy.array(6.0)])
-
-    @pytest.mark.parametrize("vjp_func", [vjp, qp.vjp])
-    def test_vjp_wrapper(self, vjp_func, capture_mode):
+    def test_vjp_wrapper(self):
         """Test conversion is happening succesfully on functions wrapped with 'vjp'."""
-
-        if capture_mode and vjp_func == vjp:  # pylint: disable=comparison-with-callable
-            pytest.xfail("program capture autograph doesn't work with catalyst.vjp")
 
         def inner(x):
             if x > 0:
                 return 2 * x, x**2
             return 4 * x, x**8
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def fn(x: float):
-            return vjp_func(inner, (x,), (1.0, 1.0))
+            return qp.vjp(inner, (x,), (1.0, 1.0))
 
         assert hasattr(fn.user_function, "ag_unconverted")
-        if not capture_mode:
-            assert check_cache(inner)
         assert np.allclose(fn(3)[0], tuple([jnp.array(6.0), jnp.array(9.0)]))
         assert np.allclose(fn(3)[1], jnp.array(8.0))
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("jvp_func", [jvp, qp.jvp])
-    def test_jvp_wrapper(self, jvp_func):
-        """Test conversion is happening succesfully on functions wrapped with 'jvp'."""
-
-        def inner(x):
-            return 2 * x, x**2
-
-        @qjit(autograph=True, capture=False)
-        def fn(x: float):
-            return jvp_func(inner, (x,), (1.0,))
-
-        assert hasattr(fn.user_function, "ag_unconverted")
-        assert check_cache(inner)
-
-        assert np.allclose(fn(3)[0], tuple([jnp.array(6.0), jnp.array(9.0)]))
-        assert np.allclose(fn(3)[1], tuple([jnp.array(2.0), jnp.array(6.0)]))
 
     def test_ctrl_with_operation_as_argument(self):
         """Test that qp.ctrl works when an operation is passed as argument."""
@@ -504,46 +214,6 @@ class TestIntegration:
 
             circuit()
 
-    @pytest.mark.old_frontend
-    def test_tape_transform(self):
-        """Test if tape transform is applied when autograph is on."""
-
-        dev = dev = qp.device("lightning.qubit", wires=1)
-
-        @qp.transform
-        def my_quantum_transform(tape):
-            raise NotImplementedError
-
-        @qjit(autograph=True, capture=False)
-        def f(x):
-            @my_quantum_transform
-            @qp.qnode(dev)
-            def circuit(x):
-                qp.RY(x, wires=0)
-                qp.RX(x, wires=0)
-                return qp.expval(qp.PauliZ(0))
-
-            return circuit(x)
-
-        with pytest.raises(NotImplementedError):
-            f(0.5)
-
-    @pytest.mark.old_frontend
-    def test_mcm_one_shot(self):
-        """Test if mcm one-shot miss transforms."""
-        dev = qp.device("lightning.qubit", wires=5)
-
-        @qjit(autograph=True, capture=False)
-        @qp.set_shots(20)
-        @qp.qnode(dev, mcm_method="one-shot", postselect_mode="hw-like")
-        def func(x):
-            qp.RX(x, wires=0)
-            measure(0, postselect=1)
-            return qp.sample(wires=0)
-
-        # If transforms are missed, the output will be all ones.
-        assert not np.all(func(0.9) == 1)
-
 
 class TestCodePrinting:
     """Test that the transformed source code can be printed in different settings."""
@@ -556,54 +226,41 @@ class TestCodePrinting:
             return x**2
 
         with pytest.raises(AutoGraphError, match="function was not converted by AutoGraph"):
-            autograph_source(fn)
+            autograph_source(fn.original_function)
 
-    @pytest.mark.old_frontend
-    def test_lambda(self):
-        """Test printing on a lambda function."""
-
-        fn = lambda x: x**2
-        qjit(autograph=True, capture=False)(fn)
-
-        assert autograph_source(fn)
-
-    @pytest.mark.old_frontend
     def test_classical_function(self):
         """Test printing on a purely classical function."""
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x):
             return x**2
 
-        assert autograph_source(fn)
+        assert autograph_source(fn.original_function)
 
-    @pytest.mark.old_frontend
     def test_nested_function(self):
         """Test printing on nested classical functions."""
 
         def inner(x):
             return x**2
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: int):
             return inner(x)
 
-        assert autograph_source(fn)
+        assert autograph_source(fn.original_function)
         assert autograph_source(inner)
 
-    @pytest.mark.old_frontend
     def test_qnode(self):
         """Test printing on a QNode."""
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def fn(x: float):
             qp.RY(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
-        assert autograph_source(fn)
+        assert autograph_source(fn.original_function)
 
-    @pytest.mark.old_frontend
     def test_indirect_qnode(self):
         """Test printing on a QNode called from within a classical function."""
 
@@ -612,14 +269,13 @@ class TestCodePrinting:
             qp.RY(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: float):
             return inner(x)
 
-        assert autograph_source(fn)
+        assert autograph_source(fn.original_function)
         assert autograph_source(inner)
 
-    @pytest.mark.old_frontend
     def test_multiple_qnode(self):
         """Test printing on multiple QNodes called from different classical functions."""
 
@@ -633,30 +289,13 @@ class TestCodePrinting:
             qp.RX(x, wires=0)
             return qp.expval(qp.PauliZ(0))
 
-        @qjit(autograph=True, capture=False)
+        @qjit(autograph=True)
         def fn(x: float):
             return inner1(x) + inner2(x)
 
-        assert autograph_source(fn)
+        assert autograph_source(fn.original_function)
         assert autograph_source(inner1)
         assert autograph_source(inner2)
-
-    @pytest.mark.old_frontend
-    def test_nested_qjit(self):
-        """Test printing on a QJIT function called from within the compilation entry point."""
-
-        @qjit(capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def inner(x):
-            qp.RY(x, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        @qjit(autograph=True, capture=False)
-        def fn(x: float):
-            return inner(x)
-
-        assert autograph_source(fn)
-        assert autograph_source(inner)
 
 
 class TestConditionals:
@@ -736,28 +375,22 @@ class TestConditionals:
         assert np.allclose(circuit(3), [1.0, 0.0])
         assert np.allclose(circuit(6), [0.0, 1.0])
 
-    def test_branch_return_mismatch(self, backend, capture_mode):
+    def test_branch_return_mismatch(self, backend):
         """Test that an exception is raised when the true branch returns a value without an else
         branch.
         """
         # pylint: disable=using-constant-test
 
-        m = qp.measure if capture_mode else measure
-
         def circuit(pred: bool):
             if pred:
-                res = m(wires=0)
+                res = qp.measure(wires=0)
 
             return res  # pylint: disable=possibly-used-before-assignment
 
-        err_type = qp.exceptions.AutoGraphError if capture_mode else AutoGraphError
-
-        qjitted = qjit(autograph=True, capture=capture_mode)(
-            qp.qnode(qp.device(backend, wires=1))(circuit)
-        )
+        qjitted = qjit(autograph=True)(qp.qnode(qp.device(backend, wires=1))(circuit))
 
         with pytest.raises(
-            err_type, match="Some branches did not define a value for variable 'res'"
+            AutoGraphError, match="Some branches did not define a value for variable 'res'"
         ):
             qjitted(True)
 
@@ -817,43 +450,14 @@ class TestConditionals:
 
         assert capfd.readouterr() == ("illegal fruit\n", "")
 
-    @pytest.mark.old_frontend
-    def test_multiple_return_mismatched_type(self):
-        """Test that different obervables cannot be used in different branches."""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f(switch: bool):
-            if switch:
-                return qp.expval(qp.PauliY(0))
-
-            return qp.expval(qp.PauliZ(0))
-
-        qjitted = qjit(autograph=True, capture=False)(f)
-
-        with pytest.raises(TypeError, match="requires a consistent return structure"):
-            qjitted(True)
-
 
 class TestForLoops:
     """Test that the autograph transformations produce correct results on for loops."""
 
-    def test_python_range_fallback(self):
-        """Test that the custom CRange wrapper correctly falls back to Python."""
-        from catalyst.autograph.ag_primitives import CRange
-
-        # pylint: disable=protected-access
-
-        c_range = CRange(0, 5, 1)
-        assert c_range._py_range is None
-
-        assert isinstance(c_range.py_range, range)  # automatically instantiates the Python range
-        assert isinstance(c_range._py_range, range)
-        assert c_range[2] == 2
-
-    def test_for_in_array(self, capture_mode):
+    def test_for_in_array(self):
         """Test for loop over JAX array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f(params):
             for x in params:
@@ -863,10 +467,10 @@ class TestForLoops:
         result = f(jnp.array([0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]))
         assert np.allclose(result, -jnp.sqrt(2) / 2)
 
-    def test_for_in_array_unpack(self, capture_mode):
+    def test_for_in_array_unpack(self):
         """Test for loop over a 2D JAX array unpacking the inner dimension."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f(params):
             for x1, x2 in params:
@@ -877,10 +481,10 @@ class TestForLoops:
         result = f(jnp.array([[0.0, 1 / 4 * jnp.pi], [2 / 4 * jnp.pi, jnp.pi]]))
         assert np.allclose(result, jnp.sqrt(2) / 2)
 
-    def test_for_in_numeric_list(self, capture_mode):
+    def test_for_in_numeric_list(self):
         """Test for loop over a Python list that is convertible to an array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f():
             params = [0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]
@@ -891,10 +495,10 @@ class TestForLoops:
         result = f()
         assert np.allclose(result, -jnp.sqrt(2) / 2)
 
-    def test_for_in_numeric_list_of_list(self, capture_mode):
+    def test_for_in_numeric_list_of_list(self):
         """Test for loop over a nested Python list that is convertible to an array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f():
             params = [[0.0, 1 / 4 * jnp.pi], [2 / 4 * jnp.pi, jnp.pi]]
@@ -906,10 +510,10 @@ class TestForLoops:
         result = f()
         assert np.allclose(result, jnp.sqrt(2) / 2)
 
-    def test_for_in_object_list(self, capture_mode):
+    def test_for_in_object_list(self):
         """Loops over non-array object lists execute as Python during compilation."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f():
             params = ["0", "1", "2"]
@@ -920,27 +524,10 @@ class TestForLoops:
         result = f()
         assert np.allclose(result, -jnp.sqrt(2) / 2)
 
-    @pytest.mark.old_frontend
-    def test_for_in_object_list_strict(self, monkeypatch):
-        """Legacy strict mode raises when the iteration target cannot be converted to an array."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f():
-            params = ["0", "1", "2"]
-            for x in params:
-                qp.RY(int(x) / 4 * jnp.pi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        qjitted = qjit(autograph=True, capture=False)(f)
-
-        with pytest.raises(AutoGraphError, match="Could not convert the iteration target"):
-            qjitted()
-
-    def test_for_in_static_range(self, capture_mode):
+    def test_for_in_static_range(self):
         """Test for loop over a Python range with static bounds."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f():
             for i in range(3):
@@ -966,47 +553,15 @@ class TestForLoops:
     # With conversion always taking place, the user needs to be careful to manually wrap
     # objects accessed via loop iteration indices into arrays (see test case above).
     # The warning here is actionable.
-    @pytest.mark.old_frontend
-    def test_for_in_static_range_indexing_numeric_list(self):
-        """Test for loop over a Python range with static bounds that is used to index an
-        array-compatible Python list. This should fall back to Python with a warning."""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f():
-            params = [0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]
-            for i in range(3):
-                qp.RY(params[i], wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        with pytest.warns(
-            match=r"TracerIntegerConversionError:    The __index__\(\) method was called"
-        ):
-            qjit(autograph=True, capture=False)(f)
 
     # This case is slightly problematic because there is no way for the user to compile this for
     # loop correctly. Fallback to a Python loop is always necessary, and will result in a warning.
     # The warning here is not actionable.
-    @pytest.mark.old_frontend
-    def test_for_in_static_range_indexing_object_list(self):
-        """Test for loop over a Python range with static bounds that is used to index an
-        array-incompatible Python list. This should fall back to Python with a warning."""
 
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f():
-            params = ["0", "1", "2"]
-            for i in range(3):
-                qp.RY(int(params[i]) / 4 * jnp.pi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        with pytest.warns(
-            match=r"TracerIntegerConversionError:    The __index__\(\) method was called"
-        ):
-            qjit(autograph=True, capture=False)(f)
-
-    def test_for_in_dynamic_range(self, capture_mode):
+    def test_for_in_dynamic_range(self):
         """Test for loop over a Python range with dynamic bounds."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f(n: int):
             for i in range(n):
@@ -1016,10 +571,10 @@ class TestForLoops:
         result = f(3)
         assert np.allclose(result, [1 / 8] * 8)
 
-    def test_for_in_dynamic_range_indexing_array(self, capture_mode):
+    def test_for_in_dynamic_range_indexing_array(self):
         """Test for loop over a Python range with dynamic bounds that is used to index an array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=1))
         def f(n: int):
             params = jnp.array([0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi])
@@ -1035,49 +590,13 @@ class TestForLoops:
     # with a slight modification of the user code (see test case above).
     # Raising the warning is vital here to notify the user that this use case is actually supported,
     # but requires a modification. Without it, the user may simply conclude it is unsupported.
-    @pytest.mark.old_frontend
-    def test_for_in_dynamic_range_indexing_numeric_list(self):
-        """Test for loop over a Python range with dynamic bounds that is used to index an
-        array-compatible Python list. The fallback to Python will first raise a warning,
-        then an error."""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f(n: int):
-            params = [0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]
-            for i in range(n):
-                qp.RY(params[i], wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        with pytest.warns(
-            match=r"TracerIntegerConversionError:    The __index__\(\) method was called"
-        ):
-            with pytest.raises(jax.errors.TracerIntegerConversionError, match="__index__"):
-                qjit(autograph=True, capture=False)(f)(3)
 
     # This use case is never possible, regardless of whether AutoGraph is used or not.
-    @pytest.mark.old_frontend
-    def test_for_in_dynamic_range_indexing_object_list(self):
-        """Test for loop over a Python range with dynamic bounds that is used to index an
-        array-incompatible Python list. The fallback to Python will first raise a warning,
-        then an error."""
 
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f(n: int):
-            params = ["0", "1", "2"]
-            for i in range(n):
-                qp.RY(int(params[i]) * jnp.pi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        with pytest.warns(
-            match=r"TracerIntegerConversionError:    The __index__\(\) method was called"
-        ):
-            with pytest.raises(jax.errors.TracerIntegerConversionError, match="__index__"):
-                qjit(autograph=True, capture=False)(f)(3)
-
-    def test_for_in_enumerate_array(self, capture_mode):
+    def test_for_in_enumerate_array(self):
         """Test for loop over a Python enumeration on an array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f(params):
             for i, x in enumerate(params):
@@ -1087,10 +606,10 @@ class TestForLoops:
         result = f(jnp.array([0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]))
         assert np.allclose(result, [1.0, jnp.sqrt(2) / 2, 0.0])
 
-    def test_for_in_enumerate_array_no_unpack(self, capture_mode):
+    def test_for_in_enumerate_array_no_unpack(self):
         """Test for loop over a Python enumeration with delayed unpacking."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f(params):
             for v in enumerate(params):
@@ -1100,10 +619,10 @@ class TestForLoops:
         result = f(jnp.array([0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]))
         assert np.allclose(result, [1.0, jnp.sqrt(2) / 2, 0.0])
 
-    def test_for_in_enumerate_nested_unpack(self, capture_mode):
+    def test_for_in_enumerate_nested_unpack(self):
         """Test for loop over a Python enumeration with nested unpacking."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f(params):
             for i, (x1, x2) in enumerate(params):
@@ -1118,10 +637,10 @@ class TestForLoops:
         )
         assert np.allclose(result, [jnp.sqrt(2) / 2, -jnp.sqrt(2) / 2, -1.0])
 
-    def test_for_in_enumerate_start(self, capture_mode):
+    def test_for_in_enumerate_start(self):
         """Test for loop over a Python enumeration with offset indices."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=5))
         def f(params):
             for i, x in enumerate(params, start=2):
@@ -1131,10 +650,10 @@ class TestForLoops:
         result = f(jnp.array([0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]))
         assert np.allclose(result, [1.0, 1.0, 1.0, jnp.sqrt(2) / 2, 0.0])
 
-    def test_for_in_enumerate_numeric_list(self, capture_mode):
+    def test_for_in_enumerate_numeric_list(self):
         """Test for loop over a Python enumeration on a list that is convertible to an array."""
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=3))
         def f():
             params = [0.0, 1 / 4 * jnp.pi, 2 / 4 * jnp.pi]
@@ -1145,44 +664,10 @@ class TestForLoops:
         result = f()
         assert np.allclose(result, [1.0, jnp.sqrt(2) / 2, 0.0])
 
-    @pytest.mark.old_frontend
-    def test_for_in_enumerate_object_list(self):
-        """Test for loop over a Python enumeration on a list that is *not* convertible to an array.
-        The behaviour should fall back to standard Python."""
-
-        @qjit(autograph=True, capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=3))
-        def f():
-            params = ["0", "1", "2"]
-            for i, x in enumerate(params):
-                qp.RY(int(x) / 4 * jnp.pi, wires=i)
-            return [qp.expval(qp.PauliZ(i)) for i in range(3)]
-
-        result = f()
-        assert np.allclose(result, [1.0, jnp.sqrt(2) / 2, 0.0])
-
-    @pytest.mark.old_frontend
-    def test_for_in_other_iterable_object(self):
-        """Test for loop over arbitrary iterable Python objects.
-        The behaviour should fall back to standard Python."""
-
-        @qjit(autograph=True, capture=False)
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f():
-            params = {"a": 0.0, "b": 1 / 4 * jnp.pi, "c": 2 / 4 * jnp.pi}
-            for k, v in params.items():
-                print(k)
-                qp.RY(v, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        result = f()
-        assert np.allclose(result, -jnp.sqrt(2) / 2)
-
-    def test_loop_carried_value(self, monkeypatch, capture_mode):
+    def test_loop_carried_value(self):
         """Test a loop which updates a value each iteration."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f1():
             acc = 0
             for x in [0, 4, 5]:
@@ -1192,7 +677,7 @@ class TestForLoops:
 
         assert f1() == 9
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f2(acc):
             for x in [0, 4, 5]:
                 acc = acc + x
@@ -1201,7 +686,7 @@ class TestForLoops:
 
         assert f2(2) == 11
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f3():
             acc = 0
             for x in [0, 4, 5]:
@@ -1211,12 +696,11 @@ class TestForLoops:
 
         assert f3() == 9
 
-    def test_iteration_element_access(self, monkeypatch, capture_mode):
+    def test_iteration_element_access(self):
         """Test that access to the iteration index/elements is possible after the loop executed
         (assuming initialization)."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f1(acc):
             x = 0
             for x in [0, 4, 5]:
@@ -1227,7 +711,7 @@ class TestForLoops:
 
         assert f1(0) == 5
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f2(acc):
             i = 0
             l = jnp.array([0, 4, 5])
@@ -1239,7 +723,7 @@ class TestForLoops:
 
         assert f2(0) == 2
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f3(acc):
             i, x = 0, 0
             for i, x in enumerate([0, 4, 5]):
@@ -1251,10 +735,9 @@ class TestForLoops:
         assert f3(0) == (2, 5)
 
     @pytest.mark.xfail(reason="currently unsupported, but we may find a way to do so in the future")
-    def test_iteration_element_access_no_init(self, monkeypatch):
+    def test_iteration_element_access_no_init(self):
         """Test that access to the iteration index/elements is possible after the loop executed
         even without prior initialization."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         @qjit(autograph=True)
         def f1(acc):
@@ -1287,9 +770,8 @@ class TestForLoops:
 
         assert f3(0) == (2, 5)
 
-    def test_temporary_loop_variable(self, monkeypatch):
+    def test_temporary_loop_variable(self):
         """Test that temporary (local) variables can be initialized inside a loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         @qjit(autograph=True)
         def f1():
@@ -1313,50 +795,8 @@ class TestForLoops:
 
         assert f2() == 18
 
-    @pytest.mark.old_frontend
-    def test_uninitialized_variables(self, monkeypatch):
-        """Verify errors for (potentially) uninitialized loop variables."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
-
-        def f1():
-            for x in [0, 4, 5]:
-                acc = acc + x
-
-            return acc
-
-        f1_qjit = qjit(autograph=True, capture=False)(f1)
-
-        with pytest.raises(AutoGraphError, match="'acc' is potentially uninitialized"):
-            f1_qjit()
-
-        def f2():
-            acc = 0
-            for x in [0, 4, 5]:
-                acc = acc + x
-
-            return x
-
-        f2_qjit = qjit(autograph=True, capture=False)(f2)
-
-        with pytest.raises(AutoGraphError, match="'x' is potentially uninitialized"):
-            f2_qjit()
-
-        def f3():
-            acc = 0
-            for x in [0, 4, 5]:
-                c = 2
-                acc = acc + c * x
-
-            return c
-
-        f3_qjit = qjit(autograph=True, capture=False)(f3)
-
-        with pytest.raises(AutoGraphError, match="'c' is potentially uninitialized"):
-            f3_qjit()
-
-    def test_init_with_invalid_jax_type(self, monkeypatch, capture_mode):
+    def test_init_with_invalid_jax_type(self):
         """Test loop carried values initialized with an invalid JAX type."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         def f():
             acc = 0
@@ -1366,63 +806,10 @@ class TestForLoops:
 
             return x
 
-        err_type = qp.exceptions.AutoGraphError if capture_mode else AutoGraphError
-        qjitted = qjit(autograph=True, capture=capture_mode)(f)
+        qjitted = qjit(autograph=True)(f)
 
-        with pytest.raises(err_type, match="'x' was initialized with type <class 'str'>"):
+        with pytest.raises(AutoGraphError, match="'x' was initialized with type <class 'str'>"):
             qjitted()
-
-    @pytest.mark.old_frontend
-    def test_init_with_mismatched_type(self, monkeypatch):
-        """Test loop carried values initialized with a mismatched type compared to the values used
-        inside the loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
-
-        def f():
-            acc = 0
-            x = 0.0
-            for x in [0, 4, 5]:
-                acc = acc + x
-
-            return x
-
-        err_type = qp.exceptions.AutoGraphError if qp.capture.enabled() else AutoGraphError
-        qjitted = qjit(autograph=True, capture=False)(f)
-
-        with pytest.raises(err_type, match="'x' was initialized with the wrong type"):
-            qjitted()
-
-    @pytest.mark.old_frontend
-    @pytest.mark.filterwarnings("error::UserWarning")
-    def test_ignore_warnings(self, monkeypatch):
-        """Test the AutoGraph config flag properly silences warnings."""
-        monkeypatch.setattr("catalyst.autograph_ignore_fallbacks", True)
-
-        @qjit(autograph=True, capture=False)
-        def f():
-            acc = 0
-            data = [0, 4, 5]
-            for i in range(3):
-                acc = acc + data[i]
-
-            return acc
-
-        assert f() == 9
-
-    @pytest.mark.old_frontend
-    def test_fallback_itertools(self):
-        """Test the AutoGraph fallback when the iteration target has no length, as is for example
-        the case with an itertools.product with constant arguments."""
-
-        @qp.qjit(autograph=True, capture=False)
-        def f(x: float):
-
-            for i, j in itertools.product(range(2), repeat=2):
-                x += i + j
-
-            return x
-
-        assert f(5) == 9
 
 
 class TestWhileLoops:
@@ -1432,11 +819,10 @@ class TestWhileLoops:
         "init,inc,expected", [(0, 1, 3), (0.0, 1.0, 3.0), (0.0 + 0j, 1.0 + 0j, 3.0 + 0j)]
     )
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-    def test_whileloop_basic(self, monkeypatch, init, inc, expected, capture_mode):
+    def test_whileloop_basic(self, init, inc, expected):
         """Test basic while-loop functionality"""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f(limit):
             i = init
             while i < limit:
@@ -1446,11 +832,10 @@ class TestWhileLoops:
         result = f(expected)
         assert result == expected
 
-    def test_whileloop_multiple_variables(self, monkeypatch, capture_mode):
+    def test_whileloop_multiple_variables(self):
         """Test while-loop with a multiple state variables"""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f(param):
             a = 0
             b = 0
@@ -1462,11 +847,10 @@ class TestWhileLoops:
         result = f(3)
         assert result == 3
 
-    def test_whileloop_qjit(self, monkeypatch, capture_mode):
+    def test_whileloop_qjit(self):
         """Test while-loop used with qp calls"""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         @qp.qnode(qp.device("lightning.qubit", wires=4))
         def f(p):
             w = int(0)
@@ -1489,11 +873,10 @@ class TestWhileLoops:
         )
         assert_allclose(result, expected, rtol=1e-6, atol=1e-6)
 
-    def test_whileloop_temporary_variable(self, monkeypatch, capture_mode):
+    def test_whileloop_temporary_variable(self):
         """Test that temporary (local) variables can be initialized inside a while loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f1():
             acc = 0
             while acc < 3:
@@ -1504,11 +887,10 @@ class TestWhileLoops:
 
         assert f1() == 4
 
-    def test_whileloop_forloop_interop(self, monkeypatch, capture_mode):
+    def test_whileloop_forloop_interop(self):
         """Test for-loop co-existing with while loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f1():
             acc = 0
             while acc < 5:
@@ -1519,9 +901,8 @@ class TestWhileLoops:
 
         assert f1() == 0 + 1 + sum([1, 2, 3])
 
-    def test_whileloop_cond_interop(self, monkeypatch):
+    def test_whileloop_cond_interop(self):
         """Test for-loop co-existing with while loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         @qjit(autograph=True)
         def f1():
@@ -1535,9 +916,8 @@ class TestWhileLoops:
 
         assert f1() == sum([1, 1, 2, 2])
 
-    def test_whileloop_exception(self, monkeypatch, capture_mode):
+    def test_whileloop_exception(self):
         """Test for-loop error if strict-conversion is enabled."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         def f1():
             acc = 0
@@ -1546,11 +926,10 @@ class TestWhileLoops:
             return acc
 
         with pytest.raises(RuntimeError):
-            qjit(autograph=True, capture=capture_mode)(f1)()
+            qjit(autograph=True)(f1)()
 
-    def test_uninitialized_variables(self, monkeypatch, capture_mode):
+    def test_uninitialized_variables(self):
         """Verify errors for (potentially) uninitialized loop variables."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         def f(pred: bool):
             while pred:
@@ -1558,16 +937,13 @@ class TestWhileLoops:
 
             return x
 
-        err_type = qp.exceptions.AutoGraphError if capture_mode else AutoGraphError
+        qjitted = qjit(autograph=True)(f)
 
-        qjitted = qjit(autograph=True, capture=capture_mode)(f)
-
-        with pytest.raises(err_type, match="'x' is potentially uninitialized"):
+        with pytest.raises(AutoGraphError, match="'x' is potentially uninitialized"):
             qjitted(True)
 
-    def test_init_with_invalid_jax_type(self, monkeypatch, capture_mode):
+    def test_init_with_invalid_jax_type(self):
         """Test loop carried values initialized with an invalid JAX type."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         def f(pred: bool):
             x = ""
@@ -1577,142 +953,10 @@ class TestWhileLoops:
 
             return x
 
-        err_type = qp.exceptions.AutoGraphError if capture_mode else AutoGraphError
+        qjitted = qjit(autograph=True)(f)
 
-        qjitted = qjit(autograph=True, capture=capture_mode)(f)
-
-        with pytest.raises(err_type, match="'x' was initialized with type <class 'str'>"):
+        with pytest.raises(AutoGraphError, match="'x' was initialized with type <class 'str'>"):
             qjitted(True)
-
-    @pytest.mark.old_frontend
-    def test_init_with_mismatched_type(self, monkeypatch):
-        """Test loop carried values initialized with a mismatched type compared to the values used
-        inside the loop."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
-
-        def f(pred: bool):
-            x = 0.0
-
-            while pred:
-                x = 3
-                pred = False
-
-            return x
-
-        err_type = qp.exceptions.AutoGraphError if qp.capture.enabled() else AutoGraphError
-
-        with pytest.raises(err_type, match="'x' was initialized with the wrong type"):
-            qjit(autograph=True, capture=False)(f)(True)
-
-
-@pytest.mark.old_frontend
-@pytest.mark.parametrize(
-    "execution_context", (lambda fn: fn, qp.qnode(qp.device("lightning.qubit", wires=1)))
-)
-class TestFallback:
-    """Test that Python fallbacks still produce correct results."""
-
-    def test_postbinding_errors_for(self, execution_context):
-        """Test that errors are handled correctly if they trigger after the JAX primitive binding
-        step (e.g. during result verification), and that no errors occur after the AG tracing step
-        (e.g. during lowering) because of malformed primitives in the JAXPR.
-        This test ensures the primitive identification and removal works correctly on fallback. In
-        this case, the loop primitive should be removed since the exception happens after binding.
-        """
-
-        @execution_context
-        def f():
-            arr = jnp.array([1, 2])
-            for _ in range(2):
-                # fails result verification, will trigger fallback
-                # would raise an error during lowering if left in the JAXPR
-                arr = jnp.kron(arr, arr)
-            return arr
-
-        with pytest.warns(
-            UserWarning, match="Tracing of an AutoGraph converted for loop failed with an exception"
-        ):
-            f_jit = qjit(autograph=True, capture=False)(f)
-
-        arr = jnp.array([1, 2])
-        expected = jnp.kron(*([jnp.kron(arr, arr)] * 2))
-        assert np.allclose(f_jit(), expected)
-
-    def test_prebinding_errors_for(self, execution_context):
-        """Test that errors are handled correctly if they trigger before the JAX primitive binding
-        step (e.g. during argument verification).
-        This test ensures the primitive identification and removal works correctly on fallback. In
-        this case no primitive should be removed since the exception happens before binding.
-        """
-
-        @execution_context
-        def f():
-            string = "hi"
-            arr = jnp.array([1, 2])
-            for _ in range(2):
-                arr = arr + 3
-            for i in range(1, 4):
-                string = string * i  # fails return type verification, triggers fallback
-            return arr, len(string)
-
-        with pytest.warns(
-            UserWarning, match="Tracing of an AutoGraph converted for loop failed with an exception"
-        ):
-            f_jit = qjit(autograph=True, capture=False)(f)
-
-        results = f_jit()
-        assert np.allclose(results[0], [7, 8])
-        assert results[1] == (2) * 1 * 2 * 3  # i = range(1, 4)
-
-    def test_postbinding_errors_while(self, execution_context):
-        """Test that errors are handled correctly if they trigger after the JAX primitive binding
-        step (e.g. during result verification), and that no errors occur after the AG tracing step
-        (e.g. during lowering) because of malformed primitives in the JAXPR.
-        This test ensures the primitive identification and removal works correctly on fallback. In
-        this case, the loop primitive should be removed since the exception happens after binding.
-        """
-
-        @qjit(autograph=True, capture=False)
-        @execution_context
-        def f():
-            arr = jnp.array([1, 2])
-            while len(arr) < 16:
-                # fails result verification, will trigger fallback
-                # would raise an error during lowering if left in the JAXPR
-                arr = jnp.kron(arr, arr)
-            return arr
-
-        arr = jnp.array([1, 2])
-        result = f()
-        expected = jnp.kron(*([jnp.kron(arr, arr)] * 2))
-        assert np.allclose(result, expected)
-
-    def test_prebinding_errors_while(self, execution_context):
-        """Test that errors are handled correctly if they trigger before the JAX primitive binding
-        step (e.g. during argument verification).
-        This test ensures the primitive identification and removal works correctly on fallback. In
-        this case no primitive should be removed since the exception happens before binding.
-        """
-
-        @qjit(autograph=True, capture=False)
-        @execution_context
-        def f():
-            string = "hi"
-            arr = jnp.array([1, 2])
-            i = 1
-
-            while arr[0] < 7:
-                arr = arr + 3
-
-            while len(string) < 12:
-                string = string * i  # fails return type verification, triggers fallback
-                i += 1
-
-            return arr, len(string)
-
-        results = f()
-        assert np.allclose(results[0], [7, 8])
-        assert results[1] == (2) * 1 * 2 * 3  # i = range(1, 4)
 
 
 class TestLogicalOps:
@@ -1770,54 +1014,16 @@ class TestLogicalOps:
         assert_allclose(qjit(autograph=True)(f_or)(a, b), jnp.logical_or(a, b))
         assert_allclose(qjit(autograph=True)(f_not)(a), jnp.logical_not(a))
 
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("s,d", [(True, True), (True, False), (False, True), (False, False)])
-    def test_logical_mixture_static_dynamic_default(self, s, d):
-        """Test the useage of a mixture of static(s) and dynamic(d) variables."""
-
-        # Here we either return bool or the dynamic object
-        assert qjit(autograph=True, capture=False)(lambda d: s and d)(d) == (s and d)
-        assert qjit(autograph=True, capture=False)(lambda d: s or d)(d) == (s or d)
-
-        # Here we perform boolean conversion of a tracer object
-        assert qjit(autograph=True, capture=False)(lambda d: not d)(d) == (not d)
-        assert qjit(autograph=True, capture=False)(lambda: not s)() == (not s)
-
-        # Cases where `d` is 1-st argument are going to fail
-        with pytest.raises(TracerBoolConversionError):
-            assert qjit(autograph=True, capture=False)(lambda d: d and s)(d) == (d and s)
-        with pytest.raises(TracerBoolConversionError):
-            assert qjit(autograph=True, capture=False)(lambda d: d or s)(d) == (d or s)
-
 
 class TestMixed:
     """Test a mix of supported autograph conversions and Catalyst control flow."""
 
-    @pytest.mark.old_frontend
-    def test_force_python_fallbacks(self):
-        """Test fallback modes of control-flow primitives."""
-
-        with pytest.warns(UserWarning):
-
-            @qjit(autograph=True, capture=False)
-            def f1():
-                acc = 0
-                while acc < 5:
-                    acc = Failing(acc, "while").val + 1
-                    for x in [1, 2, 3]:
-                        acc += Failing(x, "for").val
-                return acc
-
-            assert f1() == 0 + 1 + sum([1, 2, 3])
-
-    def test_no_python_loops(self, capture_mode):
+    def test_no_python_loops(self):
         """Test AutoGraph behaviour on function with Catalyst loops."""
 
-        loop_fn = qp.for_loop if capture_mode else for_loop
-
-        @qjit(autograph=True, capture=capture_mode)
+        @qjit(autograph=True)
         def f():
-            @loop_fn(0, 3, 1)
+            @qp.for_loop(0, 3, 1)
             def loop(i, acc):
                 return acc + i
 
@@ -1825,9 +1031,8 @@ class TestMixed:
 
         assert f() == 3
 
-    def test_cond_if_for_loop_for(self, monkeypatch):
+    def test_cond_if_for_loop_for(self):
         """Test Python conditionals and loops together with their Catalyst counterparts."""
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         # pylint: disable=cell-var-from-loop
 
@@ -1863,10 +1068,8 @@ class TestMixed:
         assert f(2) == 18
         assert f(3) == 0
 
-    def test_cond_or(self, monkeypatch):
+    def test_cond_or(self):
         """Test Python conditionals in conjunction with and-or statements"""
-
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         @qjit(autograph=True)
         def f(x):
@@ -1880,10 +1083,8 @@ class TestMixed:
         assert f(1) == 1
         assert f(0.5) == 0
 
-    def test_while_and(self, monkeypatch):
+    def test_while_and(self):
         """Test Python while-loops in conjunction with and-or statements"""
-
-        monkeypatch.setattr("catalyst.autograph_strict_conversion", True)
 
         @qjit(autograph=True)
         def f(param):
@@ -1941,27 +1142,8 @@ class TestDisableAutograph:
         assert g() == 36.4
 
 
-def dummy_func(x):
-    """Simple function with if statements for testing the 'auto_include' option of @qjit.
-    The parent 'catalyst' module is excluded for autograph conversion by default, hence
-    adding this module explicitly to the inclusion list will override that restriction"""
-
-    with Patcher((catalyst, "compile_without_static_conditionals", False)):
-        if x > 5:
-            y = x**2
-        else:
-            y = x**3
-    return y
-
-
 class TestAutographInclude:
     """Test include modules to autograph conversion"""
-
-    def test_dummy_func(self):
-        """Test dummy function branches."""
-
-        assert dummy_func(6) == 36
-        assert dummy_func(4) == 64
 
     @pytest.mark.usefixtures("disable_capture")
     def test_error_if_capture_and_autograph_include(self):
@@ -1972,41 +1154,19 @@ class TestAutographInclude:
             @qjit(
                 autograph=True,
                 autograph_include=["catalyst.utils.dummy"],
-                capture=True,
                 collect_decomp_rules=False,
             )
             def included(x: float, n: int):
                 for _ in range(n):
-                    x = x + dummy_func(6)
+                    x = x + 36
                 return x
-
-    @pytest.mark.old_frontend
-    def test_autograph_included_module(self):
-        """Test autograph included module."""
-
-        @qjit(autograph=True, capture=False)
-        def excluded_by_default(x: float, n: int):
-            for _ in range(n):
-                x = x + dummy_func(6)
-            return x
-
-        @qjit(autograph=True, autograph_include=["catalyst.utils.dummy"], capture=False)
-        def included(x: float, n: int):
-            for _ in range(n):
-                x = x + dummy_func(6)
-            return x
-
-        result_excluded_by_default = excluded_by_default(0.4, 6)
-        assert result_excluded_by_default == 216.4 and result_excluded_by_default == included(
-            0.4, 6
-        )
 
     def test_invalid_autograph_include_with_no_autograph(self):
         """Test including modules when autograph is disabled as invalid input."""
 
         def fn(x: float, n: int):
             for _ in range(n):
-                x = x + dummy_func(6)
+                x = x + 36
             return x
 
         with pytest.raises(
@@ -2218,25 +1378,6 @@ class TestDecorators:
             return i + 1
 
         assert qjit(loop, autograph=True)(0) == n
-
-    @pytest.mark.old_frontend
-    def test_prod(self):
-        """Test that AutoGraph doesn't fail in the presence of the qp.prod operator within
-        functional wrappers."""
-
-        @qp.prod
-        def template(b: bool):
-            if b:
-                qp.H(0)
-                qp.X(0)
-
-        @qjit(autograph=True, target="jaxpr", capture=False)
-        @qp.qnode(qp.device("null.qubit", wires=0))
-        def circuit():
-            qp.adjoint(template)(True)
-            return qp.state()
-
-        assert circuit.jaxpr is not None
 
 
 class TestJaxIndexOperatorUpdate:
@@ -2508,78 +1649,6 @@ class TestJaxIndexOperatorUpdate:
         result, expected = workflow(jnp.array([5, 4, 3, 2, 1]))
         assert jnp.allclose(result, jnp.array([10, 4, 6, 2, 2]))
         assert jnp.allclose(result, expected)
-
-    @pytest.mark.old_frontend
-    def test_iterating_lists_inside_a_loop(self):
-        """Test support for iterating lists inside a loop."""
-
-        def updateList(x):
-            return [x[0] + 1, x[1] + 2]
-
-        @qjit(autograph=True, capture=False)
-        def fn(x):
-            # pylint: disable=unused-variable
-            for i in range(4):
-                x = updateList(x)
-            return x
-
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "error", "Tracing of an AutoGraph converted for loop failed with an exception"
-            )
-            try:
-                assert jnp.allclose(jnp.array(fn([1, 2])), jnp.array([5, 10]))
-            # pylint: disable=bare-except
-            except:
-                assert False, "This warning should not show up again"
-
-    @pytest.mark.old_frontend
-    def test_iterating_tuples_inside_a_loop(self):
-        """Test support for iterating tuples inside a loop."""
-
-        def updateTuple(x):
-            return (x[0] + 1, x[1] + 2)
-
-        @qjit(autograph=True, capture=False)
-        def fn(x):
-            # pylint: disable=unused-variable
-            for i in range(4):
-                x = updateTuple(x)
-            return x
-
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "error", "Tracing of an AutoGraph converted for loop failed with an exception"
-            )
-            try:
-                assert jnp.allclose(jnp.array(fn([1, 2])), jnp.array([5, 10]))
-            # pylint: disable=bare-except
-            except:
-                assert False, "This warning should not show up again"
-
-    @pytest.mark.old_frontend
-    def test_iterating_dictionaries_inside_a_loop(self):
-        """Test support for iterating dictionaries inside a loop."""
-
-        def updateDict(x):
-            return {0: x[0] + 1, 1: x[1] + 2}
-
-        @qjit(autograph=True, capture=False)
-        def fn(x):
-            # pylint: disable=unused-variable
-            for i in range(4):
-                x = updateDict(x)
-            return x
-
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "error", "Tracing of an AutoGraph converted for loop failed with an exception"
-            )
-            try:
-                assert jnp.allclose(jnp.array(list(fn({0: 1, 1: 2}).values())), jnp.array([5, 10]))
-            # pylint: disable=bare-except
-            except:
-                assert False, "This warning should not show up again"
 
     def test_unsupported_iterating_sets_inside_a_loop(self):
         """Test unsupported case for iterating sets inside a loop.

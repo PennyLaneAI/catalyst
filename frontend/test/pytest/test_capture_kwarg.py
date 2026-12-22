@@ -62,6 +62,52 @@ class TestCaptureKwarg:
                 return x * 2
 
 
+class TestAutographCaptureMode:
+    """AutoGraph requires the capture frontend, including global mode selection."""
+
+    @pytest.mark.parametrize("global_capture", [False, True])
+    @pytest.mark.parametrize("annotated", [False, True])
+    def test_legacy_autograph_rejected(self, global_capture, annotated):
+        """Reject legacy AutoGraph before conversion or AOT compilation and restore state."""
+
+        def function(value):
+            raise AssertionError("The rejected function must not be traced")
+
+        if annotated:
+            function.__annotations__ = {"value": float}
+
+        with ensure_capture_mode(global_capture):
+            with pytest.raises(ValueError, match="autograph=True requires capture=True"):
+                qjit(function, autograph=True, capture=False)
+            assert qp.capture.enabled() is global_capture
+
+    def test_global_legacy_autograph_rejected(self):
+        """A global setting selecting legacy tracing has the same error as capture=False."""
+        with ensure_capture_mode(False):
+            with pytest.raises(ValueError, match="autograph=True requires capture=True"):
+
+                @qjit(autograph=True, capture="global")
+                def function(value):
+                    return value * 2
+
+            assert not qp.capture.enabled()
+
+    @pytest.mark.parametrize("capture", [True, "global"])
+    def test_capture_autograph(self, capture):
+        """Explicit and global capture still compile dynamic Python control flow."""
+        with ensure_capture_mode(capture == "global"):
+
+            @qjit(autograph=True, capture=capture, collect_decomp_rules=False)
+            def function(value):
+                if value > 0:
+                    return value * 2
+                return -value
+
+            assert function(3) == 6
+            assert function(-3) == 3
+            assert qp.capture.enabled() is (capture == "global")
+
+
 class TestEnsureCaptureMode:
     """Test suite for the ensure_capture_mode context manager (Scope Enforcement pattern)."""
 
