@@ -51,6 +51,7 @@ from test_operators import (
 from catalyst import QJIT, CompileOptions, qjit
 from catalyst.decomposition.capture_session import OpDecompRequest, RuleIdentity
 from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_specialization import OpSpecialization
 from catalyst.decomposition.rule_arguments import RuleTraceInputs
 from catalyst.decomposition.rule_capture import _convert_decomp_target_spec
 from catalyst.decomposition.rule_discovery import walk_reachable_decomp_rule_sets
@@ -64,10 +65,6 @@ from catalyst.jax_tracer import lower_jaxpr_to_mlir
 from catalyst.utils.exceptions import CompileError
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
-
-# MLIR prints the quotes inside a string attribute as `\22`.
-ZEROED = "{ctrl_work_wire_type = \\22zeroed\\22}"
-BORROWED = "{ctrl_work_wire_type = \\22borrowed\\22}"
 
 
 def test_repeated_gate_captures_only_plain_variant(mocker):
@@ -125,8 +122,18 @@ def test_ambient_modifier_states_are_captured_independently(mocker):
         mlir = str(circuit.mlir_module)
 
     assert spy.call_count == 2
-    assert mlir.count('target_gate = "2C(RepeatedGate){}{wires:1}{}"') == 1
-    assert mlir.count('target_gate = "2C(Adjoint(RepeatedGate)){}{wires:1}{}"') == 1
+    assert (
+        mlir.count(
+            'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], ctrls = 2>'
+        )
+        == 1
+    )
+    assert (
+        mlir.count(
+            'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], adjoint, ctrls = 2>'
+        )
+        == 1
+    )
 
 
 def test_region_adjoint_composition():
@@ -151,8 +158,16 @@ def test_region_adjoint_composition():
 
         mlir = str(circuit.mlir_module)
 
-    assert mlir.count('target_gate = "Adjoint(RepeatedGate){}{wires:1}{}"') == 1
-    assert mlir.count('target_gate = "RepeatedGate{}{wires:1}{}"') == 1
+    assert (
+        mlir.count(
+            'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], adjoint>'
+        )
+        == 1
+    )
+    assert (
+        mlir.count('target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1]>')
+        == 1
+    )
 
 
 def test_region_control_and_adjoint_orders():
@@ -186,7 +201,7 @@ def test_region_control_and_adjoint_orders():
         control_adjoint_mlir = str(control_adjoint.mlir_module)
         adjoint_control_mlir = str(adjoint_control.mlir_module)
 
-    target = 'target_gate = "1C(Adjoint(RepeatedGate)){}{wires:1}{}"'
+    target = 'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], adjoint, ctrls = 1>'
     assert control_adjoint_mlir.count(target) == 1
     assert adjoint_control_mlir.count(target) == 1
 
@@ -212,7 +227,12 @@ def test_nested_region_controls_add():
 
         mlir = str(circuit.mlir_module)
 
-    assert mlir.count('target_gate = "3C(RepeatedGate){}{wires:1}{}"') == 1
+    assert (
+        mlir.count(
+            'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], ctrls = 3>'
+        )
+        == 1
+    )
 
 
 def test_operator_and_ambient_modifiers_compose():
@@ -240,8 +260,16 @@ def test_operator_and_ambient_modifiers_compose():
 
         mlir = str(circuit.mlir_module)
 
-    assert mlir.count('target_gate = "RepeatedGate{}{wires:1}{}"') == 1
-    assert mlir.count('target_gate = "3C(RepeatedGate){}{wires:1}{}"') == 1
+    assert (
+        mlir.count('target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1]>')
+        == 1
+    )
+    assert (
+        mlir.count(
+            'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], ctrls = 3>'
+        )
+        == 1
+    )
 
 
 def test_adjoint_context_propagates_to_descendants():
@@ -270,10 +298,16 @@ def test_adjoint_context_propagates_to_descendants():
 
         mlir = str(circuit.mlir_module)
 
-    assert 'target_gate = "Adjoint(ContextRoot){}{wires:1}{}"' in mlir
-    assert 'target_gate = "Adjoint(ContextLeaf){}{wires:1}{}"' in mlir
-    assert 'target_gate = "ContextRoot{}{wires:1}{}"' not in mlir
-    assert 'target_gate = "ContextLeaf{}{wires:1}{}"' not in mlir
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextRoot", wires = [wires: 1], adjoint>'
+        in mlir
+    )
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextLeaf", wires = [wires: 1], adjoint>'
+        in mlir
+    )
+    assert 'target_gate = #quantum.op_specialization<"ContextRoot", wires = [wires: 1]>' not in mlir
+    assert 'target_gate = #quantum.op_specialization<"ContextLeaf", wires = [wires: 1]>' not in mlir
 
 
 def test_precompilation_preserves_traversal(mocker):
@@ -421,7 +455,7 @@ def convert_rules(use_capture):
                 kwarg_names=["wires"],
                 wire_lens={"wires": 1},
             ),
-            target_id=SerializedGraphOpID("RepeatedGate{}{wires:1}{}"),
+            target=OpSpecialization("RepeatedGate", wires=(("wires", 1),)),
             modifier_context=ModifierState(),
             reject_noninvertible=reject_noninvertible,
         )
@@ -524,14 +558,26 @@ def test_distributed_control_context_reopens_descendants():
 
         mlir = str(circuit.mlir_module)
 
-    assert 'target_gate = "2C(ContextRoot){}{wires:1}{}"' in mlir
-    assert 'target_gate = "2C(Adjoint(ContextRoot)){}{wires:1}{}"' not in mlir
-    assert 'target_gate = "2C(ContextLeaf){}{wires:1}{}"' in mlir
-    assert 'target_gate = "2C(Adjoint(ContextLeaf)){}{wires:1}{}"' not in mlir
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextRoot", wires = [wires: 1], ctrls = 2>'
+        in mlir
+    )
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextRoot", wires = [wires: 1], adjoint, ctrls = 2>'
+        not in mlir
+    )
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextLeaf", wires = [wires: 1], ctrls = 2>'
+        in mlir
+    )
+    assert (
+        'target_gate = #quantum.op_specialization<"ContextLeaf", wires = [wires: 1], adjoint, ctrls = 2>'
+        not in mlir
+    )
 
 
 def test_registered_symbolic_resources_keep_their_own_modifiers():
-    """Direct symbolic resources use their actual GraphOpID instead of the parent's context."""
+    """Direct symbolic resources use their own specialization instead of the parent's context."""
 
     controlled_leaf = qp.ctrl(SymbolicLeaf(Wire[1]), control=Wire[2])
 
@@ -549,7 +595,7 @@ def test_registered_symbolic_resources_keep_their_own_modifiers():
         request = OpDecompRequest.from_operation(SymbolicRoot(Wire[1]))
         target_specs = walk_reachable_decomp_rule_sets([(request, {ModifierState(False, 1)})])
 
-    targets = {target_spec.target_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "2C(SymbolicLeaf){}{wires:1}{}" in targets
     assert "2C(Adjoint(SymbolicLeaf)){}{wires:1}{}" not in targets
 
@@ -568,7 +614,7 @@ def test_modifier_changing_identity_cycle_is_closed():
         request = OpDecompRequest.from_operation(CyclicGate(Wire[1]))
         target_specs = walk_reachable_decomp_rule_sets([(request, {ModifierState()})])
 
-    targets = {target_spec.target_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert targets == {
         "CyclicGate{}{wires:1}{}",
         "1C(CyclicGate){}{wires:1}{}",
@@ -596,7 +642,7 @@ def test_indirect_control_cycle_uses_same_ancestor_count():
         )
         target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-    targets = {target_spec.target_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "1C(IndirectCycleGate){}{wires:1}{}" in targets
     assert "CycleBridge{}{wires:1}{}" in targets
     assert "2C(IndirectCycleGate){}{wires:1}{}" not in targets
@@ -645,7 +691,7 @@ class TestControlWorkWireCycles:
             )
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {self._borrowed_ctrl_id("WorkWireCycleGate", 1, 1)}
 
     def test_indirect_work_wire_cycle_uses_same_ancestor_counts(self):
@@ -693,7 +739,7 @@ class TestControlWorkWireCycles:
             )
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {
             self._borrowed_ctrl_id("WorkWireRoot", 1, 1),
             self._borrowed_ctrl_id("WorkWireBridge", 2, 2),
@@ -725,7 +771,7 @@ class TestControlWorkWireCycles:
             request = OpDecompRequest.from_operation(TradeGate(Wire[1]), ModifierState(False, 2, 1))
             target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-        targets = {target_spec.target_id for target_spec in target_specs}
+        targets = {target_spec.target.serialize() for target_spec in target_specs}
         assert targets == {
             self._borrowed_ctrl_id("TradeGate", 2, 1),
             self._borrowed_ctrl_id("TradeGate", 1, 2),
@@ -749,7 +795,7 @@ def test_same_base_modifier_transition_reopens_closure():
         request = OpDecompRequest.from_operation(TransitionGate(Wire[1]), ModifierState(True))
         target_specs = walk_reachable_decomp_rule_sets([(request, {request.modifier_state})])
 
-    targets = {target_spec.target_id for target_spec in target_specs}
+    targets = {target_spec.target.serialize() for target_spec in target_specs}
     assert "Adjoint(TransitionGate){}{wires:1}{}" in targets
     assert "TransitionGate{}{wires:1}{}" in targets
 
@@ -769,7 +815,7 @@ def test_request_composes_ambient_work_wires(ambient, expected):
     op = qp.ctrl(RepeatedGate(Wire[1]), Wire[1], work_wires=Wire[1], work_wire_type="zeroed")
     request = OpDecompRequest.from_operation(op, ambient)
 
-    assert request.base_id == "RepeatedGate{}{wires:1}{}"
+    assert request.base.serialize() == "RepeatedGate{}{wires:1}{}"
     assert request.modifier_state == expected
 
 
@@ -789,12 +835,16 @@ def test_operator_work_wires_reach_captured_rules():
 
     mlir = circuit.mlir
 
-    assert f'target_gate = "3C(PauliZ){{}}{{ctrl_work_wires:1,wires:1}}{ZEROED}"' in mlir
-    assert 'target_gate = "3C(PauliZ){}{wires:1}{}"' not in mlir
+    pauli_z = 'target_gate = #quantum.op_specialization<"PauliZ", wires = [wires: 1], ctrls = 3'
+    assert f"{pauli_z}, zeroed_work_wires = 1>" in mlir
+    assert f"{pauli_z}>" not in mlir
 
-    mcx_id = "MultiControlledX{control_values:[tensor<3xi1>]}{wires:4,work_wires:%d}"
-    assert mcx_id % 1 + "{work_wire_type = \\22zeroed\\22}" in mlir
-    assert mcx_id % 0 not in mlir
+    mcx = (
+        '#quantum.op_specialization<"MultiControlledX", params = [control_values: tensor<3xi1>], '
+        "wires = [wires: 4, work_wires: %d]"
+    )
+    assert mcx % 1 + ', static = {work_wire_type = "zeroed"}>' in mlir
+    assert mcx % 0 not in mlir
 
 
 def test_work_wire_variants_are_captured_independently():
@@ -823,10 +873,12 @@ def test_work_wire_variants_are_captured_independently():
     empty_rule_definitions = "\n".join(
         line for line in mlir.splitlines() if 'frontend_name = "empty_rule"' in line
     )
-    work_wire_id = "2C(RepeatedGate){}{ctrl_work_wires:1,wires:1}"
-    assert empty_rule_definitions.count('target_gate = "2C(RepeatedGate){}{wires:1}{}"') == 1
-    assert empty_rule_definitions.count(f'target_gate = "{work_wire_id}{BORROWED}"') == 1
-    assert empty_rule_definitions.count(f'target_gate = "{work_wire_id}{ZEROED}"') == 1
+    target = (
+        'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1], ctrls = 2'
+    )
+    assert empty_rule_definitions.count(f"{target}>") == 1
+    assert empty_rule_definitions.count(f"{target}, borrowed_work_wires = 1>") == 1
+    assert empty_rule_definitions.count(f"{target}, zeroed_work_wires = 1>") == 1
 
 
 def test_region_work_wires_are_ambient():
@@ -854,9 +906,10 @@ def test_region_work_wires_are_ambient():
 
         mlir = str(circuit.mlir_module)
 
-    assert f'target_gate = "2C(RepeatedGate){{}}{{ctrl_work_wires:1,wires:1}}{BORROWED}"' in mlir
-    assert f'target_gate = "3C(RepeatedGate){{}}{{ctrl_work_wires:2,wires:1}}{BORROWED}"' in mlir
-    assert 'target_gate = "2C(RepeatedGate){}{wires:1}{}"' not in mlir
+    target = 'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1]'
+    assert f"{target}, ctrls = 2, borrowed_work_wires = 1>" in mlir
+    assert f"{target}, ctrls = 3, borrowed_work_wires = 2>" in mlir
+    assert f"{target}, ctrls = 2>" not in mlir
 
 
 def test_distributed_control_carries_work_wires():
@@ -883,20 +936,21 @@ def test_distributed_control_carries_work_wires():
 
         mlir = str(circuit.mlir_module)
 
-    root_id = f"2C(ContextRoot){{}}{{ctrl_work_wires:1,wires:1}}{ZEROED}"
-    leaf_id = f"2C(ContextLeaf){{}}{{ctrl_work_wires:1,wires:1}}{ZEROED}"
+    modifiers = "wires = [wires: 1], ctrls = 2, zeroed_work_wires = 1>"
+    root = f'#quantum.op_specialization<"ContextRoot", {modifiers}'
+    leaf = f'#quantum.op_specialization<"ContextLeaf", {modifiers}'
     (root_rule_line,) = [
         line
         for line in mlir.splitlines()
-        if f'target_gate = "{root_id}"' in line and 'frontend_name = "root_rule"' in line
+        if f"target_gate = {root}" in line and 'frontend_name = "root_rule"' in line
     ]
 
     assert (
         "(%arg0: !qref.reg<?>, %arg1: tensor<2xi64>, %arg2: tensor<2xi64>, "
         "%arg3: tensor<2xi1>)" in root_rule_line
     )
-    assert f'"{leaf_id}" = 1' in root_rule_line
-    assert f'target_gate = "{leaf_id}"' in mlir
+    assert f"[{leaf}, 1]" in root_rule_line
+    assert f"target_gate = {leaf}" in mlir
 
 
 @pytest.mark.parametrize("work_wire_type", ["zeroed", "borrowed"])
@@ -942,7 +996,7 @@ def test_registered_callable_captures_work_wire_operands(work_wire_type):
         eqn
         for eqn in find_eqns(kernel_jaxpr, decomp_definition_p)
         if eqn.params["frontend_name"] == "callable_ctrl_rule"
-        and eqn.params["target_gate"] == target_id
+        and eqn.params["target_gate"].serialize() == target_id
     ]
     (control,) = find_eqns(rule.params["func_jaxpr"], ctrl_transform_prim)
     assert "work_wires" not in control.params
@@ -1023,7 +1077,7 @@ def test_rule_uses_size_agnostic_qreg():
         mlir = str(circuit.mlir_module)
 
     assert "!qref.reg<?>" in mlir
-    assert 'target_gate = "RepeatedGate{}{wires:1}{}"' in mlir
+    assert 'target_gate = #quantum.op_specialization<"RepeatedGate", wires = [wires: 1]>' in mlir
 
 
 @pytest.mark.parametrize("estimate_decomps", [False, True])
@@ -1094,7 +1148,7 @@ def test_estimate_decomps_reuses_declaration_cache():
             decomp_definition_p.bind(
                 pyfun=rule,
                 func_jaxpr=signature,
-                target_gate="RepeatedGate{}{wires:1}{}",
+                target_gate=OpSpecialization("RepeatedGate", wires=(("wires", 1),)),
                 resources=(),
                 frontend_name="rule",
                 estimate_decomps=estimate_decomps,
@@ -1148,10 +1202,14 @@ def test_estimate_decomps_preserves_signatures_and_resources(mocker, adjoint, co
         definitions = qjit(circuit, target="mlir")
         declarations = QJIT(circuit, CompileOptions(target="mlir", estimate_decomps=True))
 
-    target_names = {
-        ModifierState(adjoint=adjoint, control_count=2 if controlled else 0).wrap_name(name)
-        for name in ("ParameterizedGate", "RepeatedGate")
-    }
+    def is_target(specialization):
+        """Whether a rule targets either gate under this test's modifiers, with any work wires."""
+        name = specialization.removeprefix("#quantum.op_specialization<").partition(",")[0]
+        return (
+            name in ('"ParameterizedGate"', '"RepeatedGate"')
+            and (", adjoint" in specialization) == adjoint
+            and (", ctrls = 2" in specialization) == controlled
+        )
 
     def signatures(compiled):
         return sorted(
@@ -1167,7 +1225,7 @@ def test_estimate_decomps_preserves_signatures_and_resources(mocker, adjoint, co
             )
             for op in _rule_funcops(compiled)
             if ir.StringAttr(op.attributes["frontend_name"]).value in {"root_rule", "leaf_rule"}
-            and ir.StringAttr(op.attributes["target_gate"]).value.partition("{")[0] in target_names
+            and is_target(str(op.attributes["target_gate"]))
         )
 
     assert len(signatures(declarations)) == 2
@@ -1214,7 +1272,9 @@ def test_estimate_decomps_does_not_trace_implementations(mocker):
         for op in rules
         if ir.StringAttr(op.attributes["frontend_name"]).value == "unavailable_rule"
     )
-    assert '"RepeatedGate{}{wires:1}{}" = 3' in str(unavailable.attributes["resources"])
+    assert '[#quantum.op_specialization<"RepeatedGate", wires = [wires: 1]>, 3]' in str(
+        unavailable.attributes["resources"]
+    )
     assert all(len(op.regions[0].blocks) == 0 for op in rules)
 
 

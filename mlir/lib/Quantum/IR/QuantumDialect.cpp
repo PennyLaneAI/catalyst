@@ -76,10 +76,7 @@ void QuantumDialect::initialize() {
 #include "Quantum/IR/QuantumOpsTypes.cpp.inc"
         >();
 
-    addAttributes<
-#define GET_ATTRDEF_LIST
-#include "Quantum/IR/QuantumAttributes.cpp.inc"
-        >();
+    registerAttributes();
 
     addOperations<
 #define GET_OP_LIST
@@ -126,6 +123,3 @@ LogicalResult QuantumDialect::verifyOperationAttribute(Operation *op, NamedAttri
 
 #define GET_TYPEDEF_CLASSES
 #include "Quantum/IR/QuantumOpsTypes.cpp.inc"
-
-#define GET_ATTRDEF_CLASSES
-#include "Quantum/IR/QuantumAttributes.cpp.inc"

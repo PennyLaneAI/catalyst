@@ -14,7 +14,7 @@
 """Regression tests for the operand order of ``qref.operator`` and its decomposition rules.
 
 Operand order (the binding order set by PennyLane) is the only positional order. Argument names are
-identity only and are sorted only when printed into a GraphOpID. These tests use argument names
+identity only and are sorted only when printed into a graph op id. These tests use argument names
 whose declaration order differs from their sorted order.
 """
 
@@ -26,7 +26,11 @@ import pytest
 from operator2_dummy_gates import HybridOpArgs, hybrid_op_args_decomp
 from pennylane2.decomposition import add_decomps, local_decomps, register_resources
 
-from catalyst.decomposition import GraphOpID
+from catalyst.decomposition.op_specialization import (
+    OpSpecialization,
+    parse_dynamic_shape,
+    parse_wire_lens,
+)
 from catalyst.decomposition.rule_arguments import ordered_kwarg_names
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -54,7 +58,7 @@ add_decomps(ZetaAlphaOp, _zeta_alpha_rule)
 
 
 class XAOp(Operator):
-    """Wire args declared in non-alphabetical order, with a static arg (so the GraphOpID has a UID)."""
+    """Wire args declared in non-alphabetical order, with a static arg (so the specialization has a UID)."""
 
     wire_argnames = ("x_wires", "a_wires")
     static_argnames = ("label",)
@@ -94,7 +98,7 @@ add_decomps(MySemiAdder, _xor_into_rule)
 
 class MyTrotterVibronic(Operator):
     """TrotterVibronic-like: unsorted wire args of distinct lengths, plus a dynamic and a static
-    arg (so the GraphOpID carries a UID)."""
+    arg (so the specialization carries a UID)."""
 
     dynamic_argnames = ("time",)
     wire_argnames = ("electronic_wires", "vib_wires", "cache_wires")
@@ -157,20 +161,21 @@ def _lowered_maps(ir, op_name):
     return parse("param_map"), parse("qubit_map"), uid and int(uid.group(1))
 
 
-class TestGraphOpIDLayout:
-    """GraphOpID exposes the operand order, and prints a sorted identity."""
+class TestOpSpecializationLayout:
+    """Specializations keep the operand order, and print a sorted identity."""
 
     def test_dynamic_shape_in_operand_order(self):
         """``dynamic_shape`` follows declaration order, while the id string is sorted."""
-        gid = GraphOpID(ZetaAlphaOp(np.float64(0.1), np.float64(0.2), reg=[0, 1]))
-        assert list(gid.dynamic_shape) == ["zeta", "alpha"]
-        assert gid.getGraphOpId().startswith("ZetaAlphaOp{alpha:")
+        op = ZetaAlphaOp(np.float64(0.1), np.float64(0.2), reg=[0, 1])
+        assert list(parse_dynamic_shape(op)) == ["zeta", "alpha"]
+        assert [name for name, _ in OpSpecialization.from_operator(op).params] == ["zeta", "alpha"]
+        assert OpSpecialization.from_operator(op).serialize().startswith("ZetaAlphaOp{alpha:")
 
     def test_wire_lens_in_operand_order(self):
         """``wire_lens`` follows declaration order, while the id string is sorted."""
-        gid = GraphOpID(XAOp(x_wires=[0], a_wires=[1, 2]))
-        assert list(gid.wire_lens.items()) == [("x_wires", 1), ("a_wires", 2)]
-        assert "{a_wires:2,x_wires:1}" in gid.getGraphOpId()
+        op = XAOp(x_wires=[0], a_wires=[1, 2])
+        assert list(parse_wire_lens(op).items()) == [("x_wires", 1), ("a_wires", 2)]
+        assert "{a_wires:2,x_wires:1}" in OpSpecialization.from_operator(op).serialize()
 
     def test_ordered_kwarg_names_keeps_dynamic_shape_order(self):
         """Rule params are laid out in ``dynamic_shape`` (operand) order, not sorted."""
@@ -235,7 +240,7 @@ class TestExecution:
 
         ir = circuit.mlir
         op_uid = re.search(r'qref\.operator "XAOp".*?UID\((\d+)\)', ir, re.DOTALL)
-        rule_uid = re.search(r'target_gate = "XAOp[^"]*\[(\d+)\]"', ir)
+        rule_uid = re.search(r'target_gate = #quantum.op_specialization<"XAOp".*?uid = (\d+)', ir)
         if op_uid and rule_uid:  # the op may already be decomposed in the final IR
             assert op_uid.group(1) == rule_uid.group(1)
 
@@ -275,7 +280,9 @@ def test_unsorted_wire_args_with_static_arg_match_uid():
 
     mlir = circuit.mlir
     op_uid = re.search(r'qref\.operator "MyTrotterVibronic".*?UID\((\d+)\)', mlir, re.DOTALL)
-    rule_uid = re.search(r'target_gate = "MyTrotterVibronic[^"]*\[(\d+)\]"', mlir)
+    rule_uid = re.search(
+        r'target_gate = #quantum.op_specialization<"MyTrotterVibronic".*?uid = (\d+)', mlir
+    )
     assert op_uid.group(1) == rule_uid.group(1)
 
     # Each wire arg reaches the rule with its own qubits: 1 RZ x 3 steps, 2 H x 3, 4 X x 3.
@@ -305,9 +312,9 @@ _LAYOUT_CASES = {
 
 @pytest.mark.parametrize("op_name", list(_LAYOUT_CASES))
 def test_graph_op_id_metadata_matches_lowered_operands(op_name):
-    """GraphOpID builds its metadata from the Python operator, without seeing the operands. It must
-    list the arguments in the order of their lowered operands, with matching sizes, and hash the
-    same UID. The GraphOpID string itself stays sorted."""
+    """Specializations are built from the Python operator, without seeing the operands. Their
+    metadata must list the arguments in the order of their lowered operands, with matching sizes,
+    and hash the same UID. The graph op id itself stays sorted."""
     make_op = _LAYOUT_CASES[op_name]
 
     @qp.qjit(capture=True, target="mlir")
@@ -318,21 +325,24 @@ def test_graph_op_id_metadata_matches_lowered_operands(op_name):
 
     param_map, qubit_map, uid = _lowered_maps(circuit.mlir, op_name)
     with qp.capture.pause():
-        gid = GraphOpID(make_op())
+        op = make_op()
+        dynamic_shape = parse_dynamic_shape(op)
+        wire_lens = parse_wire_lens(op)
+        specialization = OpSpecialization.from_operator(op)
 
     # Walking the metadata in order visits the operands 0, 1, 2, ... exactly once.
-    assert sorted(gid.dynamic_shape) == sorted(param_map)
-    params = [i for name in gid.dynamic_shape for i in param_map[name]]
+    assert sorted(dynamic_shape) == sorted(param_map)
+    params = [i for name in dynamic_shape for i in param_map[name]]
     assert params == list(range(len(params)))
-    assert all(len(gid.dynamic_shape[name]) == len(param_map[name]) for name in param_map)
+    assert all(len(dynamic_shape[name]) == len(param_map[name]) for name in param_map)
 
-    assert sorted(gid.wire_lens) == sorted(qubit_map)
-    qubits = [i for name in gid.wire_lens for i in qubit_map[name]]
+    assert sorted(wire_lens) == sorted(qubit_map)
+    qubits = [i for name in wire_lens for i in qubit_map[name]]
     assert qubits == list(range(len(qubits)))
-    assert all(gid.wire_lens[name] == len(qubit_map[name]) for name in qubit_map)
+    assert all(wire_lens[name] == len(qubit_map[name]) for name in qubit_map)
 
     if uid is not None:
-        assert gid.getGraphOpId().endswith(f"[{uid}]")
+        assert specialization.uid == uid
 
 
 @pytest.mark.parametrize("modifier", ["plain", "adjoint", "controlled"])

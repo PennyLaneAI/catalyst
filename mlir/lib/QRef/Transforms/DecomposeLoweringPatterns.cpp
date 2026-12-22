@@ -18,7 +18,6 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/AllocatorBase.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -148,16 +147,18 @@ func::CallOp cloneAndCallRule(PatternRewriter &rewriter, func::FuncOp originalRu
 
 struct DecomposableOpPattern final : public OpInterfaceRewritePattern<DecomposableOp> {
   private:
-    const llvm::StringMap<func::FuncOp> &decompositionRegistry;
+    const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &decompositionRegistry;
     bool inlineRuleBody;
     const llvm::StringSet<llvm::MallocAllocator> &targetGateSet;
     SymbolTable &moduleSymbolTable;
     mutable llvm::DenseMap<func::FuncOp, func::FuncOp> rulesToClonedFuncs;
 
   public:
-    DecomposableOpPattern(MLIRContext *context, const llvm::StringMap<func::FuncOp> &registry,
-                          bool inlineRule, const llvm::StringSet<llvm::MallocAllocator> &gateSet,
-                          SymbolTable &symbolTable)
+    DecomposableOpPattern(
+        MLIRContext *context,
+        const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &registry,
+        bool inlineRule, const llvm::StringSet<llvm::MallocAllocator> &gateSet,
+        SymbolTable &symbolTable)
         : OpInterfaceRewritePattern<DecomposableOp>(context), decompositionRegistry(registry),
           inlineRuleBody(inlineRule), targetGateSet(gateSet), moduleSymbolTable(symbolTable) {};
 
@@ -185,33 +186,11 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
             return failure();
         }
 
-        // Find the corresponding decomposition rule for the op
-        // TODO: migration to use the DecomposableOp interface gateID for all decomp rules is not
-        // yet complete. Some rules' target_gate is already gateID, but some other gates' are still
-        // the simple gate class name.
-        // To maintain legacy compatibility, we fallback to the old pattern, where only the
-        // gate class name is used (i.e. without distinguishing different static data on the same
-        // gate class)
-        // When the migration is complete, all rules need to be identified through gate ID.
-        std::string gateID = op.getGraphOpId();
-        func::FuncOp rule;
-        auto it_gateID = decompositionRegistry.find(gateID);
-        if (it_gateID != decompositionRegistry.end()) {
-            // Found a rule with the wanted ID, highest priority rule, just use this one
-            rule = it_gateID->second;
-        } else if (!isModified) {
-            // Didn't find ID match, try matching gate name. Unmodified ops only: a modified op
-            // (`Adjoint(Op)`/`C(Op)`) must match its own rule by id and never fall back to a plain
-            // base-name rule (that would apply the unmodified decomposition to the modified op).
-            auto it_gateName = decompositionRegistry.find(gateName);
-            if (it_gateName != decompositionRegistry.end()) {
-                rule = it_gateName->second;
-            } else {
-                // Didn't find any rule
-                return failure();
-            }
-        } else {
-            // Modified op with no id-matched rule: do not fall back to the base-name rule.
+        // Find the decomposition rule for the op's specialization. A modified op
+        // (`Adjoint(Op)`/`C(Op)`) has its own specialization, so it never matches the rule of its
+        // base gate.
+        func::FuncOp rule = decompositionRegistry.lookup(op.getSpecialization());
+        if (!rule) {
             return failure();
         }
 
@@ -265,11 +244,11 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
     }
 };
 
-void populateDecomposeLoweringPatterns(RewritePatternSet &patterns,
-                                       const llvm::StringMap<func::FuncOp> &decompositionRegistry,
-                                       bool inlineRuleBody,
-                                       const llvm::StringSet<llvm::MallocAllocator> &targetGateSet,
-                                       SymbolTable &moduleSymbolTable) {
+void populateDecomposeLoweringPatterns(
+    RewritePatternSet &patterns,
+    const llvm::DenseMap<quantum::OpSpecializationAttr, func::FuncOp> &decompositionRegistry,
+    bool inlineRuleBody, const llvm::StringSet<llvm::MallocAllocator> &targetGateSet,
+    SymbolTable &moduleSymbolTable) {
     patterns.add<DecomposableOpPattern>(patterns.getContext(), decompositionRegistry,
                                         inlineRuleBody, targetGateSet, moduleSymbolTable);
 }

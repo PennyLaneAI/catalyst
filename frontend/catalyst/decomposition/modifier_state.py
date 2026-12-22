@@ -27,8 +27,6 @@ from pennylane2.ops.op_math.adjoint2 import Adjoint2
 from pennylane2.ops.op_math.controlled2 import ControlledOp2
 from pennylane2.typing import AbstractWires
 
-from catalyst.decomposition.type_utils import SerializedGraphOpID
-
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
 
 
@@ -112,22 +110,6 @@ class ModifierState:
             op_name = self._wrap_modifier_name(op_name, self._control_modifier(self.control_count))
         return op_name
 
-    def wrap_id(self, op_id: SerializedGraphOpID) -> SerializedGraphOpID:
-        """Wrap a graphOpId's name, preserving its parameter, wire, static-data and UID suffix."""
-        if not self.is_modified:
-            return op_id
-        assert "{" in op_id, f"Malformed op id for graph decomposition, got {op_id}"
-        split = op_id.find("{")
-        wrapped_id = SerializedGraphOpID(self.wrap_name(op_id[:split]) + op_id[split:])
-        if self.num_work_wires:
-            # Imported lazily because GraphOpID also uses ModifierState.
-            from catalyst.decomposition.graph_op_id import add_ctrl_work_wires_to_id
-
-            wrapped_id = add_ctrl_work_wires_to_id(
-                wrapped_id, self.num_work_wires, self.work_wire_type
-            )
-        return wrapped_id
-
     def wrap_callable(
         self, body: Callable, ctrl_wires=None, ctrl_values=None, work_wires=None
     ) -> Callable:
@@ -150,7 +132,7 @@ class ModifierState:
         return body
 
     # Canonical nesting order for op-level modifiers, listed OUTERMOST first. The compiler's
-    # ``wrapModifiers`` (mlir/lib/Quantum/IR/QuantumInterfaces.cpp) folds modifiers into a graphOpId
+    # ``wrapModifiers`` (mlir/lib/Quantum/IR/QuantumAttrDefs.cpp) folds modifiers into a graphOpId
     # in this exact order:
     # 1. control outermost
     # 2. adjoint innermost
@@ -158,9 +140,9 @@ class ModifierState:
     # never ``Adjoint(1C(Op))``. This is a canonicalization. So the two spellings denote the same
     # operator and MUST map to the same graph node, or the solver would treat them as distinct gates
     # to match a rule against the op.
-    # The parser (``parseOperator``) is a structural round-trip and does NOT re-order, so canonicity
-    # has to be guaranteed here at the producer. We add future modifiers to this tuple at their
-    # canonical depth.
+    # The frontend serializes its own specializations, and nothing re-orders the modifiers after
+    # that, so canonicity has to be guaranteed here at the producer. We add future modifiers to
+    # this tuple at their canonical depth.
     _MODIFIER_CANONICAL_ORDER: ClassVar[tuple[str, ...]] = ("C", "Adjoint")
 
     @classmethod
@@ -207,59 +189,6 @@ class ModifierState:
         return None
 
     @staticmethod
-    def name_unwrap_adjoint(op_name: str, op_id: SerializedGraphOpID) -> SerializedGraphOpID:
-        """Inverse of :meth:`wrap_id` with an adjoint state given the base ``op_name``.
-
-        Args:
-            op_name (str): the base operator's name
-            op_id (SerializedGraphOpID): the adjoint graphOpId to unwrap
-
-        Returns:
-            SerializedGraphOpID: the base operator's graphOpId
-
-        Raises:
-            ValueError: if ``op_id`` is not an adjoint id for ``op_name``
-        """
-        prefix = f"Adjoint({op_name})"
-        if not op_id.startswith(prefix):
-            raise ValueError(f"{op_id!r} is not an adjoint id for base op {op_name!r}")
-        return SerializedGraphOpID(op_name + op_id[len(prefix) :])
-
-    @staticmethod
-    def name_unwrap_control(
-        op_name: str, op_id: SerializedGraphOpID
-    ) -> tuple[SerializedGraphOpID, int]:
-        """Inverse of control name-wrapping given the base ``op_name``.
-
-        ``("RX", "2C(RX){...}")`` -> ``("RX{...}", 2)`` and
-        ``("RX", "1C(RX){...}")`` -> ``("RX{...}", 1)``.
-        Generic ``C(...)`` names do not specify a count and cannot be unwrapped into a state.
-
-        Args:
-            op_name (str): the base operator's name
-            op_id (SerializedGraphOpID): the controlled graphOpId to unwrap
-
-        Returns:
-            SerializedGraphOpID: the base operator's graphOpId
-            int: the number of controls
-
-        Raises:
-            ValueError: if ``op_id`` is not a control id for ``op_name``
-        """
-        i = 0
-        while i < len(op_id) and op_id[i].isdigit():
-            i += 1
-        digits = op_id[:i]
-        prefix = f"{digits}C({op_name})"
-        if not digits or int(digits) < 1 or not op_id.startswith(prefix):
-            raise ValueError(
-                f"{op_id!r} is not a control id with an explicit positive count "
-                f"for base op {op_name!r}"
-            )
-        n_ctrl = int(digits)
-        return SerializedGraphOpID(op_name + op_id[len(prefix) :]), n_ctrl
-
-    @staticmethod
     def peel_modifiers(op: Operator) -> tuple[Operator, ModifierState]:
         """Return the innermost base of ``op`` together with the modifiers wrapping it.
 
@@ -296,32 +225,3 @@ class ModifierState:
                 return op, modifiers
             modifiers = modifiers.compose(layer)
             op = op.base
-
-    @classmethod
-    def from_graph_op_id(
-        cls, op_name: str, op_id: SerializedGraphOpID
-    ) -> tuple[SerializedGraphOpID, ModifierState]:
-        """Recover the base id and modifiers supplied by the compiler's on-demand loader."""
-        base_id = op_id
-        modifiers = cls()
-        if cls._leading_modifier_kind(op_id) == "C" and not op_name.startswith("Adjoint("):
-            # Controls are outermost, including on a controlled adjoint.
-            name = op_id.split("{", 1)[0]
-            inner_name = (
-                f"Adjoint({op_name})" if name.endswith(f"(Adjoint({op_name}))") else op_name
-            )
-            base_id, n_ctrls = cls.name_unwrap_control(inner_name, op_id)
-
-            # Imported lazily because GraphOpID also uses ModifierState.
-            from catalyst.decomposition.graph_op_id import remove_ctrl_work_wires_from_id
-
-            base_id, n_work, work_wire_type = remove_ctrl_work_wires_from_id(base_id)
-            modifiers = cls(
-                control_count=n_ctrls, num_work_wires=n_work, work_wire_type=work_wire_type
-            )
-
-        if base_id.startswith("Adjoint(") and not op_name.startswith("Adjoint("):
-            base_id = cls.name_unwrap_adjoint(op_name, base_id)
-            modifiers = replace(modifiers, adjoint=True)
-
-        return base_id, modifiers
