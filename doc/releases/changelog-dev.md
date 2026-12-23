@@ -1447,12 +1447,10 @@
 
 * Catalyst's `grad`, `jacobian`, `value_and_grad`, `jvp` and `vjp` APIs have been removed.
   Use the corresponding PennyLane2 APIs with QJIT's default program capture frontend.
-  Compiled quantum derivatives require program capture. JAX differentiation through
-  QJIT uses PennyLane derivatives with the original QJIT's compile options.
-  Quantum differentiation with `capture=False` is unsupported. Automatic derivatives
+  Compiled quantum derivatives require program capture. Automatic derivatives
   of `accelerate` are not yet supported with capture; use `pure_callback` with explicit
   forward and reverse rules for differentiable callbacks.
-
+  [(#3618)](https://github.com/PennyLaneAI/catalyst/pull/3618)
 * Catalyst's legacy AutoGraph implementation has been removed.
   `qjit(autograph=True, capture=False)` now raises `ValueError`.
   `catalyst.run_autograph`, `catalyst.autograph_source`, `catalyst.disable_autograph`, 
