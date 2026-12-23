@@ -274,16 +274,6 @@ def get_qjit_device_capabilities(target_capabilities: DeviceCapabilities) -> Dev
             }
         )
 
-    # Optionally enable runtime-powered adjoint of quantum gates (inversions)
-    if any(ng.invertible for ng in target_capabilities.operations.values()):  # pragma: no branch
-        qjit_capabilities.operations.update(
-            {
-                "HybridAdjoint": OperatorProperties(
-                    invertible=True, controllable=True, differentiable=True
-                )
-            }
-        )
-
     # Enable runtime-powered snapshot of quantum state at any particular instance
     qjit_capabilities.operations.update(
         {"Snapshot": OperatorProperties(invertible=False, controllable=False, differentiable=False)}
@@ -296,17 +286,6 @@ def get_qjit_device_capabilities(target_capabilities: DeviceCapabilities) -> Dev
     # dynamic_qubit_management=true in their device TOMLs.
     if target_capabilities.qjit_compatible:
         qjit_capabilities.dynamic_qubit_management = True
-
-    # TODO: Optionally enable runtime-powered quantum gate controlling once they
-    #       are supported natively in MLIR.
-    # if any(ng.controllable for ng in target_capabilities.operations.values()):
-    #     qjit_capabilities.operations.update(
-    #         {
-    #             "HybridCtrl": OperatorProperties(
-    #                 invertible=True, controllable=True, differentiable=True
-    #             )
-    #         }
-    #     )
 
     return qjit_capabilities
 

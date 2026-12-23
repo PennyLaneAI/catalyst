@@ -906,55 +906,6 @@ class TestQFuncTransforms:
         # Here we are asserting that there is only one RZ operation
         assert 1 == compiled_function.mlir.count('quantum.custom "RZ"')
 
-    @pytest.mark.xfail(reason="qp.ctrl to HybridCtrl dispatch breaks the method of this transform")
-    def test_unroll_ccrz(self, backend):
-        """Test unroll_ccrz transform."""
-        # TODO: Test by inspecting the circuit actually produced, testing the
-        #       results does not verify the transform was applied correctly.
-
-        @qp.transform
-        def unroll_ccrz(tape):
-            """Needed for lightning.qubit, as it does not natively support expansion of
-            multi-controlled RZ."""
-
-            for op in tape:
-                if op.name == "C(RZ)":
-                    qp.CNOT(wires=[op.control_wires[0], op.target_wires[0]])
-                    qp.RZ(-op.data[0] / 4, wires=op.target_wires[0])
-                    qp.CNOT(wires=[op.control_wires[1], op.target_wires[0]])
-                    qp.RZ(op.data[0] / 4, wires=op.target_wires[0])
-                    qp.CNOT(wires=[op.control_wires[0], op.target_wires[0]])
-                    qp.RZ(-op.data[0] / 4, wires=op.target_wires[0])
-                    qp.CNOT(wires=[op.control_wires[1], op.target_wires[0]])
-                    qp.RZ(op.data[0] / 4, wires=op.target_wires[0])
-                else:
-                    qp.apply(op)
-
-        def sub_circuit():
-            """Just a controlled RZ operation."""
-            qp.ctrl(qp.RZ, [0, 1], control_values=[0, 0])(jnp.pi, wires=[2])
-
-        def qnode_builder(device_name):
-            """Builder"""
-
-            @qp.qnode(qp.device(device_name, wires=3))
-            def circuit():
-                """Example."""
-                unroll_ccrz(sub_circuit)()  # pylint: disable=not-callable
-                return qp.state()
-
-            return circuit
-
-        qnode_backend = qnode_builder(backend)
-        qnode_control = qnode_builder("default.qubit")
-        expected = jax.jit(qnode_control)()
-        compiled = qjit(qnode_backend)
-        observed = compiled()
-        assert np.allclose(expected, observed)
-        _, expected_shape = jax.tree_util.tree_flatten(expected)
-        _, observed_shape = jax.tree_util.tree_flatten(observed)
-        assert expected_shape == observed_shape
-
 
 @pytest.mark.old_frontend
 class TestTransformValidity:

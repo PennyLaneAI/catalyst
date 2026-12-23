@@ -1687,7 +1687,6 @@ class Cond(HybridOp):
     """PennyLane's conditional operation."""
 
     binder = cond_p.bind
-    has_adjoint = True
 
     def __init__(
         self,
@@ -1709,12 +1708,6 @@ class Cond(HybridOp):
             debug_info,
         )
 
-    def adjoint(self):
-        """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
-        version of the operation, which is generally supported by Catalyst."""
-
-        return qp.adjoint(lambda: qp.apply(self) and None)()
-
     def trace_quantum(self, ctx, device, trace, qrp, **kwargs) -> QRegPromise:
         return trace_quantum_branches(self, ctx, device, trace, qrp, **kwargs)
 
@@ -1723,7 +1716,6 @@ class ForLoop(HybridOp):
     """PennyLane ForLoop Operation."""
 
     binder = for_p.bind
-    has_adjoint = True
 
     def __init__(
         self,
@@ -1744,12 +1736,6 @@ class ForLoop(HybridOp):
             expansion_strategy,
             debug_info,
         )
-
-    def adjoint(self):
-        """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
-        version of the operation, which is generally supported by Catalyst."""
-
-        return qp.adjoint(lambda: qp.apply(self) and None)()
 
     def trace_quantum(self, ctx, device, trace, qrp, **kwargs) -> QRegPromise:
         op = self
@@ -1825,7 +1811,6 @@ class Switch(HybridOp):
     """PennyLane's switch operation"""
 
     binder = switch_p.bind
-    has_adjoint = True
 
     def __init__(
         self,
@@ -1847,12 +1832,6 @@ class Switch(HybridOp):
             debug_info,
         )
 
-    def adjoint(self):
-        """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
-        version of the operation, which is generally supported by Catalyst."""
-
-        return qp.adjoint(lambda: qp.apply(self) and None)()
-
     def trace_quantum(self, ctx, device, trace, qrp, **kwargs) -> QRegPromise:
         return trace_quantum_branches(self, ctx, device, trace, qrp, **kwargs)
 
@@ -1861,7 +1840,6 @@ class WhileLoop(HybridOp):
     """PennyLane's while loop operation."""
 
     binder = while_p.bind
-    has_adjoint = True
 
     def __init__(
         self,
@@ -1882,12 +1860,6 @@ class WhileLoop(HybridOp):
             expansion_strategy,
             debug_info,
         )
-
-    def adjoint(self):
-        """Produce an adjoint version of this operator. Here, we simply regenerate a HybridAdjoint
-        version of the operation, which is generally supported by Catalyst."""
-
-        return qp.adjoint(lambda: qp.apply(self) and None)()
 
     def trace_quantum(self, ctx, device, trace, qrp, **kwargs) -> QRegPromise:
         cond_trace = self.regions[0].trace

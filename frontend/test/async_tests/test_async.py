@@ -19,7 +19,7 @@ import pennylane2 as qp
 import pytest
 from jax import numpy as jnp
 
-from catalyst import adjoint, qjit
+from catalyst import qjit
 
 # We are explicitly testing that when something is not assigned
 # the use is awaited.
@@ -171,7 +171,6 @@ def test_exception4(backend):
         wrapper()
 
 
-@pytest.mark.old_frontend
 def test_exception_adjoint(backend):
     "Test exception happening on two different circuits both adjointed."
 
@@ -180,16 +179,16 @@ def test_exception_adjoint(backend):
 
     @qp.qnode(qp.device(backend, wires=2))
     def circuit(x: int):
-        adjoint(bad_cnot)(x)
+        qp.adjoint(bad_cnot)(x)
         return qp.probs()
 
     @qp.qnode(qp.device(backend, wires=2))
     def circuit2(x: int):
         qp.Hadamard(wires=[0])
-        adjoint(bad_cnot)(x)
+        qp.adjoint(bad_cnot)(x)
         return qp.probs()
 
-    @qjit(async_qnodes=True, capture=False)
+    @qjit(async_qnodes=True)
     def wrapper():
         circuit(0) + circuit2(0)
         return None

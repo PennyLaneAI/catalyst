@@ -1445,6 +1445,13 @@
 
 <h3>Breaking changes 💔</h3>
 
+* Catalyst's `adjoint` and `ctrl` APIs have been removed, together with their legacy
+  callable and Hybrid modifier implementations. Use :func:`~pennylane2.adjoint` and
+  :func:`~pennylane2.ctrl` with QJIT's default program capture frontend. Legacy
+  control-flow operators no longer provide an `adjoint` method. Compiler and runtime
+  support for adjoint and controlled operations is retained.
+  [(#3619)](https://github.com/PennyLaneAI/catalyst/pull/3619)
+
 * Catalyst's `grad`, `jacobian`, `value_and_grad`, `jvp` and `vjp` APIs have been removed.
   Use the corresponding PennyLane2 APIs with QJIT's default program capture frontend.
   Compiled quantum derivatives require program capture. Automatic derivatives

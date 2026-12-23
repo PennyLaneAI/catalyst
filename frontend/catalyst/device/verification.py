@@ -46,7 +46,7 @@ from pennylane2.ops import (
     SymbolicOp,
 )
 
-from catalyst.api_extensions import Cond, ForLoop, HybridAdjoint, HybridCtrl, Switch, WhileLoop
+from catalyst.api_extensions import Cond, ForLoop, Switch, WhileLoop
 from catalyst.device.op_support import (
     EMPTY_PROPERTIES,
     is_active,
@@ -164,9 +164,9 @@ def verify_operations(tape: QuantumScript, grad_method, qjit_device):
         if isinstance(op, Adjoint):
             _ctrl_op_checker(op.base, in_control)
             return in_control
-        # Early exit when not in inverse, only determine the control status for recursing later.
+        # Early exit outside a controlled operation.
         elif not in_control:
-            return isinstance(op, HybridCtrl)
+            return False
 
         if not is_controllable(op, qjit_device.capabilities):
             raise CompileError(
@@ -189,12 +189,12 @@ def verify_operations(tape: QuantumScript, grad_method, qjit_device):
         if type(op) in _CONTROLLED_WRAPPER_TYPES:
             _inv_op_checker(op.base, in_inverse)
             return in_inverse
-        # Exclude control flow ops we always know how to invert
+        # Recurse into control flow without checking it as a gate
         if type(op) in (Cond, ForLoop, WhileLoop, Switch):
             return in_inverse
-        # Early exit when not in inverse, only determine the inverse status for recursing later.
+        # Early exit outside an adjoint operation.
         elif not in_inverse:
-            return isinstance(op, HybridAdjoint)
+            return False
 
         if not is_invertible(op, qjit_device.capabilities):
             raise CompileError(

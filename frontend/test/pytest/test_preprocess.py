@@ -29,7 +29,7 @@ from pennylane2.devices.capabilities import DeviceCapabilities, OperatorProperti
 from pennylane2.tape import QuantumScript
 from utils import CONFIG_CUSTOM_DEVICE
 
-from catalyst import CompileError, ctrl, qjit
+from catalyst import CompileError, qjit
 from catalyst.api_extensions.control_flow import (
     Cond,
     ForLoop,
@@ -38,8 +38,8 @@ from catalyst.api_extensions.control_flow import (
     for_loop,
     while_loop,
 )
-from catalyst.api_extensions.quantum_operators import HybridAdjoint, adjoint
 from catalyst.compiler import get_lib_path
+from catalyst.debug import get_compilation_stage
 from catalyst.device.decomposition import catalyst_decompose, decompose_ops_to_unitary
 from catalyst.jax_tracer import HybridOpRegion
 
@@ -173,10 +173,6 @@ tape2 = QuantumScript([qp.RY(1.23, 1), qp.Y(0), qp.Hadamard(2)])
 region1 = HybridOpRegion([], tape1, [], [])
 region2 = HybridOpRegion([], tape2, [], [])
 
-# catalyst.pennylane_extensions.Adjoint:
-#   Adjoint([], [], regions=[HybridOpRegion([], quantum_tape, [], [])])
-adj_op = HybridAdjoint([], [], [region1])
-
 # catalyst.pennylane_extensions.ForLoop:
 #     ForLoop([], [], regions=[HybridOpRegion([], quantum_tape, [], [])])
 forloop_op = ForLoop([], [], [region1])
@@ -194,7 +190,6 @@ cond_op = Cond([], [], regions=[region1, region2])
 
 # each entry contains (initialized_op, op_class, num_regions)
 HYBRID_OPS = [
-    (adj_op, HybridAdjoint, 1),
     (forloop_op, ForLoop, 1),
     (whileloop_op, WhileLoop, 2),
     (cond_op, Cond, 2),
@@ -210,7 +205,6 @@ RX = { }
 RY = { }
 RZ = { }
 CNOT = { }
-HybridAdjoint = { }
 ForLoop = { }
 WhileLoop = { }
 Cond = { }
@@ -225,7 +219,6 @@ TARGET_GATES_FROM_CONFIG = {
     "RY": 100,
     "RZ": 100,
     "CNOT": 10,
-    "HybridAdjoint": 1,
     "ForLoop": 1,
     "WhileLoop": 1,
     "Cond": 1,
@@ -280,29 +273,6 @@ class TestPreprocessHybridOp:
                 assert np.all(
                     [op.name in expected_ops for op in new_region.quantum_tape.operations]
                 )
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("x, y", [(1.23, -0.4), (0.7, 0.25), (-1.51, 0.6)])
-    def test_decomposition_of_adjoint_circuit(self, x, y):
-        """Test that unsupported operators nested in Adjoint are decompsed
-        and the resulting circuit has the expected result, obtained analytically"""
-
-        dev = qp.device("lightning.qubit", wires=1)
-
-        @qp.qnode(dev)
-        def circuit(x: float, y: float):
-            qp.RY(y, 0)
-            adjoint(lambda: OtherRX(x, 0))()
-            return qp.expval(qp.PauliZ(0))
-
-        mlir = qjit(circuit, target="mlir", capture=False).mlir
-
-        assert "quantum.adjoint" in mlir
-        assert "RX" in mlir
-        assert "RY" in mlir
-        assert "OtherRX" not in mlir
-
-        assert np.isclose(circuit(x, y), np.cos(-x) * np.cos(y))
 
     @pytest.mark.old_frontend
     @pytest.mark.xfail(
@@ -435,11 +405,11 @@ class TestPreprocessHybridOp:
         """Tests that HybridOps with HybridOps nested inside them are still decomposed correctly"""
 
         # make a weird nested op
-        adjoint_op = HybridAdjoint([], [], [region1])
-        ops = [qp.RY(1.23, 1), adjoint_op, qp.Hadamard(2)]  # Hadamard will decompose
-        adj_region = HybridOpRegion([], QuantumScript(ops), [], [])
+        while_op = WhileLoop([], [], [cond_region, region1])
+        ops = [qp.RY(1.23, 1), while_op, qp.Hadamard(2)]  # Hadamard will decompose
+        inner_region = HybridOpRegion([], QuantumScript(ops), [], [])
 
-        conditional_op = Cond([], [], regions=[adj_region, region2])
+        conditional_op = Cond([], [], regions=[inner_region, region2])
         ops = [conditional_op, qp.Y(1)]  # PauliY will decompose
         conditional_region = HybridOpRegion([], qp.tape.QuantumScript(ops), [], [])
 
@@ -448,7 +418,8 @@ class TestPreprocessHybridOp:
         tape = qp.tape.QuantumScript(ops)
 
         # hack to avoid needing a full trace in unit test
-        adjoint_op.regions[0].trace = None
+        for region in while_op.regions:
+            region.trace = None
         for region in conditional_op.regions:
             region.trace = None
         for_loop_op.regions[0].trace = None
@@ -488,12 +459,12 @@ class TestPreprocessHybridOp:
             assert "Hadamard" not in [op.name for op in subtape.operations]
             assert "RZ" in [op.name for op in subtape.operations]
 
-        # the seconds element on the first subtape of the cond op is an adjoint
-        assert isinstance(cond_subtapes[0][1], HybridAdjoint)
+        # the second element on the first subtape of the cond op is a while loop
+        assert isinstance(cond_subtapes[0][1], WhileLoop)
         # unsupported op on it has been decomposed (no more Hadamard)
-        adj_subtape = cond_subtapes[0][1].regions[0].quantum_tape
-        assert "Hadamard" not in [op.name for op in adj_subtape.operations]
-        assert "RZ" in [op.name for op in adj_subtape.operations]
+        inner_subtape = cond_subtapes[0][1].regions[1].quantum_tape
+        assert "Hadamard" not in [op.name for op in inner_subtape.operations]
+        assert "RZ" in [op.name for op in inner_subtape.operations]
 
     @pytest.mark.usefixtures("create_temporary_toml_file")
     @pytest.mark.parametrize("create_temporary_toml_file", [TEST_DEVICE_CONFIG_TEXT], indirect=True)
@@ -575,9 +546,9 @@ class TestPreprocessHybridOp:
 
         region = HybridOpRegion([], subtape, [], [])
         region.trace = None
-        adjoint_op = HybridAdjoint([], [], [region])
+        conditional_op = Cond([], [], [region])
 
-        tape = qp.tape.QuantumScript([adjoint_op, qp.Y(1)], [])
+        tape = qp.tape.QuantumScript([conditional_op, qp.Y(1)], [])
 
         capabilities = DeviceCapabilities.from_toml_file(request.node.toml_file)
         setattr(capabilities, "to_matrix_ops", {"S": OperatorProperties()})
