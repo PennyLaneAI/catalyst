@@ -220,6 +220,8 @@ def collect_resources_for_op(
     is_custom_op=False,
     op_cls=None,
     modifiers=ModifierState(),
+    *,
+    estimate_decomps: bool = False,
 ) -> list[CollectedRule]:
     """Collect resources for eligible rules, omitting rules whose resource collection fails.
 
@@ -229,6 +231,7 @@ def collect_resources_for_op(
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         op_cls (type): operator class used to reconstruct an instance for rule lookup
         modifiers (ModifierState): the modifiers to spell on each produced id
+        estimate_decomps (bool): whether to include rules without implementations
 
     Returns:
         list[CollectedRule]: source rules and their resource counts, in registry order
@@ -239,6 +242,8 @@ def collect_resources_for_op(
 
     collected_rules = []
     for rule in decomp_rules:
+        if rule.resource_only and not estimate_decomps:
+            continue
         if not _rule_is_compatible(op_name, rule, *args, **kwargs):
             continue
 
@@ -280,6 +285,8 @@ def build_decomp_target_spec(
     is_custom_op=False,
     op_cls=None,
     modifiers=ModifierState(),
+    *,
+    estimate_decomps: bool = False,
 ) -> DecompTargetSpec:
     """Prepare decomposition callables, operands, and attributes without materializing MLIR.
 
@@ -310,6 +317,7 @@ def build_decomp_target_spec(
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         op_cls (type): operator class used for registry lookup, when available
         modifiers (ModifierState): the modifiers to distribute the base rules over
+        estimate_decomps (bool): whether to include rules without implementations
 
     Returns:
         DecompTargetSpec: callables and metadata consumed by the shared rule tracer.
@@ -332,6 +340,7 @@ def build_decomp_target_spec(
         is_custom_op,
         op_cls=op_cls,
         modifiers=modifiers,
+        estimate_decomps=estimate_decomps,
     )
 
     # The *target* id is still derived by string-wrapping, because this is the one identity we are
@@ -427,6 +436,7 @@ def collect_symbolic_resources(
     ctrl_values=(),
     work_wires=(),
     work_wire_type="borrowed",
+    estimate_decomps: bool = False,
 ) -> tuple[list[CollectedRule], dict]:
     """Collect resources for eligible rules registered against ``Adjoint(op_name)``/``C(op_name)``.
 
@@ -444,6 +454,7 @@ def collect_symbolic_resources(
         ctrl_values: the control values, for ``kind="control"``
         work_wires: the work wires available to the controls, for ``kind="control"``
         work_wire_type (str): the type of those work wires
+        estimate_decomps (bool): whether to include rules without implementations
 
     Returns:
         list[CollectedRule]: source rules and their resource counts, in registry order
@@ -464,6 +475,8 @@ def collect_symbolic_resources(
 
     collected_rules = []
     for rule in rules:
+        if rule.resource_only and not estimate_decomps:
+            continue
         if not _rule_is_compatible(op_name, rule, **probe_args):
             continue
 
@@ -502,6 +515,7 @@ def build_registered_decomp_target_spec(
     op_cls=None,
     *,
     modifiers,
+    estimate_decomps: bool = False,
 ) -> DecompTargetSpec | None:
     """Prepare rules registered against ``Adjoint(op_name)``/``C(op_name)`` that follow
     PennyLane's symbolic-argument convention.
@@ -526,6 +540,7 @@ def build_registered_decomp_target_spec(
         is_custom_op (bool): whether the operator lowers to ``qref.custom``
         op_cls (type[Operator]): the base operator's class, required to rebuild it
         modifiers (ModifierState): the modifiers of the target the rules decompose
+        estimate_decomps (bool): whether to include rules without implementations
 
     Returns:
         DecompTargetSpec or None: callable specifications and metadata, or None if there are no rules
@@ -571,6 +586,7 @@ def build_registered_decomp_target_spec(
         ctrl_values=collect_ctrl_values,
         work_wires=AbstractWires(controls.num_work_wires if is_control else 0),
         work_wire_type=controls.work_wire_type,
+        estimate_decomps=estimate_decomps,
     )
     if not collected_rules:
         return None
@@ -705,7 +721,10 @@ def _append_decomp_target_spec(out, description, factory):
 
 
 def build_decomp_rule_variants(
-    request: OpDecompRequest, modifier_states: set[ModifierState]
+    request: OpDecompRequest,
+    modifier_states: set[ModifierState],
+    *,
+    estimate_decomps: bool = False,
 ) -> list[DecompTargetSpec]:
     """Build the requested modifier variants for one base identity.
 
@@ -723,6 +742,7 @@ def build_decomp_rule_variants(
         "extra_data": request.extra_data,
         "is_custom_op": request.is_custom_op,
         "op_cls": request.op_cls,
+        "estimate_decomps": estimate_decomps,
     }
     target_specs = []
     ordered_states = sorted(

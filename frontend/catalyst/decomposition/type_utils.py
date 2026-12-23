@@ -42,6 +42,7 @@ class _RuleBuilderArgs(TypedDict):
     extra_data: dict
     is_custom_op: bool
     op_cls: type | None
+    estimate_decomps: bool
 
 
 _MLIR_DTYPES_TO_PY_DTYPES = {

@@ -1218,6 +1218,59 @@ def test_estimate_decomps_does_not_trace_implementations(mocker):
     assert all(len(op.regions[0].blocks) == 0 for op in rules)
 
 
+@pytest.mark.parametrize(
+    "variant", ["plain", "adjoint", "control", "registered_adjoint", "registered_control"]
+)
+@pytest.mark.parametrize("estimate_decomps", [False, True])
+@pytest.mark.parametrize("callable_resources", [False, True])
+def test_resource_only_rules_and_descendants(variant, estimate_decomps, callable_resources, mocker):
+    """Estimation includes resource-only edges; execution skips them and their descendants."""
+    resources = {EstimateMiddle(Wire[1]): 2}
+    rule = qp.decomposition.DecompositionRule(
+        resources=(lambda **_: resources) if callable_resources else resources,
+        name="resource_only",
+    )
+    collect = mocker.spy(rule, "compute_resources")
+
+    @qp.register_resources({})
+    def empty_rule(**_):
+        pass
+
+    @qp.register_resources({RepeatedGate(Wire[1]): 3})
+    def middle_rule(wires):
+        for _ in range(3):
+            RepeatedGate(wires)
+
+    @qp.qnode(qp.device("null.qubit", wires=2))
+    def circuit():
+        if variant.endswith("adjoint"):
+            qp.adjoint(EstimateRoot(0))
+        elif variant.endswith("control"):
+            qp.ctrl(EstimateRoot(0), control=1)
+        else:
+            EstimateRoot(0)
+        return qp.state()
+
+    with qp.decomposition.local_decomps(), warnings.catch_warnings(record=True) as recorded:
+        lookup = EstimateRoot
+        if variant.startswith("registered"):
+            lookup = "Adjoint(EstimateRoot)" if variant.endswith("adjoint") else "C(EstimateRoot)"
+        qp.add_decomps(lookup, rule, empty_rule)
+        qp.add_decomps(EstimateMiddle, middle_rule)
+        compiled = QJIT(circuit, CompileOptions(target="mlir", estimate_decomps=estimate_decomps))
+
+    names = {ir.StringAttr(op.attributes["frontend_name"]).value for op in _rule_funcops(compiled)}
+    expected = (
+        {"empty_rule", "resource_only", "middle_rule"} if estimate_decomps else {"empty_rule"}
+    )
+    assert names == expected
+    assert bool(collect.call_count) == estimate_decomps
+    assert not [
+        warning for warning in recorded if issubclass(warning.category, RuleLoweringWarning)
+    ]
+    assert compiled.mlir_module.operation.verify()
+
+
 def test_estimate_decomps_includes_precompiled_rules(mocker):
     """Matching cached implementations still have declarations with their current resources."""
     from catalyst.decomposition import rule_capture
@@ -1271,7 +1324,8 @@ def test_estimate_decomps_requires_capture_and_collection(capture, collect_rules
 
 
 @pytest.mark.parametrize("estimate_api", ["qp.estimate", "resource-estimate"])
-def test_resource_estimate_uses_declarations(tmp_path, estimate_api):
+@pytest.mark.parametrize("resource_only", [False, True])
+def test_resource_estimate_uses_declarations(tmp_path, estimate_api, resource_only):
     """The resource estimator solves a transitive rule graph without compiling any rule bodies."""
 
     @qp.register_resources({EstimateMiddle(Wire[1]): 2})
@@ -1281,6 +1335,14 @@ def test_resource_estimate_uses_declarations(tmp_path, estimate_api):
     @qp.register_resources({RepeatedGate(Wire[1]): 3})
     def middle_rule(wires):
         raise AssertionError("The middle rule implementation must not be traced")
+
+    if resource_only:
+        root_rule = qp.decomposition.DecompositionRule(
+            resources={EstimateMiddle(Wire[1]): 2}, name="root_rule"
+        )
+        middle_rule = qp.decomposition.DecompositionRule(
+            resources={RepeatedGate(Wire[1]): 3}, name="middle_rule"
+        )
 
     with qp.decomposition.local_decomps():
         qp.add_decomps(EstimateRoot, root_rule)
