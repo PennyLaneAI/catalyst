@@ -630,7 +630,7 @@
     probs = mitigated_circuit(1.0, calibration_matrices)
     ```
 
-  - Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~.grad` (with
+  - Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~pennylane2.grad` (with
     `qjit(capture=False)`), using `diff_method="parameter-shift"` on the QNode.
 
   In addition, a `mitigation.rem` operation has been added to the Mitigation dialect in the MLIR
@@ -1444,6 +1444,14 @@
   [(#3013)](https://github.com/PennyLaneAI/catalyst/pull/3013)
 
 <h3>Breaking changes 💔</h3>
+
+* Catalyst's `grad`, `jacobian`, `value_and_grad`, `jvp` and `vjp` APIs have been removed.
+  Use the corresponding PennyLane2 APIs with QJIT's default program capture frontend.
+  Compiled quantum derivatives require program capture. JAX differentiation through
+  QJIT uses PennyLane derivatives with the original QJIT's compile options.
+  Quantum differentiation with `capture=False` is unsupported. Automatic derivatives
+  of `accelerate` are not yet supported with capture; use `pure_callback` with explicit
+  forward and reverse rules for differentiable callbacks.
 
 * Catalyst's legacy AutoGraph implementation has been removed.
   `qjit(autograph=True, capture=False)` now raises `ValueError`.

@@ -19,7 +19,7 @@ import jax.numpy as jnp
 import pennylane2 as qp
 import pytest
 
-from catalyst import DifferentiableCompileError, grad, qjit
+from catalyst import qjit
 
 SUPPORTED_DIFF_METHODS = ["parameter-shift", "adjoint"]
 
@@ -145,7 +145,7 @@ def test_purely_classical():
 
     @qjit
     def classical_grad(x):
-        return grad(postprocess, method="auto")(x)
+        return qp.grad(postprocess, method="auto")(x)
 
     assert classical_grad(4.5) == 9
 
@@ -276,27 +276,6 @@ def test_qnode_different_returns(backend):
 
     x = jnp.array([1.0, 2.0])
     assert grad_loss(x) == pytest.approx(jax.jacobian(loss)(x))
-
-
-@pytest.mark.old_frontend
-def test_no_nested_grad_without_fd():
-    """Test input validation for higher order derivatives where outer grad ops don't have
-    method='fd'.
-    """
-
-    def inner(x: float):
-        return x
-
-    def middle(x: float):
-        return grad(inner, method="fd")(x)
-
-    with pytest.raises(DifferentiableCompileError, match="higher order derivatives"):
-
-        @qjit(capture=False)
-        def outer(x: float):
-            return grad(middle, method="auto")(x)
-
-        outer(9.0)
 
 
 if __name__ == "__main__":

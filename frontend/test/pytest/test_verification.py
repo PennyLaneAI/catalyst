@@ -26,12 +26,10 @@ from pennylane2.ops import Adjoint, Controlled
 
 from catalyst import (
     CompileError,
-    DifferentiableCompileError,
     adjoint,
     cond,
     ctrl,
     for_loop,
-    grad,
     qjit,
 )
 from catalyst.api_extensions import HybridAdjoint, HybridCtrl
@@ -201,13 +199,6 @@ class TestHybridOpVerification:
         with pytest.raises(CompileError, match="RX.*not invertible"):
             qjit(f, capture=False)(1.2)
 
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="RX.*not invertible"):
-            cir(1.2)
-
     @pytest.mark.parametrize(
         "op_fn, op_type",
         [(adj_operator, Adjoint), (adj_op_callable, Adjoint), (adj_op_multiple, HybridAdjoint)],
@@ -235,13 +226,6 @@ class TestHybridOpVerification:
         with pytest.raises(CompileError, match="RX.*not invertible"):
             qjit(f, capture=False)(1.2)
 
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="RX.*not invertible"):
-            cir(1.2)
-
     @pytest.mark.parametrize(
         "op_fn, op_type",
         [(adj_operator, Adjoint), (adj_op_callable, Adjoint), (adj_op_multiple, HybridAdjoint)],
@@ -263,13 +247,6 @@ class TestHybridOpVerification:
         with pytest.raises(CompileError, match="RX.*not invertible"):
             qjit(f, capture=False)(1.2)
 
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="RX.*not invertible"):
-            cir(1.2)
-
     @pytest.mark.parametrize("op_fn", [ctrl_operator, ctrl_op_callable])
     def test_non_controllable_gate_pennylane(self, op_fn):
         """Emulate a device with a non-controllable gate applied inside a PL control."""
@@ -284,13 +261,6 @@ class TestHybridOpVerification:
 
         with pytest.raises(CompileError, match="PauliZ is not controllable"):
             qjit(f, capture=False)(1.2)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="PauliZ is not controllable"):
-            cir(1.2)
 
     def test_non_controllable_gate_hybridctrl(self):
         """Test that a non-controllable gate applied inside a HybridCtrl raises an error."""
@@ -319,13 +289,6 @@ class TestHybridOpVerification:
             with pytest.raises(CompileError, match="PauliZ is not controllable"):
                 qjit(f, capture=False)(1.2)
 
-            @qjit(capture=False)
-            def cir(x: float):
-                return grad(f)(x)
-
-            with pytest.raises(CompileError, match="PauliZ is not controllable"):
-                cir(1.2)
-
     def test_hybridctrl_raises_error(self):
         """Test that a HybridCtrl operator is rejected by the verification."""
 
@@ -340,13 +303,6 @@ class TestHybridOpVerification:
 
         with pytest.raises(CompileError, match="HybridCtrl is not supported"):
             qjit(f, capture=False)(1.2)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="HybridCtrl is not supported"):
-            cir(1.2)
 
     def test_pennylane_ctrl_of_hybridop_raises_error(self):
         """Test that a PennyLane Controlled op with a HybridOp as its base is
@@ -364,13 +320,6 @@ class TestHybridOpVerification:
         with pytest.raises(CompileError, match="Cannot compile PennyLane control of the hybrid op"):
             qjit(f, capture=False)(1.2)
 
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="Cannot compile PennyLane control of the hybrid op"):
-            cir(1.2)
-
     def test_pennylane_adj_of_hybridop_raises_error(self):
         """Test that a PennyLane Controlled op with a HybridOp as its base is caught
         in verification"""
@@ -386,13 +335,6 @@ class TestHybridOpVerification:
 
         with pytest.raises(CompileError, match="Cannot compile PennyLane inverse of the hybrid op"):
             qjit(f, capture=False)(1.2)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match="Cannot compile PennyLane inverse of the hybrid op"):
-            cir(1.2)
 
     @pytest.mark.parametrize("adjoint_type", [Adjoint, HybridAdjoint])
     @pytest.mark.parametrize("unsupported_gate_attribute", ["controllable", "invertible"])
@@ -431,13 +373,6 @@ class TestHybridOpVerification:
             with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
                 qjit(f, capture=False)(1.2)
 
-            @qjit(capture=False)
-            def cir(x: float):
-                return grad(f)(x)
-
-            with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
-                cir(1.2)
-
     @pytest.mark.parametrize("ctrl_type", [Controlled, HybridCtrl])
     @pytest.mark.parametrize("unsupported_gate_attribute", ["controllable", "invertible"])
     def test_hybrid_adjoint_containing_hybrid_ctrl(self, ctrl_type, unsupported_gate_attribute):
@@ -475,13 +410,6 @@ class TestHybridOpVerification:
             with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
                 qjit(f, capture=False)(1.2)
 
-            @qjit(capture=False)
-            def cir(x: float):
-                return grad(f)(x)
-
-            with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
-                cir(1.2)
-
     @pytest.mark.parametrize("unsupported_gate_attribute", ["controllable", "invertible"])
     def test_pennylane_ctrl_containing_adjoint(self, unsupported_gate_attribute):
         """stuff"""
@@ -496,13 +424,6 @@ class TestHybridOpVerification:
         with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
             qjit(f, capture=False)(1.2)
 
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
-            cir(1.2)
-
     @pytest.mark.parametrize("unsupported_gate_attribute", ["controllable", "invertible"])
     def test_pennylane_adjoint_containing_controlled(self, unsupported_gate_attribute):
         """stuff"""
@@ -516,13 +437,6 @@ class TestHybridOpVerification:
 
         with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
             qjit(f, capture=False)(1.2)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match=f"PauliZ is not {unsupported_gate_attribute}"):
-            cir(1.2)
 
 
 class TestObservableValidation:
@@ -757,55 +671,6 @@ class TestAdjointMethodVerification:
     """Test the verification of operators and observables when the adjoint diff method
     is used for differentiation"""
 
-    @pytest.mark.old_frontend
-    def test_non_differentiable_gate_simple(self):
-        """Emulate a device with a non-differentiable gate."""
-
-        @qp.qnode(
-            get_custom_device(non_differentiable_gates={"RX"}, wires=[0]), diff_method="adjoint"
-        )
-        def f(x):
-            qp.RX(x, wires=0)
-            return qp.expval(qp.PauliX(0))
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(DifferentiableCompileError, match="RX.*non-differentiable"):
-            cir(1.2)
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize(
-        "observable",
-        [
-            qp.PauliX(0),  # single observable
-            qp.PauliX(0) @ qp.PauliZ(1),  # prod
-            qp.PauliX(0) + qp.PauliY(1),  # sum
-            qp.Hamiltonian([2, 3], [qp.X(0), qp.Y(1)]),  # linearcombination
-            2 * qp.PauliX(0),  # sprod
-            (2 * qp.X(0) @ qp.Y(2)) @ (2 * qp.X(3)) @ qp.Y(1),  # nested prod+sprod
-        ],
-    )
-    def test_non_differentiable_observable(self, observable):
-        """Test that taking the adjoint diff of a circuit with an observable that doesn't support
-        adjoint differentiation raises an error."""
-
-        @qp.qnode(
-            get_custom_device(non_differentiable_obs={"PauliX"}, wires=[0, 1]),
-            diff_method="adjoint",
-        )
-        def f(x):
-            qp.RX(x, wires=0)
-            return qp.expval(observable)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(DifferentiableCompileError, match="PauliX.*non-differentiable"):
-            cir(1.2)
-
     def test_empty_observable(self):
         """Test that taking the adjoint diff of a circuit with an empyt observable with adjoint
         adjoint passes the validation."""
@@ -818,125 +683,6 @@ class TestAdjointMethodVerification:
             return qp.probs()
 
         qjit(f)(1.2)
-
-    @pytest.mark.old_frontend
-    def test_non_differentiable_gate_nested_cond(self):
-        """Test that taking the adjoint diff of a tape containing a parameterized operation
-        that doesn't support adjoint differentiation raises an error."""
-
-        @qp.qnode(
-            get_custom_device(non_differentiable_gates={"RX"}, wires=1), diff_method="adjoint"
-        )
-        def f(x):
-            @cond(True)
-            def true_path():
-                qp.RX(x, wires=0)
-
-            @true_path.otherwise
-            def false_path():
-                qp.RX(x, wires=0)
-
-            true_path()
-
-            return qp.expval(qp.PauliX(0))
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(DifferentiableCompileError, match="RX.*non-differentiable"):
-            cir(1.2)
-
-    @pytest.mark.old_frontend
-    def test_non_differentiable_gate_nested_adjoint(self):
-        """Test that taking the adjoint diff of a tape containing a HybridOp with a
-        parameterized operation that doesn't support adjoint differentiation raises
-        an error."""
-
-        @qp.qnode(
-            get_custom_device(non_differentiable_gates={"RX"}, wires=1), diff_method="adjoint"
-        )
-        def f(x):
-            adjoint(qp.RX(x, wires=[0]))
-            return qp.expval(qp.PauliX(0))
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(DifferentiableCompileError, match="RX.*non-differentiable"):
-            cir(1.2)
-
-
-@pytest.mark.old_frontend
-@patch("catalyst.device.qjit_device.catalyst_decompose", null_transform)
-class TestParameterShiftMethodVerification:
-    """Test the verification of operators and observables when the parameter shift method
-    is used for differentiation"""
-
-    @pytest.mark.parametrize(
-        "observable",
-        [
-            qp.PauliX(0),
-            # qp.PauliX(0) @ qp.PauliZ(1),
-            # qp.PauliX(0)+qp.PauliY(1)
-        ],
-    )
-    @patch.object(qp.PauliX, "grad_method", "F")
-    def test_paramshift_obs_simple(self, observable):
-        """Test that taking a parameter-shift gradient of an observable that doesn't support
-        analytic differentiation raises an error."""
-
-        assert qp.PauliX.grad_method != "A"
-
-        @qp.qnode(get_custom_device(wires=2), diff_method="parameter-shift")
-        def f(x):
-            qp.PauliY(wires=1)
-            qp.RX(x, wires=0)
-            return qp.expval(observable)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(
-            DifferentiableCompileError, match="PauliX does not support analytic differentiation"
-        ):
-            cir(1.2)
-
-
-@pytest.mark.old_frontend
-def test_no_state_returns():
-    """Test state returns are rejected in gradients."""
-
-    @qp.qnode(get_custom_device(wires=1))
-    def f(_):
-        qp.PauliX(wires=0)
-        return qp.state()
-
-    @qjit(capture=False)
-    def cir(x: float):
-        return grad(f)(x)
-
-    with pytest.raises(DifferentiableCompileError, match="State returns.*forbidden"):
-        cir(1.2)
-
-
-@pytest.mark.old_frontend
-def test_no_variance_returns():
-    """Test variance returns are rejected in gradients."""
-
-    @qp.qnode(get_custom_device(wires=1))
-    def f(_):
-        qp.PauliX(wires=0)
-        return qp.var(qp.PauliX(0))
-
-    @qjit(capture=False)
-    def cir(x: float):
-        return grad(f)(x)
-
-    with pytest.raises(DifferentiableCompileError, match="Variance returns.*forbidden"):
-        cir(1.2)
 
 
 class TestDynamicQubitAllocationVerification:

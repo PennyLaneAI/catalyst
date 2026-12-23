@@ -26,10 +26,7 @@ from pennylane2 import exceptions, measure
 from pennylane2.transforms.dynamic_one_shot import fill_in_value
 
 import catalyst
-from catalyst import CompileError, cond, grad
-from catalyst import jvp as C_jvp
-from catalyst import qjit, value_and_grad
-from catalyst import vjp as C_vjp
+from catalyst import CompileError, cond, qjit
 from catalyst.device.decomposition import measurements_from_counts, measurements_from_samples
 
 # TODO: add tests with other measurement processes (e.g. qp.sample, qp.probs, ...)
@@ -947,11 +944,11 @@ class TestDynamicOneShotIntegration:
 
         @qjit
         def grad_f(x):
-            return grad(f, method="auto")(x)
+            return qp.grad(f, method="auto")(x)
 
         @qjit
         def grad_g(x):
-            return grad(g, method="auto")(x)
+            return qp.grad(g, method="auto")(x)
 
         assert np.allclose(grad_f(1.0), grad_g(1.0))
 
@@ -987,8 +984,8 @@ class TestDynamicOneShotIntegration:
 
             return x * (circuit2()[0])
 
-        result1 = qjit(value_and_grad(workflow1))(3.0)
-        result2 = qjit(value_and_grad(workflow2))(3.0)
+        result1 = qjit(qp.value_and_grad(workflow1))(3.0)
+        result2 = qjit(qp.value_and_grad(workflow2))(3.0)
         assert np.allclose(result1, result2)
 
     @pytest.mark.parametrize("diff_method", ["auto", "fd"])
@@ -1013,12 +1010,12 @@ class TestDynamicOneShotIntegration:
         @qjit
         def C_workflow():
             f = qp.set_shots(qp.QNode(circuit_rx, device=dev, mcm_method="one-shot"), shots=5)
-            return C_jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
+            return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
         @qjit
         def J_workflow():
             f = qp.set_shots(qp.QNode(circuit_rx, device=dev), shots=5)
-            return C_jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
+            return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
         r1 = C_workflow()
         r2 = J_workflow()
@@ -1050,12 +1047,12 @@ class TestDynamicOneShotIntegration:
         @qjit
         def C_workflow():
             f = qp.set_shots(qp.QNode(circuit_rx, device=dev, mcm_method="one-shot"), shots=5)
-            return C_vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
+            return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
         @qjit
         def J_workflow():
             f = qp.set_shots(qp.QNode(circuit_rx, device=dev), shots=5)
-            return C_vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
+            return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
         r1 = C_workflow()
         r2 = J_workflow()

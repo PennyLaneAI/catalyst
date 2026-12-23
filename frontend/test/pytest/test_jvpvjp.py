@@ -25,9 +25,7 @@ from jax import vjp as J_vjp
 from jax.tree_util import tree_flatten, tree_unflatten
 from numpy.testing import assert_allclose
 
-from catalyst import jvp as C_jvp
 from catalyst import qjit
-from catalyst import vjp as C_vjp
 
 X = TypeVar("X")
 T = TypeVar("T")
@@ -53,115 +51,8 @@ def g_R3_to_R2(_n, x):
 diff_methods = ["auto", "fd"]
 
 
-def test_vjp_outside_qjit_scalar_scalar():
-    """Test that vjp can be used outside of a jitting context on a scalar-scalar function."""
-
-    def f(x):
-        return x**2
-
-    x = jnp.array(4.0)
-    ct = jnp.array(1.0)
-    res, f_vjp = jax.vjp(f, x)
-    expected = tuple([res, f_vjp(ct)])
-    result = C_vjp(f, (x,), ct)
-
-    res_jax, tree_jax = jax.tree_util.tree_flatten(expected)
-    res_cat, tree_cat = jax.tree_util.tree_flatten(result)
-    assert tree_jax == tree_cat
-
-    for r_j, r_c in zip(res_jax, res_cat):
-        assert_allclose(r_j, r_c)
-
-
-def test_vjp_outside_qjit_tuple_scalar():
-    """Test that vjp can be used outside of a jitting context on a tuple-scalar function."""
-
-    def f(x, y):
-        return x**2 + y**2
-
-    x = (jnp.array(4.0), jnp.array(4.0))
-    ct = jnp.array(1.0)
-
-    res, f_vjp = jax.vjp(f, *x)
-    expected = tuple([res, f_vjp(ct)])
-    result = C_vjp(f, x, ct)
-
-    res_jax, tree_jax = jax.tree_util.tree_flatten(expected)
-    res_cat, tree_cat = jax.tree_util.tree_flatten(result)
-    assert tree_jax == tree_cat
-
-    for r_j, r_c in zip(res_jax, res_cat):
-        assert_allclose(r_j, r_c)
-
-
-def test_vjp_outside_qjit_tuple_tuple():
-    """Test that vjp can be used outside of a jitting context on a tuple-tuple function."""
-
-    def f(x, y):
-        return x**2, y**2
-
-    x = (4.0, 4.0)
-    ct = (1.0, 1.0)
-
-    res, f_vjp = jax.vjp(f, *x)
-    expected = tuple([res, f_vjp(ct)])
-    result = C_vjp(f, x, ct)
-
-    res_jax, tree_jax = jax.tree_util.tree_flatten(expected)
-    res_cat, tree_cat = jax.tree_util.tree_flatten(result)
-    assert tree_jax == tree_cat
-
-    for r_j, r_c in zip(res_jax, res_cat):
-        assert_allclose(r_j, r_c)
-
-
-def test_jvp_outside_qjit_scalar_scalar():
-    """Test that jvp can be used outside of a jitting context on a scalar-scalar function."""
-
-    def f(x):
-        return x**2
-
-    x = (4.0,)
-    t = (1.0,)
-
-    expected = jax.jvp(f, x, t)
-    result = C_jvp(f, x, t)
-
-    assert_allclose(expected, result)
-
-
-def test_jvp_outside_qjit_tuple_scalar():
-    """Test that jvp can be used outside of a jitting context on a tuple-scalar function."""
-
-    def f(x, y):
-        return x**2 + y**2
-
-    x = (4.0, 4.0)
-    t = (1.0, 1.0)
-
-    expected = jax.jvp(f, x, t)
-    result = C_jvp(f, x, t)
-
-    assert_allclose(expected, result)
-
-
-def test_jvp_outside_qjit_tuple_tuple():
-    """Test that jvp can be used outside of a jitting context on a tuple-tuple function."""
-
-    def f(x, y):
-        return x**2, y**2
-
-    x = (4.0, 4.0)
-    t = (1.0, 1.0)
-
-    expected = jax.jvp(f, x, t)
-    result = C_jvp(f, x, t)
-
-    assert_allclose(expected, result)
-
-
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
+def test_jvp_against_jax_full_argnum_case_S_SS(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     x, t = (
@@ -169,7 +60,7 @@ def test_jvp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
         [0.1, 0.33],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         f = qp.QNode(circuit_rx, device=qp.device("lightning.qubit", wires=1))
         return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
@@ -188,7 +79,7 @@ def test_jvp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
+def test_jvp_against_jax_full_argnum_case_T_T(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x):
@@ -199,7 +90,7 @@ def test_jvp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
         [jnp.ones([4], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
@@ -216,7 +107,7 @@ def test_jvp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
+def test_jvp_against_jax_full_argnum_case_TT_T(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x1, x2):
@@ -232,7 +123,7 @@ def test_jvp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
         [jnp.ones([3, 2], dtype=float), jnp.ones([2, 3], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
@@ -249,7 +140,7 @@ def test_jvp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
+def test_jvp_against_jax_full_argnum_case_T_TT(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x):
@@ -260,7 +151,7 @@ def test_jvp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
         [jnp.ones([4], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
@@ -279,7 +170,7 @@ def test_jvp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
+def test_jvp_against_jax_full_argnum_case_TT_TT(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x1, x2):
@@ -298,7 +189,7 @@ def test_jvp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
         [jnp.ones([3, 2], dtype=float), jnp.ones([2, 3], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.jvp(f, x, t, method=diff_method, argnums=list(range(len(x))))
 
@@ -317,13 +208,13 @@ def test_jvp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_pytrees_return(diff_method, capture_mode):
+def test_jvp_pytrees_return(diff_method):
     """Test that a JVP with pytrees as return."""
 
     def f(x, y):
         return [x, {"res": y}, x + y]
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow():
         return qp.jvp(f, [0.1, 0.2], [1.0, 1.0], method=diff_method, argnums=[0, 1])
 
@@ -337,13 +228,13 @@ def test_jvp_pytrees_return(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_pytrees_args(diff_method, capture_mode):
+def test_jvp_pytrees_args(diff_method):
     """Test that a JVP with pytrees as args."""
 
     def f(x, y):
         return x["res1"] + y * x["res2"]
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow():
         return qp.jvp(
             f,
@@ -363,13 +254,13 @@ def test_jvp_pytrees_args(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_pytrees_args_and_return(diff_method, capture_mode):
+def test_jvp_pytrees_args_and_return(diff_method):
     """Test that a JVP with pytrees as args."""
 
     def f(x, y):
         return [x["res1"] + y * x["res2"], {"res": y}, x["res1"]]
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow():
         return qp.jvp(
             f,
@@ -389,13 +280,13 @@ def test_jvp_pytrees_args_and_return(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_multi_returns(diff_method, capture_mode):
+def test_jvp_multi_returns(diff_method):
     """Test that a JVP with multiple arg as return."""
 
     def f(x):
         return x, x**2, x**4
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow():
         return qp.jvp(f, [0.3], [1.1], method=diff_method, argnums=[0])
 
@@ -409,7 +300,7 @@ def test_jvp_multi_returns(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
+def test_vjp_against_jax_full_argnum_case_S_SS(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     x, ct = (
@@ -417,7 +308,7 @@ def test_vjp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
         [0.111],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         f = qp.QNode(circuit_rx, device=qp.device("lightning.qubit", wires=1))
         return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
@@ -438,7 +329,7 @@ def test_vjp_against_jax_full_argnum_case_S_SS(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
+def test_vjp_against_jax_full_argnum_case_T_T(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x):
@@ -449,7 +340,7 @@ def test_vjp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
         [jnp.ones([3, 4], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
@@ -469,7 +360,7 @@ def test_vjp_against_jax_full_argnum_case_T_T(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
+def test_vjp_against_jax_full_argnum_case_TT_T(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x1, x2):
@@ -485,7 +376,7 @@ def test_vjp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
         [jnp.ones([2, 6], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
@@ -505,7 +396,7 @@ def test_vjp_against_jax_full_argnum_case_TT_T(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
+def test_vjp_against_jax_full_argnum_case_T_TT(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x):
@@ -516,7 +407,7 @@ def test_vjp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
         [jnp.ones([4], dtype=float), jnp.ones([3, 4], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
@@ -536,7 +427,7 @@ def test_vjp_against_jax_full_argnum_case_T_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
+def test_vjp_against_jax_full_argnum_case_TT_TT(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x1, x2):
@@ -555,7 +446,7 @@ def test_vjp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
         [jnp.ones([6], dtype=float), jnp.ones([2, 6], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         return qp.vjp(f, x, ct, method=diff_method, argnums=list(range(len(x))))
 
@@ -575,7 +466,7 @@ def test_vjp_against_jax_full_argnum_case_TT_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvpvjp_argument_checks(diff_method, capture_mode):
+def test_jvpvjp_argument_checks(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version."""
 
     def f(x1, x2):
@@ -592,11 +483,11 @@ def test_jvpvjp_argument_checks(diff_method, capture_mode):
         [jnp.ones([2, 6], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow1():
         return qp.jvp(f, x, tuple(t), method=diff_method, argnums=list(range(len(x))))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow2():
         return qp.jvp(f, tuple(x), t, method=diff_method, argnums=tuple(range(len(x))))
 
@@ -608,21 +499,21 @@ def test_jvpvjp_argument_checks(diff_method, capture_mode):
     for r_j, r_c in zip(res_jax, res_cat):
         assert_allclose(r_j, r_c)
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_bad1():
         return qp.jvp(f, 33, tuple(t), argnums=list(range(len(x))))
 
     with pytest.raises(ValueError, match="must be a Sequence"):
         C_workflow_bad1()
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_bad2():
         return qp.vjp(f, list(x), 33, argnums=list(range(len(x))))
 
     with pytest.raises(TypeError, match="function output params and cotangents arguments"):
         C_workflow_bad2()
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_bad3():
         return qp.vjp(f, x, ct, argnums="invalid")
 
@@ -631,7 +522,7 @@ def test_jvpvjp_argument_checks(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
+def test_jvp_against_jax_argnum0_case_TT_TT(diff_method):
     """Numerically tests Catalyst's jvp against the JAX version, in case of empty or singular
     argnums argument."""
 
@@ -651,11 +542,11 @@ def test_jvp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
         [jnp.ones([3, 2], dtype=float), jnp.ones([2, 3], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         return qp.jvp(f, x, t[0:1], method=diff_method)
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowB():
         return qp.jvp(f, x, t[0:1], method=diff_method, argnums=[0])
 
@@ -685,7 +576,7 @@ def test_jvp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
+def test_vjp_against_jax_argnum0_case_TT_TT(diff_method):
     """Numerically tests Catalyst's vjp against the JAX version, in case of empty or singular
     argnums argument."""
 
@@ -705,11 +596,11 @@ def test_vjp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
         [jnp.ones([6], dtype=float), jnp.ones([2, 6], dtype=float)],
     )
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         return qp.vjp(f, x, ct, method=diff_method)
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowB():
         return qp.vjp(f, x, ct, method=diff_method, argnums=[0])
 
@@ -743,13 +634,13 @@ def test_vjp_against_jax_argnum0_case_TT_TT(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_pytrees_return(diff_method, capture_mode):
+def test_vjp_pytrees_return(diff_method):
     """Test VJP with pytree return."""
 
     def f(x, y):
         return [x, {"res": y}, x + y]
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         ct2 = [1.0, {"res": 1.0}, 1.0]
         return qp.vjp(f, [0.1, 0.2], ct2, method=diff_method, argnums=[0, 1])
@@ -770,13 +661,13 @@ def test_vjp_pytrees_return(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_pytrees_args(diff_method, capture_mode):
+def test_vjp_pytrees_args(diff_method):
     """Test VJP with pytree args."""
 
     def f(x, y):
         return x["res1"] + y * x["res2"], y
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         ct2 = [1.0, 1.0]
         return qp.vjp(f, [{"res1": 0.1, "res2": 0.2}, 0.3], ct2, method=diff_method, argnums=[0, 1])
@@ -797,13 +688,13 @@ def test_vjp_pytrees_args(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_VJP_pytrees_args_and_return(diff_method, capture_mode):
+def test_VJP_pytrees_args_and_return(diff_method):
     """Test that a VJP with pytrees as args."""
 
     def f(x, y):
         return [x["res1"] + y * x["res2"], {"res": y}, x["res1"]]
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         ct2 = [1.0, {"res": 1.0}, 1.0]
         return qp.vjp(f, [{"res1": 0.1, "res2": 0.2}, 0.3], ct2, method=diff_method, argnums=[0, 1])
@@ -824,13 +715,13 @@ def test_VJP_pytrees_args_and_return(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_multi_return(diff_method, capture_mode):
+def test_vjp_multi_return(diff_method):
     """Test VJP with multiple returns."""
 
     def f(x):
         return x, x**2
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflowA():
         return qp.vjp(f, [0.1], [1.0, 1.0], method=diff_method, argnums=[0])
 
@@ -849,16 +740,16 @@ def test_vjp_multi_return(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_argument_type_checks_correct_inputs(diff_method, capture_mode):
+def test_jvp_argument_type_checks_correct_inputs(diff_method):
     """Test that Catalyst's jvp can JIT compile when given the correct types."""
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_f():
         x = (1.0,)
         tangents = (1.0,)
         return qp.jvp(f_R1_to_R2, x, tangents, method=diff_method, argnums=[0])
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_g():
         x = jnp.array([2.0, 3.0, 4.0])
         tangents = jnp.ones([3], dtype=float)
@@ -866,12 +757,12 @@ def test_jvp_argument_type_checks_correct_inputs(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_argument_type_checks_incompatible_n_inputs(diff_method, capture_mode):
+def test_jvp_argument_type_checks_incompatible_n_inputs(diff_method):
     """Tests error handling of Catalyst's jvp when the number of differentiable params
     and tangent arguments are incompatible.
     """
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         # If `f` takes 1 differentiable param (argnums=[0]), then `tangents` must have length 1
         x = (1.0,)
@@ -886,12 +777,12 @@ def test_jvp_argument_type_checks_incompatible_n_inputs(diff_method, capture_mod
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_argument_type_checks_incompatible_input_types(diff_method, capture_mode):
+def test_jvp_argument_type_checks_incompatible_input_types(diff_method):
     """Tests error handling of Catalyst's jvp when the types of the differentiable
     params and tangent arguments are incompatible.
     """
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         # If `x` has type float, then `tangents` should also have type float
         x = (1.0,)
@@ -903,12 +794,12 @@ def test_jvp_argument_type_checks_incompatible_input_types(diff_method, capture_
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-def test_jvp_argument_type_checks_incompatible_input_shapes(diff_method, capture_mode):
+def test_jvp_argument_type_checks_incompatible_input_shapes(diff_method):
     """Tests error handling of Catalyst's jvp when the shapes of the differentiable
     params and tangent arguments are incompatible.
     """
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         # If `x` has shape (3,), then `tangents` must also have shape (3,),
         # but it has shape (4,)
@@ -923,57 +814,34 @@ def test_jvp_argument_type_checks_incompatible_input_shapes(diff_method, capture
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-@pytest.mark.parametrize("vjp_fn", (qp.vjp, C_vjp))
-def test_vjp_argument_type_checks_correct_inputs(diff_method, vjp_fn, capture_mode):
+def test_vjp_argument_type_checks_correct_inputs(diff_method):
     """Test that Catalyst's vjp can JIT compile when given the correct types."""
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_f():
         x = (1.0,)
         cotangents = (1.0, 1.0)
-        return vjp_fn(f_R1_to_R2, x, cotangents, method=diff_method, argnums=[0])
+        return qp.vjp(f_R1_to_R2, x, cotangents, method=diff_method, argnums=[0])
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow_g():
         x = jnp.array([2.0, 3.0, 4.0])
         cotangents = jnp.ones([2], dtype=float)
-        return vjp_fn(g_R3_to_R2, [1, x], [cotangents], method=diff_method, argnums=[1])
-
-
-@pytest.mark.old_frontend
-@pytest.mark.parametrize("diff_method", diff_methods)
-def test_vjp_argument_type_checks_incompatible_n_inputs(diff_method):
-    """Tests error handling of Catalyst's vjp when the number of function output params
-    and cotangent arguments are incompatible.
-    """
-
-    @qjit(capture=False)
-    def C_workflow():
-        # If `f` returns two outputs, then `cotangents` must have length 2
-        x = (1.0,)
-        cotangents = (1.0,)
-        return C_vjp(f_R1_to_R2, x, cotangents, method=diff_method, argnums=[0])
-
-    with pytest.raises(
-        TypeError,
-        match=("number of cotangent and number of function output parameters in"),
-    ):
-        C_workflow()
+        return qp.vjp(g_R3_to_R2, [1, x], [cotangents], method=diff_method, argnums=[1])
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-@pytest.mark.parametrize("vjp_fn", (qp.vjp, C_vjp))
-def test_vjp_argument_type_checks_incompatible_input_types(diff_method, vjp_fn, capture_mode):
+def test_vjp_argument_type_checks_incompatible_input_types(diff_method):
     """Tests error handling of Catalyst's vjp when the types of the function output params
     and cotangent arguments are incompatible.
     """
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         # If `x` has type float, then `cotangents` should also have type float
         x = (1.0,)
         cotangents = (1, 1)
-        return vjp_fn(f_R1_to_R2, x, cotangents, method=diff_method, argnums=[0])
+        return qp.vjp(f_R1_to_R2, x, cotangents, method=diff_method, argnums=[0])
 
     with pytest.raises(
         TypeError,
@@ -983,19 +851,18 @@ def test_vjp_argument_type_checks_incompatible_input_types(diff_method, vjp_fn, 
 
 
 @pytest.mark.parametrize("diff_method", diff_methods)
-@pytest.mark.parametrize("vjp_fn", (qp.vjp, C_vjp))
-def test_vjp_argument_type_checks_incompatible_input_shapes(diff_method, vjp_fn, capture_mode):
+def test_vjp_argument_type_checks_incompatible_input_shapes(diff_method):
     """Tests error handling of Catalyst's vjp when the shapes of the function output params
     and cotangent arguments are incompatible.
     """
 
-    @qjit(capture=capture_mode)
+    @qjit
     def C_workflow():
         # If `f` returns object with shape (2,), then `cotangents` must also have
         # shape (2,), but it has shape (3,)
         x = jnp.array([2.0, 3.0, 4.0])
         cotangents = jnp.ones([3], dtype=float)
-        return vjp_fn(g_R3_to_R2, [1, x], [cotangents], method=diff_method, argnums=[1])
+        return qp.vjp(g_R3_to_R2, [1, x], [cotangents], method=diff_method, argnums=[1])
 
     with pytest.raises(
         ValueError,

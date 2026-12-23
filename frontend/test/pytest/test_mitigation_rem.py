@@ -593,8 +593,7 @@ def test_gradient_through_probs(cached):
         calibration_matrices = cm if cached else None
         return mitigate_with_rem(circuit, calibration_matrices=calibration_matrices)(x)[0]
 
-    # Like the QNode gradient tests in test_gradient.py, differentiate with capture=False.
-    gradient = catalyst.qjit(qp.grad(mitigated_p0), capture=False)(x)
+    gradient = catalyst.qjit(qp.grad(mitigated_p0))(x)
 
     raw_probs_gradient = np.array([-np.sin(x) / 2, np.sin(x) / 2])
     expected = np.linalg.solve(_transition_matrix(cm), raw_probs_gradient)[0]

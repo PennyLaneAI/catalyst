@@ -21,7 +21,6 @@ from collections import namedtuple
 
 import jax
 import pytest
-from jax import make_jaxpr
 from jax._src.lib.mlir import ir
 from jax.interpreters.mlir import ir_constant, make_ir_context
 
@@ -29,7 +28,6 @@ from catalyst.jax_primitives import (
     _qextract_lowering,
     _qinsert_lowering,
     extract_scalar,
-    get_call_jaxpr,
     safe_cast_to_f64,
     set_estimated_iterations_attr,
     unconditional_to_conditional_if_probs,
@@ -199,17 +197,6 @@ def test_set_estimated_iterations_attr_rejects_negative():
     operation is required to trigger the guard."""
     with pytest.raises(ValueError, match="'estimated_iterations' must be non-negative"):
         set_estimated_iterations_attr(None, -1.0)
-
-
-def test_get_call_jaxpr():
-    """Test get_call_jaxpr raises AsserionError if no function primitive exists."""
-
-    def f(x):
-        return x * x
-
-    jaxpr = make_jaxpr(f)(2.0)
-    with pytest.raises(AssertionError, match="No call_jaxpr found in the JAXPR"):
-        _ = get_call_jaxpr(jaxpr)
 
 
 if __name__ == "__main__":

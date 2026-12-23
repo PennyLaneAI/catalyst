@@ -33,7 +33,7 @@ import pennylane2 as qp
 import pytest
 from jax import numpy as jnp
 
-from catalyst import jacobian, qjit
+from catalyst import qjit
 
 pytestmark = pytest.mark.old_frontend
 
@@ -167,17 +167,17 @@ def test_state(backend):
     assert np.allclose(ref, observed)
 
 
-def test_gradient(backend):
+def test_gradient_requires_fixed_device_wires(backend):
     """
-    Test that a circuit with automatic qubit management can be used with gradients.
+    Captured derivatives currently require the device to specify its wires.
     """
     dev = qp.device(backend)
 
-    @qjit(capture=False)
     @qp.qnode(dev)
     def circuit(params):
         qp.RX(params[0], wires=1)
         qp.RY(params[1], wires=2)
         return qp.expval(qp.PauliZ(0))
 
-    assert jnp.allclose(jacobian(circuit)(jnp.array([0.37, 0.42])), jnp.zeros(2))
+    with pytest.raises(NotImplementedError, match="devices must specify wires"):
+        qjit(qp.jacobian(circuit))(jnp.array([0.37, 0.42]))

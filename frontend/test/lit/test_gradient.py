@@ -21,7 +21,7 @@ import jax.numpy as jnp
 import numpy as np
 import pennylane2 as qp
 
-from catalyst import grad, qjit
+from catalyst import qjit
 
 
 # CHECK-LABEL: public @jit_grad_default
@@ -121,27 +121,6 @@ def grad_range_change():
 
 
 print(grad_range_change.mlir)
-
-
-# CHECK-LABEL: public @jit_grad_hoist_constant(%arg0
-# old_frontend: checks hoisting observable constants into gradient arguments.
-@qjit(capture=False, target="mlir")
-def grad_hoist_constant(params: jax.core.ShapedArray([2], float)):
-    @qp.qnode(qp.device("lightning.qubit", wires=3))
-    def circuit(params):
-        qp.CRX(params[0], wires=[0, 1])
-        qp.CRX(params[0], wires=[0, 2])
-        # CHECK-NEXT: [[const:%.+]] = stablehlo.constant dense<[2.{{0+}}e-01, -5.3{{0+}}e-01]
-        h_coeffs = np.array([0.2, -0.53])
-        h_obs = [qp.PauliX(0) @ qp.PauliZ(1), qp.PauliZ(0) @ qp.Hadamard(2)]
-        return qp.expval(qp.Hamiltonian(h_coeffs, h_obs))
-
-    # CHECK-NEXT {{%.+}} = gradient.grad fd @module_circuit::@circuit([[const]], %arg0)
-    h = grad(circuit, method="fd", argnums=[0])
-    return h(params)
-
-
-print(grad_hoist_constant.mlir)
 
 
 # CHECK-LABEL: @test_gradient_used_twice
@@ -251,115 +230,6 @@ def test_diff_const_paramshift(params: jax.core.ShapedArray([2], float)):
 
 
 print(test_diff_const_paramshift.mlir)
-
-# ---
-
-
-# CHECK-LABEL: @test_diff_const_adjoint
-# old_frontend: checks tape-based differentiation preprocessing before IR lowering.
-@qjit(capture=False, target="mlir")
-def test_diff_const_adjoint(params: jax.core.ShapedArray([2], float)):
-    """Test non-differentiable operations *are* decomposed even when constant with adjoint.
-    State preparations & unitaries are exempted from this and can be skipped if constant.
-    """
-
-    @qp.qnode(qp.device("lightning.qubit", wires=4), diff_method="adjoint")
-    def cost(params: jax.core.ShapedArray([2], float)):
-        qp.StatePrep(np.ones((2**2,), dtype=float) / 2, wires=range(2))
-        qp.Rot(0.3, 0.4, 0.5, wires=0)
-        qp.QubitUnitary(np.ones((2, 2)), wires=[1])
-        qp.DoubleExcitation(params[1], wires=[0, 1, 2, 3])
-        return qp.expval(qp.PauliZ(0))
-
-    # CHECK: set_state
-    # CHECK-NOT: "Rot"
-    # CHECK: unitary
-    return qp.grad(cost)(params)
-
-
-print(test_diff_const_adjoint.mlir)
-
-# ---
-
-
-# CHECK-LABEL: @test_diff_dynamic_paramshift
-# old_frontend: checks tape-based differentiation preprocessing before IR lowering.
-@qjit(capture=False, target="mlir")
-def test_diff_dynamic_paramshift(params: jax.core.ShapedArray([2], float)):
-    """Test non-differentiable operations are decomposed when active with param-shift."""
-
-    @qp.qnode(qp.device("lightning.qubit", wires=4), diff_method="parameter-shift")
-    def cost(params: jax.core.ShapedArray([2], float)):
-        qp.StatePrep(jnp.ones((2**2,), dtype=float) / 2, wires=range(2))
-        qp.Rot(*params, 0.5, wires=0)
-        qp.QubitUnitary(jnp.ones((2, 2)), wires=[1])
-        qp.DoubleExcitation(params[1], wires=[0, 1, 2, 3])
-        return qp.expval(qp.PauliZ(0))
-
-    # CHECK-NOT: set_state
-    # COM: Rot is supported by the two-term shift rule
-    # CHECK: "Rot"
-    # CHECK-NOT: unitary
-    return qp.grad(cost)(params)
-
-
-print(test_diff_dynamic_paramshift.mlir)
-
-# ---
-
-
-# CHECK-LABEL: @test_diff_dynamic_adjoint
-# old_frontend: checks tape-based differentiation preprocessing before IR lowering.
-@qjit(capture=False, target="mlir")
-def test_diff_dynamic_adjoint(params: jax.core.ShapedArray([2], float)):
-    """Test non-differentiable operations are decomposed when active with adjoint."""
-
-    @qp.qnode(qp.device("lightning.qubit", wires=4), diff_method="adjoint")
-    def cost(params: jax.core.ShapedArray([2], float)):
-        qp.StatePrep(jnp.ones((2**2,), dtype=float) / 2, wires=range(2))
-        qp.Rot(*params, 0.5, wires=0)
-        qp.QubitUnitary(jnp.ones((2, 2)), wires=[1])
-        qp.DoubleExcitation(params[1], wires=[0, 1, 2, 3])
-        return qp.expval(qp.PauliZ(0))
-
-    # CHECK-NOT: set_state
-    # CHECK-NOT: "Rot"
-    # CHECK-NOT: unitary
-    return qp.grad(cost)(params)
-
-
-print(test_diff_dynamic_adjoint.mlir)
-
-# ---
-
-
-# CHECK-LABEL: @test_non_diff_ops_in_cost_and_grad
-# old_frontend: checks tape-based differentiation preprocessing before IR lowering.
-@qjit(capture=False, target="mlir")
-def test_non_diff_ops_in_cost_and_grad(params: jax.core.ShapedArray([2], float)):
-    """Test decomposition when invoking both the function and its derivative."""
-
-    @qp.qnode(qp.device("lightning.qubit", wires=4), diff_method="adjoint")
-    def cost(params: jax.core.ShapedArray([2], float)):
-        qp.StatePrep(jnp.ones((2**2,), dtype=float) / 2, wires=range(2))
-        qp.Rot(*params, 0.5, wires=0)
-        qp.QubitUnitary(jnp.ones((2, 2)), wires=[1])
-        qp.DoubleExcitation(params[1], wires=[0, 1, 3, 4])
-        return qp.expval(qp.PauliZ(0))
-
-    # CHECK func.func public @cost
-    # CHECK: set_state
-    # CHECK: "Rot"
-    # CHECK: unitary
-
-    # CHECK func.func public @cost_1
-    # CHECK-NOT: set_state
-    # CHECK-NOT: "Rot"
-    # CHECK-NOT: unitary
-    return cost(params), qp.grad(cost)(params)
-
-
-print(test_non_diff_ops_in_cost_and_grad.mlir)
 
 # ---
 

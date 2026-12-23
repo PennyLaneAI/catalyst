@@ -114,7 +114,7 @@ def _invert_2x2(matrix: jax.Array) -> jax.Array:
     """Invert a 2x2 matrix with the closed-form adjugate formula.
 
     Note: used instead of ``jnp.linalg.inv``, which lowers to a LAPACK call that
-    ``catalyst.grad`` cannot differentiate.
+    ``pennylane2.grad`` cannot differentiate.
     """
     a, b = matrix[0, 0], matrix[0, 1]
     c, d = matrix[1, 0], matrix[1, 1]

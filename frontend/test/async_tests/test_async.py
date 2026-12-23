@@ -19,7 +19,7 @@ import pennylane2 as qp
 import pytest
 from jax import numpy as jnp
 
-from catalyst import adjoint, grad, qjit
+from catalyst import adjoint, qjit
 
 # We are explicitly testing that when something is not assigned
 # the use is awaited.
@@ -68,7 +68,6 @@ def test_qnode_execution(backend):
 # ("parameter-shift", "auto"), ("adjoint", "auto")]
 @pytest.mark.parametrize("diff_methods", [("finite-diff", "fd")])
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-@pytest.mark.old_frontend
 def test_gradient(inp, diff_methods, backend):
     """Parameter shift and finite diff generate multiple QNode that are run async."""
 
@@ -76,10 +75,10 @@ def test_gradient(inp, diff_methods, backend):
         qp.RX(x * 2, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(async_qnodes=True, capture=False)
+    @qjit(async_qnodes=True)
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method=diff_methods[0])(f)
-        h = grad(g, method=diff_methods[1])
+        h = qp.grad(g, method=diff_methods[1])
         return h(x)
 
     def interpreted(x):
@@ -326,7 +325,6 @@ def test_qnode_exception_dependency(order, backend):
 # ("parameter-shift", "auto"), ("adjoint", "auto")]
 @pytest.mark.parametrize("diff_methods", [("finite-diff", "fd")])
 @pytest.mark.parametrize("inp", [1.0])
-@pytest.mark.old_frontend
 def test_gradient_exception(inp, diff_methods, backend):
     """Parameter shift and finite diff generate multiple QNode that are run async."""
 
@@ -335,10 +333,10 @@ def test_gradient_exception(inp, diff_methods, backend):
         qp.CNOT(wires=[0, y])
         return qp.expval(qp.PauliY(0))
 
-    @qjit(async_qnodes=True, capture=False)
+    @qjit(async_qnodes=True)
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method=diff_methods[0])(f)
-        h = grad(g, method=diff_methods[1], argnums=[0])
+        h = qp.grad(g, method=diff_methods[1], argnums=[0])
         return h(x, 0)
 
     msg = "Unrecoverable error"

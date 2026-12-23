@@ -17,10 +17,9 @@ of quantum operations, measurements, and observables to JAXPR.
 
 import functools
 import sys
-from dataclasses import dataclass
 from enum import Enum
 from itertools import chain
-from typing import Iterable, List, Union
+from typing import Iterable, List
 
 import jax
 import numpy as np
@@ -132,7 +131,6 @@ with Patcher(
         create_call_op,
         detect_measurement_process,
         get_cached,
-        get_call_jaxpr,
         get_mlir_attribute_from_pyval,
         get_symbolref,
         lower_callable,
@@ -164,7 +162,6 @@ from catalyst.jax_extras import (
     switch_expansion_strategy,
     while_loop_expansion_strategy,
 )
-from catalyst.utils.calculate_grad_shape import Signature, calculate_grad_shape
 from catalyst.utils.extra_bindings import FromElementsOp, TensorExtractOp
 from catalyst.utils.runtime_artifacts import record_runtime_artifact
 from catalyst.utils.types import convert_shaped_arrays_to_tensors
@@ -335,22 +332,14 @@ while_p = DynshapePrimitive("while_loop")
 while_p.multiple_results = True
 for_p = DynshapePrimitive("for_loop")
 for_p.multiple_results = True
-grad_p = Primitive("grad")
-grad_p.multiple_results = True
 func_p = core.CallPrimitive("func")
 func_p.multiple_results = True
-jvp_p = Primitive("jvp")
-jvp_p.multiple_results = True
-vjp_p = Primitive("vjp")
-vjp_p.multiple_results = True
 adjoint_p = Primitive("adjoint")
 adjoint_p.multiple_results = True
 print_p = Primitive("debug_print")
 print_p.multiple_results = True
 python_callback_p = Primitive("python_callback")
 python_callback_p.multiple_results = True
-value_and_grad_p = Primitive("value_and_grad")
-value_and_grad_p.multiple_results = True
 assert_p = Primitive("assert")
 assert_p.multiple_results = True
 set_state_p = Primitive("state_prep")
@@ -701,95 +690,6 @@ def _diff_method_attribute(ctx, method: str):
     )
 
 
-@dataclass
-class GradParams:
-    """Common gradient parameters. The parameters are expected to be checked before the creation of
-    this structure"""
-
-    method: str
-    scalar_out: bool
-    h: float
-    argnums: Union[int, List]
-    scalar_argnums: bool = None
-    expanded_argnums: List[int] = None
-    with_value: bool = False  # if true it calls value_and_grad instead of grad
-
-
-@grad_p.def_impl
-def _grad_def_impl(ctx, *args, jaxpr, fn, grad_params):  # pragma: no cover
-    raise NotImplementedError()
-
-
-@grad_p.def_abstract_eval
-def _grad_abstract(*args, jaxpr, fn, grad_params):
-    """This function is called with abstract arguments for tracing."""
-    signature = Signature(jaxpr.consts + jaxpr.in_avals, jaxpr.out_avals)
-    offset = len(jaxpr.consts)
-    new_argnums = [num + offset for num in grad_params.expanded_argnums]
-    transformed_signature = calculate_grad_shape(signature, new_argnums)
-    return tuple(transformed_signature.get_results())
-
-
-def _grad_lowering(ctx, *args, jaxpr, fn, grad_params):
-    """Lowering function to gradient.
-    Args:
-        ctx: the MLIR context
-        args: the points in the function in which we are to calculate the derivative
-        jaxpr: the jaxpr representation of the grad op
-        fn (GradCallable): the function to be differentiated
-        method: the method used for differentiation
-        h: the difference for finite difference. May be None when fn is not finite difference.
-        argnums: argument indices which define over which arguments to
-            differentiate.
-    """
-    consts = []
-    offset = len(args) - len(jaxpr.consts)
-    for i, jax_array_or_tracer in enumerate(jaxpr.consts):
-        if isinstance(jax_array_or_tracer, jax._src.interpreters.partial_eval.DynamicJaxprTracer):
-            # There are some cases where this value cannot be converted into
-            # a jax.numpy.array.
-            # in that case we get it from the arguments.
-            consts.append(args[offset + i])
-        else:
-            # ``ir.DenseElementsAttr.get()`` constructs a dense elements attribute from an array of
-            # element values. This doesn't support ``jaxlib.xla_extension.Array``, so we have to
-            # cast such constants to numpy array types.
-            const = jax_array_or_tracer
-            const_type = ir.RankedTensorType.get(const.shape, mlir.dtype_to_ir_type(const.dtype))
-            nparray = np.asarray(const)
-            attr = ir.DenseElementsAttr.get(nparray, type=const_type)
-            constval = StableHLOConstantOp(attr).results
-            consts.append(constval)
-
-    method, h, argnums = grad_params.method, grad_params.h, grad_params.expanded_argnums
-    mlir_ctx = ctx.module_context.context
-    finiteDiffParam = None
-    if h:
-        f64 = ir.F64Type.get(mlir_ctx)
-        finiteDiffParam = ir.FloatAttr.get(f64, h)
-    offset = len(jaxpr.consts)
-    new_argnums = [num + offset for num in argnums]
-    argnum_numpy = np.array(new_argnums)
-    diffArgIndices = ir.DenseIntElementsAttr.get(argnum_numpy)
-    func_op = lower_jaxpr(ctx, jaxpr, (method, h, *argnums))
-    symbol_ref = get_symbolref(ctx, func_op)
-    output_types = list(map(mlir.aval_to_ir_types, ctx.avals_out))
-    flat_output_types = util.flatten(output_types)
-
-    len_args = len(args)
-    index = len_args - len(consts)
-    args_and_consts = consts + list(args[:index])
-
-    return GradOp(
-        flat_output_types,
-        _diff_method_attribute(mlir_ctx, method),
-        symbol_ref,
-        mlir.flatten_ir_values(args_and_consts),
-        diffArgIndices=diffArgIndices,
-        finiteDiffParam=finiteDiffParam,
-    ).results
-
-
 # pylint: disable=too-many-arguments
 def _capture_grad_lowering(ctx, *args, argnums, jaxpr, n_consts, method, h, fn, scalar_out):
     mlir_ctx = ctx.module_context.context
@@ -799,6 +699,7 @@ def _capture_grad_lowering(ctx, *args, argnums, jaxpr, n_consts, method, h, fn, 
     new_argnums = [num + n_consts for num in argnums]
     argnum_numpy = np.array(new_argnums)
     diffArgIndices = ir.DenseIntElementsAttr.get(argnum_numpy)
+    jaxpr = pe.convert_constvars_jaxpr(jaxpr)
     func_op = lower_jaxpr(ctx, jaxpr, (method, h, *new_argnums), fn=fn)
     symbol_ref = get_symbolref(ctx, func_op)
     output_types = list(map(mlir.aval_to_ir_types, ctx.avals_out))
@@ -816,79 +717,6 @@ def _capture_grad_lowering(ctx, *args, argnums, jaxpr, n_consts, method, h, fn, 
 
 # value_and_grad
 #
-@value_and_grad_p.def_impl
-def _value_and_grad_def_impl(ctx, *args, jaxpr, fn, grad_params):  # pragma: no cover
-    raise NotImplementedError()
-
-
-@value_and_grad_p.def_abstract_eval
-def _value_and_grad_abstract(*args, jaxpr, fn, grad_params):  # pylint: disable=unused-argument
-    """This function is called with abstract arguments for tracing.
-    Note: argument names must match these of `_value_and_grad_lowering`."""
-
-    signature = Signature(jaxpr.consts + jaxpr.in_avals, jaxpr.out_avals)
-    offset = len(jaxpr.consts)
-    new_argnums = [num + offset for num in grad_params.expanded_argnums]
-    transformed_signature = calculate_grad_shape(signature, new_argnums)
-    return tuple(jaxpr.out_avals + transformed_signature.get_results())
-
-
-def _value_and_grad_lowering(ctx, *args, jaxpr, fn, grad_params):
-    """
-    Returns:
-        MLIR results
-    """
-    consts = []
-    offset = len(args) - len(jaxpr.consts)
-    for i, jax_array_or_tracer in enumerate(jaxpr.consts):
-        if not isinstance(
-            jax_array_or_tracer, jax._src.interpreters.partial_eval.DynamicJaxprTracer
-        ):
-            # ``ir.DenseElementsAttr.get()`` constructs a dense elements attribute from an array of
-            # element values. This doesn't support ``jaxlib.xla_extension.Array``, so we have to
-            # cast such constants to numpy array types.
-            const = jax_array_or_tracer
-            const_type = ir.RankedTensorType.get(const.shape, mlir.dtype_to_ir_type(const.dtype))
-            nparray = np.asarray(const)
-            attr = ir.DenseElementsAttr.get(nparray, type=const_type)
-            constval = StableHLOConstantOp(attr).results
-            consts.append(constval)
-        else:
-            # There are some cases where this value cannot be converted into
-            # a jax.numpy.array.
-            # in that case we get it from the arguments.
-            consts.append(args[offset + i])
-
-    len_args = len(args)
-    index = len_args - len(consts)
-    args = list(args[0:index])
-    method, h, argnums = grad_params.method, grad_params.h, grad_params.expanded_argnums
-    mlir_ctx = ctx.module_context.context
-    new_argnums = np.array([len(jaxpr.consts) + num for num in argnums])
-
-    output_types = list(map(mlir.aval_to_ir_types, ctx.avals_out))
-    flat_output_types = util.flatten(output_types)
-
-    constants = consts
-
-    consts_and_args = constants + args
-    func_call_jaxpr = get_call_jaxpr(jaxpr)
-    func_args = consts_and_args[: len(func_call_jaxpr.invars)]
-    val_result_types = flat_output_types[: len(flat_output_types) - len(argnums)]
-    gradient_result_types = flat_output_types[len(flat_output_types) - len(argnums) :]
-
-    func_op = lower_jaxpr(ctx, jaxpr, (method, h, *argnums))
-
-    symbol_ref = get_symbolref(ctx, func_op)
-    return ValueAndGradOp(
-        val_result_types,
-        gradient_result_types,
-        _diff_method_attribute(mlir_ctx, method),
-        symbol_ref,
-        mlir.flatten_ir_values(func_args),
-        diffArgIndices=ir.DenseIntElementsAttr.get(new_argnums),
-        finiteDiffParam=ir.FloatAttr.get(ir.F64Type.get(mlir_ctx), h) if h else None,
-    ).results
 
 
 def _capture_value_and_grad_lowering(ctx, *args, jaxpr, fn, h, method, argnums):
@@ -922,55 +750,6 @@ def _capture_value_and_grad_lowering(ctx, *args, jaxpr, fn, h, method, argnums):
 #
 # vjp/jvp
 #
-@jvp_p.def_impl
-def _jvp_def_impl(ctx, *args, jaxpr, fn, grad_params):  # pragma: no cover
-    raise NotImplementedError()
-
-
-@jvp_p.def_abstract_eval
-def _jvp_abstract(*args, jaxpr, fn, grad_params):  # pylint: disable=unused-argument
-    """This function is called with abstract arguments for tracing.
-    Note: argument names must match these of `_jvp_lowering`."""
-    return jaxpr.out_avals + jaxpr.out_avals
-
-
-def _jvp_lowering(ctx, *args, jaxpr, fn, grad_params):
-    """
-    Returns:
-        MLIR results
-    """
-    args = list(args)
-    method, h, argnums = grad_params.method, grad_params.h, grad_params.expanded_argnums
-    mlir_ctx = ctx.module_context.context
-    new_argnums = np.array([len(jaxpr.consts) + num for num in argnums])
-
-    output_types = list(map(mlir.aval_to_ir_types, ctx.avals_out))
-    flat_output_types = util.flatten(output_types)
-    constants = [
-        StableHLOConstantOp(ir.DenseElementsAttr.get(np.asarray(const))).results
-        for const in jaxpr.consts
-    ]
-    consts_and_args = constants + args
-    func_call_jaxpr = get_call_jaxpr(jaxpr)
-    func_args = consts_and_args[: len(func_call_jaxpr.invars)]
-    tang_args = consts_and_args[len(func_call_jaxpr.invars) :]
-
-    func_op = lower_jaxpr(ctx, jaxpr, (method, h, *argnums))
-
-    assert (
-        len(flat_output_types) % 2 == 0
-    ), f"The total number of result tensors is expected to be even, not {len(flat_output_types)}"
-    symbol_ref = get_symbolref(ctx, func_op)
-    return JVPOp(
-        flat_output_types[: len(flat_output_types) // 2],
-        flat_output_types[len(flat_output_types) // 2 :],
-        _diff_method_attribute(mlir_ctx, method),
-        symbol_ref,
-        mlir.flatten_ir_values(func_args),
-        mlir.flatten_ir_values(tang_args),
-        diffArgIndices=ir.DenseIntElementsAttr.get(new_argnums),
-        finiteDiffParam=ir.FloatAttr.get(ir.F64Type.get(mlir_ctx), h) if h else None,
-    ).results
 
 
 def _capture_jvp_lowering(ctx, *args, jaxpr, fn, method, argnums, h):
@@ -1003,56 +782,6 @@ def _capture_jvp_lowering(ctx, *args, jaxpr, fn, method, argnums, h):
         mlir.flatten_ir_values(func_args),
         mlir.flatten_ir_values(d_args),
         diffArgIndices=ir.DenseIntElementsAttr.get(array_argnums),
-        finiteDiffParam=ir.FloatAttr.get(ir.F64Type.get(mlir_ctx), h) if h else None,
-    ).results
-
-
-@vjp_p.def_impl
-def _vjp_def_impl(ctx, *args, jaxpr, fn, grad_params):  # pragma: no cover
-    raise NotImplementedError()
-
-
-@vjp_p.def_abstract_eval
-# pylint: disable=unused-argument
-def _vjp_abstract(*args, jaxpr, fn, grad_params):
-    """This function is called with abstract arguments for tracing."""
-    return jaxpr.out_avals + [jaxpr.in_avals[i] for i in grad_params.expanded_argnums]
-
-
-def _vjp_lowering(ctx, *args, jaxpr, fn, grad_params):
-    """
-    Returns:
-        MLIR results
-    """
-    args = list(args)
-    method, h, argnums = grad_params.method, grad_params.h, grad_params.expanded_argnums
-    mlir_ctx = ctx.module_context.context
-    new_argnums = np.array([len(jaxpr.consts) + num for num in argnums])
-
-    output_types = list(map(mlir.aval_to_ir_types, ctx.avals_out))
-    flat_output_types = util.flatten(output_types)
-    constants = [
-        StableHLOConstantOp(ir.DenseElementsAttr.get(np.asarray(const))).results
-        for const in jaxpr.consts
-    ]
-    consts_and_args = constants + args
-    func_call_jaxpr = get_call_jaxpr(jaxpr)
-    func_args = consts_and_args[: len(func_call_jaxpr.invars)]
-    cotang_args = consts_and_args[len(func_call_jaxpr.invars) :]
-    func_result_types = flat_output_types[: len(flat_output_types) - len(argnums)]
-    vjp_result_types = flat_output_types[len(flat_output_types) - len(argnums) :]
-
-    func_op = lower_jaxpr(ctx, jaxpr, (method, h, *argnums))
-
-    symbol_ref = get_symbolref(ctx, func_op)
-    return VJPOp(
-        func_result_types,
-        vjp_result_types,
-        _diff_method_attribute(mlir_ctx, method),
-        symbol_ref,
-        mlir.flatten_ir_values(func_args),
-        mlir.flatten_ir_values(cotang_args),
-        diffArgIndices=ir.DenseIntElementsAttr.get(new_argnums),
         finiteDiffParam=ir.FloatAttr.get(ir.F64Type.get(mlir_ctx), h) if h else None,
     ).results
 
@@ -3306,7 +3035,6 @@ CUSTOM_LOWERING_RULES = (
     (while_p, _while_loop_lowering),
     (for_p, _for_loop_lowering),
     (pl_for_loop_prim, _pl_for_loop_lowering),
-    (grad_p, _grad_lowering),
     (pl_jac_prim, _capture_grad_lowering),
     (pl_vjp_prim, _capture_vjp_lowering),
     (pl_jvp_prim, _capture_jvp_lowering),
@@ -3314,14 +3042,11 @@ CUSTOM_LOWERING_RULES = (
     (pl_while_loop_prim, _pl_while_loop_lowering),
     (pl_cond_prim, _pl_cond_lowering),
     (func_p, _func_lowering),
-    (jvp_p, _jvp_lowering),
-    (vjp_p, _vjp_lowering),
     (adjoint_p, _adjoint_lowering),
     (print_p, _print_lowering),
     (assert_p, _assert_lowering),
     (python_callback_p, _python_callback_lowering),
     (get_runtime_call_prim(), _runtime_call_lowering),
-    (value_and_grad_p, _value_and_grad_lowering),
     (set_state_p, _set_state_lowering),
     (set_basis_state_p, _set_basis_state_lowering),
     (sin_p, _sin_lowering2),
