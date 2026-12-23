@@ -39,7 +39,6 @@ from pennylane2.measurements import (
 )
 from pennylane2.transforms.decompose import _resolve_gate_set
 
-from catalyst.api_extensions import HybridCtrl
 from catalyst.device.op_support import (
     is_active,
     is_controllable,
@@ -249,7 +248,7 @@ def decompose_ops_to_unitary(tape, convert_to_matrix_ops):
     new_operations = []
 
     for op in tape.operations:
-        if op.name in convert_to_matrix_ops or isinstance(op, HybridCtrl):
+        if op.name in convert_to_matrix_ops:
             try:
                 mat = op.matrix()
             except Exception as e:

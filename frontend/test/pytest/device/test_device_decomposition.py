@@ -14,16 +14,10 @@
 
 """Unit test module for catalyst/device/decomposition.py"""
 
-import platform
-
-import numpy as np
 import pennylane2 as qp
 import pytest
 from pennylane2.devices.capabilities import DeviceCapabilities, OperatorProperties
-from utils import CONFIG_CUSTOM_DEVICE
 
-from catalyst import CompileError, ctrl, qjit
-from catalyst.compiler import get_lib_path
 from catalyst.device.decomposition import catalyst_decomposer
 
 
@@ -80,92 +74,6 @@ class TestGateAliases:
         )
         assert type(decomp[0]) is expected_type
         assert type(decomp[0].base) is base
-
-
-class NoUnitaryDevice(qp.devices.Device):
-    """Custom device used for testing purposes."""
-
-    config_filepath = CONFIG_CUSTOM_DEVICE
-
-    def __init__(self, shots=None, wires=None):
-        super().__init__(wires=wires, shots=shots)
-        self.qjit_capabilities = self.capabilities
-
-    def apply(self, operations, **kwargs):
-        """Unused"""
-        raise RuntimeError("Only C/C++ interface is defined")
-
-    @staticmethod
-    def get_c_interface():
-        """Returns a tuple consisting of the device name, and
-        the location to the shared object with the C/C++ device implementation.
-        """
-        system_extension = ".dylib" if platform.system() == "Darwin" else ".so"
-        lib_path = (
-            get_lib_path("runtime", "RUNTIME_LIB_DIR") + "/librtd_null_qubit" + system_extension
-        )
-        return "NullQubit", lib_path
-
-    def execute(self, circuits, execution_config):
-        """Execution."""
-        return circuits, execution_config
-
-
-NoUnitaryDevice.capabilities.operations.pop("QubitUnitary")
-
-
-@pytest.mark.old_frontend
-class TestControlledDecomposition:
-    """Test behaviour around the decomposition of the `Controlled` class."""
-
-    def test_no_matrix(self, backend):
-        """Test that controlling an operation without a matrix method raises an error."""
-
-        dev = qp.device(backend, wires=4)
-
-        class OpWithNoMatrix(qp.operation.Operation):
-            """Op without a matrix or decomp"""
-
-        @qp.qnode(dev)
-        def f():
-            ctrl(OpWithNoMatrix(wires=[0, 1]), control=[2, 3])
-            return qp.probs()
-
-        circuit = qjit(f, target="jaxpr", capture=False)
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit()
-
-    def test_no_unitary_support(self):
-        """Test that unknown controlled operations without QubitUnitary support raise an error."""
-
-        class UnknownOp(qp.operation.Operation):
-            """An unknown operation"""
-
-            def matrix(self):
-                """The matrix"""
-                return np.array(
-                    [
-                        [1.0, 0.0, 0.0, 0.0],
-                        [0.0, 1.0, 0.0, 0.0],
-                        [0.0, 0.0, 1.0, 0.0],
-                        [0.0, 0.0, 0.0, 1.0],
-                    ],
-                    dtype=np.complex128,
-                )
-
-        dev = NoUnitaryDevice(wires=4)
-
-        @qp.set_shots(4)
-        @qp.qnode(dev)
-        def f():
-            ctrl(UnknownOp(wires=[0, 1]), control=[2, 3])
-            return qp.probs()
-
-        circuit = qjit(f, target="jaxpr", capture=False)
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit()
 
 
 if __name__ == "__main__":

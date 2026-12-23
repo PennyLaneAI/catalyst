@@ -35,12 +35,8 @@ from catalyst.api_extensions.error_mitigation import (
 )
 from catalyst.api_extensions.function_maps import vmap
 from catalyst.api_extensions.quantum_operators import (
-    HybridAdjoint,
-    HybridCtrl,
     MidCircuitMeasure,
     MidCircuitPauliMeasure,
-    adjoint,
-    ctrl,
     measure,
     pauli_measure,
 )
@@ -52,7 +48,6 @@ __all__ = (
     "for_loop",
     "switch",
     "while_loop",
-    "ctrl",
     "mitigate_with_zne",
     "mitigate_with_rem",
     "polynomial_extrapolate",
@@ -60,6 +55,4 @@ __all__ = (
     "vmap",
     "measure",
     "pauli_measure",
-    "adjoint",
-    "ctrl",
 )
