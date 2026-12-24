@@ -578,6 +578,74 @@
     `CatalystCoprocessorFnInfo` in `TransportABI.h`).
     [(#3282)](https://github.com/PennyLaneAI/catalyst/pull/3282)
 
+* Readout error mitigation (REM) is now available via the new :func:`~.mitigate_with_rem`
+  transform, introduced by Haiqu. It protects the circuit from measurement (readout) errors, where the measured bit differs from the real state of the qubit. This is done via classical result post-processing after measurement: two special calibration circuits run on the same device as the user circuit, and their execution results are used to create a confusion matrix for each qubit. The mitigated result is obtained by creating a transition matrix from per-qubit confusion matrices and applying it to the original noisy user circuit result. [(#2985)](https://github.com/PennyLaneAI/catalyst/pull/2985)
+
+  For example, with readout noise channel simulated by `qrack.simulator` device from
+  [PennyLane-Qrack](https://github.com/unitaryfoundation/pennylane-qrack), which flips each measured
+  bit with probability `readout_noise_prob`:
+
+  ```python
+  import numpy as np
+  import pennylane2 as qp
+  from catalyst import qjit, mitigate_with_rem
+
+  dev = qp.device("qrack.simulator", wires=2, readout_noise_prob=0.1)
+
+  @qp.set_shots(1000)
+  @qp.qnode(dev)
+  def circuit(x):
+      qp.RX(x, wires=0)
+      qp.CNOT(wires=[0, 1])
+      return qp.probs()
+
+  def mitigated_circuit(x):
+      return mitigate_with_rem(circuit)(x)
+  ```
+
+  The mitigated probabilities are much closer to the ideal noiseless bell state bitstring distribution:
+
+  ```pycon
+  >>> qjit(circuit)(np.pi / 2)
+  Array([0.41, 0.09, 0.09, 0.41], dtype=float64)
+  >>> qjit(mitigated_circuit)(np.pi / 2)
+  Array([0.5, 0. , 0. , 0.5], dtype=float64)
+  ```
+
+  - The circuit must return a single :func:`~pennylane2.probs`, :func:`~pennylane2.counts` or
+    :func:`~pennylane2.sample` measurement, on all device wires or a subset of them. Observables 
+    are not supported. Mitigated values are floats and may be negative.
+
+  - For :func:`~pennylane2.sample`, the result is a tuple `(bitstrings, counts)` of mitigated counts
+    instead of individual samples. When `2**n` exceeds the number of shots, the linear system is
+    restricted to the sampled bitstrings
+    ([Nation et al.](https://doi.org/10.1103/PRXQuantum.2.040326)), so its size is bounded by the
+    number of shots rather than growing exponentially with the number of qubits. This is an important optimization that allows this mitigation method to scale past the usual >20 qubit bottleneck.
+
+  - The calibration can be run once and reused, as long as the readout noise of the device does
+    not change: `return_calibration_matrices=True` returns the confusion matrices alongside the
+    result, and passing them back through `calibration_matrices` skips the calibration circuits.
+
+    ```python
+    @qjit
+    def calibrate(x):
+        return mitigate_with_rem(circuit, return_calibration_matrices=True)(x)
+
+    @qjit
+    def mitigated_circuit(x, calibration_matrices):
+        return mitigate_with_rem(circuit, calibration_matrices=calibration_matrices)(x)
+
+    probs, calibration_matrices = calibrate(0.5)
+    probs = mitigated_circuit(1.0, calibration_matrices)
+    ```
+
+  - Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~.grad` (with
+    `qjit(capture=False)`), using `diff_method="parameter-shift"` on the QNode.
+
+  In addition, a `mitigation.rem` operation has been added to the Mitigation dialect in the MLIR
+  layer of Catalyst, which the `--lower-mitigation` pass lowers to the calibration circuits and the
+  classical post-processing.
+
 <h3>Improvements 🛠</h3>
 
 * Device plugins can now ship their own runtime libraries without adding them to Catalyst. A
@@ -1374,7 +1442,24 @@
   through logs or tracebacks.
   [(#3309)](https://github.com/PennyLaneAI/catalyst/pull/3309)
 
+* A `debug.instrumentation` session now shows time taken during link stage
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* IR amplification for circuits whose gate parameters are computed from runtime values
+  (e.g. `qp.TrotterProduct` with runtime Hamiltonian coefficients) is drastically reduced.
+  The new `scalarize-tensor-extracts` pass computes gate angles using scalar arithmetic,
+  and the default pipeline fuses remaining elementwise operations. This reduces the
+  number of temporary tensors that require allocations during bufferization.
+  [(#3013)](https://github.com/PennyLaneAI/catalyst/pull/3013)
+
 <h3>Breaking changes 💔</h3>
+
+* Catalyst's legacy AutoGraph implementation has been removed.
+  `qjit(autograph=True, capture=False)` now raises `ValueError`.
+  `catalyst.run_autograph`, `catalyst.autograph_source`, `catalyst.disable_autograph`, 
+  `catalyst.autograph_ignore_fallbacks`, `catalyst.autograph_strict_converstion`, and
+  `catalyst.AutoGraphError` are all removed. Use `capture=True` instead.
+  [(#3617)](https://github.com/PennyLaneAI/catalyst/pull/3617)
 
 * Development builds now require PennyLane2. Use `import pennylane2 as qp`;
   the `catalyst` import and package version scheme remain unchanged.
@@ -1792,7 +1877,14 @@
   after a session ends.
   [(#3563)](https://github.com/PennyLaneAI/catalyst/pull/3563)
 
+* Fixed a bug where `instrument` decorator always assumed that it wraps a QJIT function.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
 <h3>Internal changes ⚙️</h3>
+
+* Updates `catalyst.decomposition` internals to no longer use concrete dummy values and
+  cuts out some unnecessary processing.
+  [(#3612)](https://github.com/PennyLaneAI/catalyst/pull/3612)
 
 * The backline tests no longer pass `bitpack` to :func:`~pennylane2.backline.decode`, which
   PennyLane2 removed, and now check that `decode` sends Catalyst's Steane decoder one byte per
@@ -2140,6 +2232,18 @@
 * Fixed `qecl.encode` in `ConvertQecLogicalToQecPhysicalPass` to apply a
   syndrome-based Pauli-Z correction after state encoding for the Steane code. ([#3492](https://github.com/PennyLaneAI/catalyst/issues/3492))
 
+* Separated the linking stage from `QJIT.compile()`, giving the linking stage its own function `QJIT.link()`.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed linking step from `compiler.run_from_ir()` and created a new function `compiler.link()` to house the linker.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed `self.compile_options.link` flag since compiling and linking are done separately now. Also added a QJIT attribute to store the output path of the compile stage.
+  [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
+
+* Removed an assertion line in `QJIT.link()` since it is not needed.
+  [(#3604)](https://github.com/PennyLaneAI/catalyst/pull/3604)
+
 <h3>Documentation 📝</h3>
 
 * A broken link was removed in the [Compiler
@@ -2193,6 +2297,7 @@ JiaRung Jian,
 Jeffrey Kam,
 Jacob Kitchen,
 Korbinian Kottmann,
+Volodymyr Kuchynskyy,
 Christina Lee,
 Joseph Lee,
 Rylan Malarchick,

@@ -522,14 +522,14 @@ def test_accelerate_no_device_inside(arg, capture_mode):
     "arg",
     [0.1, jnp.array(0.1), jnp.array([0.1]), jnp.array([0.1, 0.2]), jnp.array([[1, 2], [3, 4]])],
 )
-def test_accelerate_no_device_autograph(arg, capture_mode):
+def test_accelerate_no_device_autograph(arg):
     """Test with no device parameter"""
 
     @accelerate
     def identity(x):
         return x
 
-    @qjit(autograph=True, capture=capture_mode)
+    @qjit(autograph=True)
     def qjitted_fn(x):
         return identity(x)
 

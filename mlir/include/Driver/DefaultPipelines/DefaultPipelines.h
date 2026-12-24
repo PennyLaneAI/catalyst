@@ -87,9 +87,17 @@ const PipelineList pipelineList{
       "scatter-lowering",
       "hlo-custom-call-lowering",
       "cse",
+      // HLO lowering already exposes extracts. Folding these before fusion
+      // reduces peak compiler memory on runtime-parameterized Trotter circuits.
+      "scalarize-tensor-extracts",
+      "func.func(linalg-fuse-elementwise-ops)",
+      "canonicalize",
       "func.func(linalg-detensorize{aggressive-mode})",
       "detensorize-scf",
       "detensorize-function-boundary",
+      // Detensorization exposes more extracts from tensor-valued gate parameters.
+      // Fold these too before bufferization allocates storage.
+      "scalarize-tensor-extracts",
       "canonicalize",
       "symbol-dce"}},
     {"gradient-lowering-stage",

@@ -26,8 +26,18 @@ import jax
 import jax.numpy as jnp
 import pennylane2 as qp
 from jax._src.tree_util import tree_flatten
+from jax.extend.core import Literal
+from pennylane2.capture import qnode_prim
+from pennylane2.measurements import MeasurementProcess
 
-from catalyst.jax_primitives import Folding, func_p, quantum_kernel_p, zne_p
+from catalyst.api_extensions.rem_postprocessing import (
+    rem_apply,
+    rem_calibrate,
+    rem_check_calibration_matrices,
+)
+from catalyst.jax_extras import ClosedJaxpr, convert_constvars_jaxpr
+from catalyst.jax_primitives import Folding, func_p, quantum_kernel_p, rem_p, zne_p
+from catalyst.jax_primitives_utils import detect_measurement_process
 from catalyst.jax_tracer import Function
 from catalyst.utils.callables import CatalystCallable
 
@@ -196,6 +206,158 @@ def mitigate_with_zne(
     return ZNECallable(fn, scale_factors, extrapolate, folding)
 
 
+def mitigate_with_rem(
+    fn=None,
+    *,
+    calibration_matrices=None,
+    return_calibration_matrices: bool = False,
+):
+    r"""A :func:`~.qjit` compatible readout error mitigation of an input circuit.
+
+    Readout error mitigation (REM) reduces the impact of measurement errors, where the measured
+    bit value differs from the state of the qubit, as opposed to noise during gate execution.
+    Alongside the input circuit, two calibration circuits that prepare the all-zeros and the
+    all-ones state are executed on the same device. Their results give a :math:`2 \times 2`
+    confusion matrix per qubit, holding the probability of each measured bit value given the
+    prepared one. Assuming uncorrelated readout errors, the confusion matrix of the :math:`n`
+    measured wires is the tensor product of their per-qubit matrices, and the mitigated result
+    is obtained by solving the linear system it defines.
+
+    For :func:`~pennylane2.sample` measurements, when :math:`2^n` exceeds the number of shots, this
+    system is restricted to the sampled bitstrings, as proposed by
+    `Nation et al. <https://doi.org/10.1103/PRXQuantum.2.040326>`__. Its size is then bounded by
+    :math:`\text{shots} \times \text{shots}` instead of growing exponentially with :math:`n`.
+    :func:`~pennylane2.probs` and :func:`~pennylane2.counts` always use the full
+    :math:`2^n \times 2^n` system.
+
+    Mitigated :func:`~pennylane2.probs` can be differentiated with :func:`~.grad`, using
+    ``diff_method="parameter-shift"``.
+
+    Args:
+        fn (qp.QNode): the circuit to be mitigated. It must return a single
+            :func:`~pennylane2.probs`, :func:`~pennylane2.counts` or :func:`~pennylane2.sample`
+            measurement, on all device wires or on a subset of them. Expectation values and
+            other observables are not supported.
+        calibration_matrices (Array): confusion matrices of shape ``(d, 2, 2)``, one per device
+            wire, returned by a previous call with ``return_calibration_matrices=True`` on the
+            same device. ``calibration_matrices[k][i, j]`` is the probability of measuring ``i``
+            on wire ``k`` when ``j`` was prepared, so each column sums to one. If provided, the
+            calibration circuits are omitted and these matrices are used instead.
+            Defaults to ``None``, in which case the calibration circuits are run on every call.
+        return_calibration_matrices (bool): if ``True``, the confusion matrices are returned
+            alongside the mitigated result, so that they can be reused via
+            ``calibration_matrices``. Defaults to ``False``.
+
+    Returns:
+        Callable: A callable object that computes the mitigated result of the wrapped
+        :class:`~.QNode`, depending on the measurement process:
+
+        Here :math:`n` is the number of measured wires.
+
+        * :func:`~pennylane2.probs`: the :math:`2^n` mitigated probabilities.
+        * :func:`~pennylane2.counts`: a tuple ``(basis_states, counts)`` over all :math:`2^n`
+          basis states.
+        * :func:`~pennylane2.sample`: a tuple ``(bitstrings, counts)`` instead of the individual
+          samples. If :math:`2^n \leq \text{shots}`, it lists all :math:`2^n` bitstrings, with
+          zero counts for those that were not sampled. Otherwise, it has one row per shot: the
+          sorted samples, with the count of each unique bitstring at its first occurrence and
+          zeros at the repeated rows.
+
+        The mitigated values are floating point and may be negative. If
+        ``return_calibration_matrices=True``, the callable returns
+        ``(result, calibration_matrices)``.
+
+    **Example:**
+
+    For example, with readout noise simulated by ``qrack.simulator`` from
+    `PennyLane-Qrack <https://github.com/unitaryfoundation/pennylane-qrack>`__, which flips each
+    measured bit with probability ``readout_noise_prob``:
+
+    .. code-block:: python
+
+        import jax.numpy as jnp
+        import pennylane2 as qp
+        from catalyst import qjit, mitigate_with_rem
+
+        dev = qp.device("qrack.simulator", wires=2, readout_noise_prob=0.1)
+
+        @qp.set_shots(1000)
+        @qp.qnode(dev)
+        def circuit(x):
+            qp.RX(x, wires=0)
+            qp.CNOT(wires=[0, 1])
+            return qp.probs()
+
+        @qjit
+        def mitigated_circuit(x):
+            return mitigate_with_rem(circuit)(x)
+
+    The mitigated probabilities match the noiseless ``[0.939, 0, 0, 0.061]``:
+
+    >>> jnp.round(qjit(circuit)(0.5), 3)
+    Array([0.761, 0.09 , 0.09 , 0.059], dtype=float64)
+    >>> jnp.round(mitigated_circuit(0.5), 3)
+    Array([0.939, 0.   , 0.   , 0.061], dtype=float64)
+
+    To avoid running the calibration circuits on every call, the confusion matrices can be
+    computed once and cached, as long as the readout noise of the device does not change:
+
+    .. code-block:: python
+
+        @qjit
+        def calibrate(x):
+            return mitigate_with_rem(circuit, return_calibration_matrices=True)(x)
+
+        @qjit
+        def mitigated_circuit(x, calibration_matrices):
+            return mitigate_with_rem(circuit, calibration_matrices=calibration_matrices)(x)
+
+        probs, calibration_matrices = calibrate(0.5)
+        probs = mitigated_circuit(1.0, calibration_matrices)
+
+    For a :func:`~pennylane2.sample` measurement on 20 qubits with 1000 shots, :math:`2^{20}`
+    exceeds the number of shots, so the system is restricted to the sampled bitstrings and the
+    result has one row per shot:
+
+    .. code-block:: python
+
+        dev = qp.device("qrack.simulator", wires=20, readout_noise_prob=0.01)
+
+        @qp.set_shots(1000)
+        @qp.qnode(dev)
+        def circuit():
+            qp.Hadamard(wires=0)
+            for i in range(19):
+                qp.CNOT(wires=[i, i + 1])
+            return qp.sample()
+
+        @qjit
+        def workflow():
+            return mitigate_with_rem(circuit)()
+
+    >>> bitstrings, counts = workflow()
+    >>> bitstrings.shape, counts.shape
+    ((1000, 20), (1000,))
+    >>> bitstrings[counts > 100]
+    Array([[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+           [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],      dtype=int32)
+    >>> counts[counts > 100]
+    Array([507.41843444, 470.81718049], dtype=float64)
+    """
+
+    kwargs = copy.copy(locals())
+    kwargs.pop("fn")
+
+    if fn is None:
+        return functools.partial(mitigate_with_rem, **kwargs)
+
+    return RemCallable(
+        fn,
+        calibration_matrices=calibration_matrices,
+        return_calibration_matrices=return_calibration_matrices,
+    )
+
+
 ## IMPL ##
 class ZNECallable(CatalystCallable):
     """An object that specifies how a circuit is mitigated with ZNE.
@@ -272,6 +434,162 @@ class ZNECallable(CatalystCallable):
         if len(zne_results.shape):
             zne_results = tuple(zne_results)
         return zne_results
+
+
+class RemCallable(CatalystCallable):
+    """An object that specifies how a circuit is mitigated with REM.
+
+    Args:
+        fn (Callable): the circuit to be mitigated with REM.
+        calibration_matrices: optional precomputed per-qubit confusion stack
+            of shape ``(n_wires, 2, 2)``, one per device wire, indexed as
+            ``[wire, measured, prepared]``
+            (see :func:`~catalyst.api_extensions.rem_postprocessing.rem_calibrate`).
+            When ``None`` the lowering pass
+            emits the all-zeros and all-ones calibration circuits and this
+            callable computes the matrices from their outputs via
+            ``rem_calibrate``. When provided, ``rem_calibrate`` is not
+            traced and the supplied matrices are passed straight into
+            ``rem_apply``.
+        return_calibration_matrices (bool): when ``True`` the callable
+            returns ``(mitigated_result, calibration_matrices)`` instead of
+            just the mitigated result.
+
+    Raises:
+        TypeError: Non-QNode object was passed as ``fn``.
+    """
+
+    def __init__(
+        self,
+        fn: Callable,
+        calibration_matrices=None,
+        return_calibration_matrices: bool = False,
+    ):
+        functools.update_wrapper(self, fn)
+        self.fn = fn
+        self.__name__ = f"rem.{getattr(fn, '__name__', 'unknown')}"
+        self.calibration_matrices = calibration_matrices
+        self.return_calibration_matrices = bool(return_calibration_matrices)
+        super().__init__("fn")
+        self._mp_kind = None
+
+    def __call__(self, *args, **kwargs):
+        args_data, _ = tree_flatten(args)
+        capture_enabled = qp.capture.enabled()
+
+        if capture_enabled:
+            # Program capture traces the QNode into PennyLane's qnode primitive (plxpr). The
+            # from_plxpr handler of rem_p converts it to Catalyst primitives.
+            callable_fn = self.fn
+            jaxpr = jax.make_jaxpr(callable_fn)(*args)
+            assert (
+                len(jaxpr.eqns) == 1 and jaxpr.eqns[0].primitive is qnode_prim
+            ), "REM post-processing requires a QNode target"
+            # Closed-over values can be tracers from the surrounding workflow. Carry them as
+            # operands so that the workflow interpreter can resolve them.
+            args_data = [*jaxpr.consts, *args_data]
+            jaxpr = ClosedJaxpr(convert_constvars_jaxpr(jaxpr.jaxpr), ())
+        else:
+            # The measurement process, and with it the measured wires, only exists while Catalyst
+            # traces the quantum function; it is not stored in the jaxpr. Record it instead.
+            recorded_results = []
+            callable_fn = _record_results(_wrap_callable(self.fn), recorded_results)
+            jaxpr = jax.make_jaxpr(callable_fn)(*args)
+
+            assert jaxpr.eqns, "expected non-empty jaxpr for rem target"
+            assert jaxpr.eqns[0].primitive in {
+                func_p,
+                quantum_kernel_p,
+            }, "expected func_p or quantum_kernel_p as first operation in rem target"
+            callable_fn = jaxpr.eqns[0].params.get("fn", callable_fn)
+            assert callable(
+                callable_fn
+            ), "expected callable set as param on the first operation in rem target"
+
+        mp_kind = detect_measurement_process(jaxpr)
+        if mp_kind is None:
+            raise NotImplementedError(
+                "Measurement process must be one of CountsMP, ProbsMP or SampleMP.\n"
+                + "Other measurement processes such as observables are not supported yet."
+            )
+        self._mp_kind = mp_kind
+
+        qnode_obj = jaxpr.eqns[0].params.get("qnode", None)
+        assert qnode_obj is not None, "REM post-processing requires a QNode target"
+        # Catalyst requires device wires 0..n-1, so confusion_matrices[k] belongs to wire k.
+        device_wires = qnode_obj.device.wires
+        n_wires = len(device_wires)
+        # Register positions of the measured wires, in the order of the result. A measurement
+        # without wires, e.g. qp.probs(), measures all device wires in order.
+        if capture_enabled:
+            mp_wires = _captured_measurement_wires(jaxpr.eqns[0].params["qfunc_jaxpr"])
+        else:
+            mp = recorded_results[-1]
+            if not isinstance(mp, MeasurementProcess):
+                raise NotImplementedError(
+                    "REM requires the QNode to return a single measurement process."
+                )
+            mp_wires = mp.wires
+        wires = tuple(device_wires.indices(mp_wires)) if mp_wires else tuple(range(n_wires))
+
+        run_calibration = self.calibration_matrices is None
+        if not run_calibration:
+            rem_check_calibration_matrices(self.calibration_matrices, n_wires)
+        rem_results = rem_p.bind(
+            *args_data,
+            run_calibration=run_calibration,
+            jaxpr=jaxpr,
+            fn=callable_fn,
+        )
+
+        handler = {
+            "sample": self._apply_sample,
+            "counts": self._apply_counts,
+            "probs": self._apply_probs,
+        }[mp_kind]
+        mitigated_result, confusion_matrices = handler(rem_results, run_calibration, wires)
+
+        if self.return_calibration_matrices:
+            return mitigated_result, confusion_matrices
+        return mitigated_result
+
+    def _apply_sample(self, rem_results, run_calibration, wires):
+        # quantum.sample returns f64 in catalyst; the REM helpers index
+        # confusion matrices by bit value and need an integer dtype.
+        mitigatee_samples = rem_results[0].astype(jnp.int32)
+        if run_calibration:
+            zeros_samples = rem_results[1].astype(jnp.int32)
+            ones_samples = rem_results[2].astype(jnp.int32)
+            confusion_matrices = rem_calibrate(self._mp_kind, zeros_samples, ones_samples)
+        else:
+            confusion_matrices = jnp.asarray(self.calibration_matrices)
+        unique_bitstrings, mitigated_counts = rem_apply(
+            self._mp_kind, mitigatee_samples, confusion_matrices, wires
+        )
+        return (unique_bitstrings, mitigated_counts), confusion_matrices
+
+    def _apply_counts(self, rem_results, run_calibration, wires):
+        mitigatee_eigvals = rem_results[0]
+        mitigatee_counts = rem_results[1]
+        if run_calibration:
+            zeros_counts = rem_results[2]
+            ones_counts = rem_results[3]
+            confusion_matrices = rem_calibrate(self._mp_kind, zeros_counts, ones_counts)
+        else:
+            confusion_matrices = jnp.asarray(self.calibration_matrices)
+        mitigated_counts = rem_apply(self._mp_kind, mitigatee_counts, confusion_matrices, wires)
+        return (mitigatee_eigvals, mitigated_counts), confusion_matrices
+
+    def _apply_probs(self, rem_results, run_calibration, wires):
+        mitigatee_probs = rem_results[0]
+        if run_calibration:
+            zeros_probs = rem_results[1]
+            ones_probs = rem_results[2]
+            confusion_matrices = rem_calibrate(self._mp_kind, zeros_probs, ones_probs)
+        else:
+            confusion_matrices = jnp.asarray(self.calibration_matrices)
+        mitigated_probs = rem_apply(self._mp_kind, mitigatee_probs, confusion_matrices, wires)
+        return mitigated_probs, confusion_matrices
 
 
 def polynomial_extrapolation(degree):
@@ -376,3 +694,43 @@ def _wrap_callable(fn):
     elif isinstance(fn, Callable):  # Keep at the bottom
         return Function(fn)
     raise TypeError(f"Target must be callable, got: {type(fn)}")
+
+
+def _record_results(fn, results):
+    """Return a copy of the QNode ``fn`` whose quantum function appends its return value to
+    ``results`` every time Catalyst traces it. Other callables are returned unchanged."""
+    if not isinstance(fn, qp.QNode):
+        return fn
+    func = fn.func
+
+    @functools.wraps(func)
+    def recording_func(*args, **kwargs):
+        result = func(*args, **kwargs)
+        results.append(result)
+        return result
+
+    recording_qnode = copy.copy(fn)
+    recording_qnode.func = recording_func
+    return recording_qnode
+
+
+def _captured_measurement_wires(qfunc_jaxpr):
+    """Return the wires of the measurement process that a captured quantum function returns.
+
+    Under program capture the measurement process is an equation of the quantum function's jaxpr
+    (``probs_wires``, ``counts_wires`` or ``sample_wires``) instead of an object. Its operands are
+    the wires, in the order of the result; a measurement without wires, e.g. ``qp.probs()``, has
+    none.
+    """
+    outvars = qfunc_jaxpr.outvars
+    producers = [eqn for eqn in qfunc_jaxpr.eqns if any(var in eqn.outvars for var in outvars)]
+    if len(producers) != 1 or producers[0].outvars != outvars:
+        raise NotImplementedError("REM requires the QNode to return a single measurement process.")
+    wires = []
+    for var in producers[0].invars:
+        if not isinstance(var, Literal):
+            raise NotImplementedError(
+                "REM requires measurement wires that are known at compile time."
+            )
+        wires.append(int(var.val))
+    return wires

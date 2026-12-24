@@ -71,7 +71,6 @@ Catalyst
    dev/installation
    dev/quick_start
    dev/devices
-   dev/autograph
    dev/sharp_bits
    dev/jax_integration
    dev/callbacks

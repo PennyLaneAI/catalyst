@@ -533,7 +533,7 @@ def test_distributed_control_context_reopens_descendants():
 def test_registered_symbolic_resources_keep_their_own_modifiers():
     """Direct symbolic resources use their actual GraphOpID instead of the parent's context."""
 
-    controlled_leaf = qp.ctrl(SymbolicLeaf(Wire[1]), control=[Wire[2], Wire[3]])
+    controlled_leaf = qp.ctrl(SymbolicLeaf(Wire[1]), control=Wire[2])
 
     @qp.register_resources({controlled_leaf: 1})
     def direct_control_rule(base, **_):
@@ -557,7 +557,7 @@ def test_registered_symbolic_resources_keep_their_own_modifiers():
 def test_modifier_changing_identity_cycle_is_closed():
     """A controlled self-cycle captures its first state without growing controls forever."""
 
-    controlled_self = qp.ctrl(CyclicGate(Wire[1]), control=[Wire[2]])
+    controlled_self = qp.ctrl(CyclicGate(Wire[1]), control=Wire[1])
 
     @qp.register_resources({controlled_self: 1})
     def cyclic_rule(wires):

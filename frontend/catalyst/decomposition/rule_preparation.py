@@ -24,11 +24,11 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import jax.numpy as jnp
 import pennylane2 as qp
 from pennylane2.core.operator import abstractify
 from pennylane2.decomposition import DecompositionRule
 from pennylane2.decomposition.utils import to_name
+from pennylane2.typing import AbstractArray, AbstractWires
 
 from catalyst.decomposition.capture_session import OpDecompRequest
 from catalyst.decomposition.graph_op_id import (
@@ -38,12 +38,11 @@ from catalyst.decomposition.graph_op_id import (
 from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.rule_arguments import (
     RuleTraceInputs,
-    _dummy_work_wires,
     build_base_op,
     flatten_hybrid_args,
     ordered_kwarg_names,
-    prepare_dummy_rule_arguments,
     prepare_dynamic_op_kwargs,
+    prepare_rule_arguments,
     symbolic_arguments,
     unpack_rule_operands,
 )
@@ -103,7 +102,7 @@ class DecompTargetSpec:
 
     Attributes:
         rules: Applicable rule alternatives for this target.
-        trace_inputs: Shared dummy arguments and operand layout used to trace the rules.
+        trace_inputs: Shared abstract arguments and operand layout used to trace the rules.
         target_id: Full GraphOpID that every rule in the set decomposes.
         modifier_context: Additional modifiers propagated to resource operations when
             discovering child rules. May differ from the target's modifiers because
@@ -236,7 +235,7 @@ def collect_resources_for_op(
     """
     op = build_base_op(op_cls, kwargs, is_custom_op) if op_cls is not None else op_name
     decomp_rules = list(qp.decomposition.list_decomps(op))
-    args, kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
+    args, kwargs = prepare_rule_arguments(kwargs, is_custom_op)
 
     collected_rules = []
     for rule in decomp_rules:
@@ -320,19 +319,16 @@ def build_decomp_target_spec(
     wire_lens = dict(sorted(wire_lens.items()))
     kwargs = prepare_dynamic_op_kwargs(dynamic_shape, wire_lens)
     extra_data = extra_data or {}
-    n_base_wires = sum(wire_lens.values())
     n_ctrl = modifiers.control_count
     num_work_wires = modifiers.num_work_wires
     signature_wire_lens = (
         {**wire_lens, CTRL_WORK_WIRES: num_work_wires} if num_work_wires else wire_lens
     )
 
-    # Resource functions need wire types, while rule capture needs concrete dummy labels.
-    # Restore nested operators from extra_data after replacing their flattened wire groups.
-    resource_kwargs = kwargs | {name: qp.typing.Wire[length] for name, length in wire_lens.items()}
+    # Restore nested operators from extra_data after preparing their wire counts.
     collected_rules = collect_resources_for_op(
         op_name,
-        resource_kwargs | static_data | extra_data,
+        kwargs | static_data | extra_data,
         is_custom_op,
         op_cls=op_cls,
         modifiers=modifiers,
@@ -346,7 +342,7 @@ def build_decomp_target_spec(
     # instead of a pre-wrapped id.
     target_id = modifiers.wrap_id(op_id)
 
-    call_args, call_kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
+    call_args, call_kwargs = prepare_rule_arguments(kwargs, is_custom_op)
     kwarg_names = ordered_kwarg_names(call_kwargs, dynamic_shape)
 
     hybrid_specs, hybrid_leaves, closed_hybrid = flatten_hybrid_args(extra_data)
@@ -395,16 +391,12 @@ def build_decomp_target_spec(
         )
 
     # Control wires trail the grouped registers. Control work wires are one of those registers.
-    ctrl_wires = (
-        jnp.array(range(n_base_wires, n_base_wires + n_ctrl), dtype=int)
-        if modifiers.is_controlled
-        else None
-    )
-    ctrl_values = jnp.ones(n_ctrl, dtype=bool) if modifiers.is_controlled else None
+    ctrl_wires = AbstractArray((n_ctrl,), int) if modifiers.is_controlled else None
+    ctrl_values = AbstractArray((n_ctrl,), bool) if modifiers.is_controlled else None
     if num_work_wires:
         call_kwargs = {
             **call_kwargs,
-            CTRL_WORK_WIRES: _dummy_work_wires(n_base_wires + n_ctrl, num_work_wires),
+            CTRL_WORK_WIRES: AbstractWires(num_work_wires),
         }
 
     return DecompTargetSpec(
@@ -462,7 +454,7 @@ def collect_symbolic_resources(
     if not rules:
         return [], {}
 
-    # The base op is only a carrier of the dummy parameters and wires: the graph reasons about
+    # The base op is only a carrier of abstract parameters and wires: the graph reasons about
     # resources in terms of abstract operators, matching `_get_kwargs` in PennyLane's graph.
     with qp.capture.pause():  # do not bind more primitives from abstract instantiation
         base_op = abstractify(build_base_op(op_cls, kwargs, is_custom_op))
@@ -555,11 +547,9 @@ def build_registered_decomp_target_spec(
     static_and_extra = static_data | extra_data
     wire_lens = dict(sorted(wire_lens.items()))
     kwargs = prepare_dynamic_op_kwargs(dynamic_shape, wire_lens)
-    n_base_wires = sum(wire_lens.values())
     kind = "adjoint" if modifiers.adjoint else "control"
     controls = modifiers.without_adjoint()
     wrap_control = modifiers.adjoint and controls.is_controlled
-    n_wires = n_base_wires + controls.control_count
     signature_wire_lens = (
         {**wire_lens, CTRL_WORK_WIRES: controls.num_work_wires}
         if controls.num_work_wires
@@ -569,8 +559,8 @@ def build_registered_decomp_target_spec(
     # A kind="control" rule takes the control and work wires as its own arguments; a wrap_control
     # adjoint rule instead has the control applied around its body so it is probed without them.
     is_control = kind == "control"
-    collect_ctrl_wires = range(n_base_wires, n_wires) if is_control else ()
-    collect_ctrl_values = [True] * len(collect_ctrl_wires)
+    collect_ctrl_wires = AbstractWires(controls.control_count if is_control else 0)
+    collect_ctrl_values = AbstractArray((len(collect_ctrl_wires),), bool)
     collected_rules, probe_args = collect_symbolic_resources(
         op_cls,
         op_name,
@@ -579,7 +569,7 @@ def build_registered_decomp_target_spec(
         kind=kind,
         ctrl_wires=collect_ctrl_wires,
         ctrl_values=collect_ctrl_values,
-        work_wires=range(n_wires, n_wires + controls.num_work_wires) if is_control else (),
+        work_wires=AbstractWires(controls.num_work_wires if is_control else 0),
         work_wire_type=controls.work_wire_type,
     )
     if not collected_rules:
@@ -603,7 +593,7 @@ def build_registered_decomp_target_spec(
                     for op, count in collected.resource_counts_by_op.items()
                 }
 
-    call_args, call_kwargs = prepare_dummy_rule_arguments(kwargs, is_custom_op)
+    call_args, call_kwargs = prepare_rule_arguments(kwargs, is_custom_op)
     kwarg_names = ordered_kwarg_names(call_kwargs, dynamic_shape)
 
     # Rebuild hybrid arguments containing parameters or wires from operands.
@@ -673,14 +663,14 @@ def build_registered_decomp_target_spec(
     if not rule_specs:
         return None
 
-    ctrl_wires = (
-        jnp.array(range(n_base_wires, n_wires), dtype=int) if modifiers.is_controlled else None
+    ctrl_wires = AbstractArray((controls.control_count,), int) if modifiers.is_controlled else None
+    ctrl_values = (
+        AbstractArray((controls.control_count,), bool) if modifiers.is_controlled else None
     )
-    ctrl_values = jnp.ones(controls.control_count, dtype=bool) if modifiers.is_controlled else None
     if controls.num_work_wires:
         call_kwargs = {
             **call_kwargs,
-            CTRL_WORK_WIRES: _dummy_work_wires(n_wires, controls.num_work_wires),
+            CTRL_WORK_WIRES: AbstractWires(controls.num_work_wires),
         }
 
     return DecompTargetSpec(

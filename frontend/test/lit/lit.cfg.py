@@ -27,7 +27,6 @@ config.suffixes = [".py", ".mlir"]
 config.excludes = [
     "lit.cfg.py",
     "utils.py",
-    "catalyst.autograph.exclusion.py",
     "operator2_dummy_gates.py",
     "test_rules.mlir",
 ]

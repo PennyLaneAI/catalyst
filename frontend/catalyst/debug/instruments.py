@@ -59,10 +59,11 @@ def instrumentation(session_name, filename=None, detailed=False):
     ...     return a + b
     >>> with debug.instrumentation("session_name", detailed=False):
     ...     expensive_function(1, 2)
-    [DIAGNOSTICS] Running capture                   walltime: 3.299 ms      cputime: 3.294 ms       programsize: 0 lines
-    [DIAGNOSTICS] Running generate_ir               walltime: 4.228 ms      cputime: 4.225 ms       programsize: 14 lines
-    [DIAGNOSTICS] Running compile                   walltime: 57.182 ms     cputime: 12.109 ms
-    [DIAGNOSTICS] Running run                       walltime: 1.075 ms      cputime: 1.072 ms
+    [DIAGNOSTICS] Running capture                           walltime: 1.409 ms      cputime: 1.082 ms       programsize: 0 lines
+    [DIAGNOSTICS] Running generate_ir                       walltime: 39.535 ms     cputime: 12.656 ms      programsize: 14 lines
+    [DIAGNOSTICS] Running compile                           walltime: 340.819 ms    cputime: 9.728 ms
+    [DIAGNOSTICS] Running link                              walltime: 198.451 ms    cputime: 17.085 ms
+    [DIAGNOSTICS] Running run                               walltime: 14.696 ms     cputime: 9.041 ms
 
     We can also write an instrumentation session to a YAML file:
 
@@ -70,27 +71,30 @@ def instrumentation(session_name, filename=None, detailed=False):
     ...     expensive_function(1, 2)
     >>> with open('session.yml', 'r') as f:
     ...     print(f.read())
-    2024-04-29 18:19:29.349886:
+    2026-12-09 10:40:12.191937:
     name: session_name
     system:
-      os: Linux-6.1.58+-x86_64-with-glibc2.35
-      arch: x86_64
-      python: 3.10.12
+        os: macOS-27.2.1
+        arch: arm64
+        python: 3.14.10
     results:
-      - capture:
-          walltime: 6.296216
-          cputime: 2.715764
-          programsize: 0
-      - generate_ir:
-          walltime: 8.84289
-          cputime: 8.836589
-          programsize: 14
-      - compile:
-          walltime: 199.249725
-          cputime: 38.820425
-      - run:
-          walltime: 1.053613
-          cputime: 1.019584
+        - capture:
+            walltime: 2.251083
+            cputime: 1.794
+            programsize: 0
+        - generate_ir:
+            walltime: 27.828833
+            cputime: 11.362
+            programsize: 14
+        - compile:
+            walltime: 334.944917
+            cputime: 6.898
+        - link:
+            walltime: 288.932958
+            cputime: 23.504
+        - run:
+            walltime: 17.133167
+            cputime: 12.232
     """
     # A session cannot be tied to the creation of a QJIT object
     # nor its lifetime, because it involves both compile time and runtime measurements. It cannot
@@ -131,11 +135,12 @@ def instrument(fn=None, *, size_from=None, has_finegrained=False):
 
     >>> with catalyst.debug.instrumentation("session_name"):
     ...     fn(0.43)
-    [DIAGNOSTICS] Running expensive_function        walltime: 1.908 ms      cputime: 1.904 ms
-    [DIAGNOSTICS] Running capture                   walltime: 6.691 ms      cputime: 6.686 ms       programsize: 5 lines
-    [DIAGNOSTICS] Running generate_ir               walltime: 5.938 ms      cputime: 5.934 ms       programsize: 18 lines
-    [DIAGNOSTICS] Running compile                   walltime: 41.826 ms     cputime: 13.287 ms
-    [DIAGNOSTICS] Running run                       walltime: 0.801 ms      cputime: 0.795 ms
+    [DIAGNOSTICS] Running expensive_function                walltime: 0.207 ms      cputime: 0.207 ms
+    [DIAGNOSTICS] Running capture                           walltime: 1.329 ms      cputime: 1.327 ms       programsize: 5 lines
+    [DIAGNOSTICS] Running generate_ir                       walltime: 7.098 ms      cputime: 5.817 ms       programsize: 18 lines
+    [DIAGNOSTICS] Running compile                           walltime: 348.965 ms    cputime: 15.911 ms
+    [DIAGNOSTICS] Running link                              walltime: 189.037 ms    cputime: 17.313 ms
+    [DIAGNOSTICS] Running run                               walltime: 11.947 ms     cputime: 9.654 ms
     """
     if fn is None:
         return functools.partial(instrument, size_from=size_from, has_finegrained=has_finegrained)
@@ -148,13 +153,16 @@ def instrument(fn=None, *, size_from=None, has_finegrained=False):
             return fn(*args, **kwargs)
 
         with ResultReporter(stage_name, has_finegrained) as reporter:
-            self = args[0]
-            orig_keep_intermediate = self.compile_options.keep_intermediate
-            self.compile_options.keep_intermediate = True
+            self = args[0] if args else None
+            has_options = hasattr(self, "compile_options")
+            if has_options:
+                orig_keep_intermediate = self.compile_options.keep_intermediate
+                self.compile_options.keep_intermediate = True
             try:
                 fn_results, wall_time, cpu_time = time_function(fn, args, kwargs)
             finally:
-                self.compile_options.keep_intermediate = orig_keep_intermediate
+                if has_options:
+                    self.compile_options.keep_intermediate = orig_keep_intermediate
             program_size = measure_program_size(fn_results, size_from)
             reporter.commit_results(wall_time, cpu_time, program_size)
 
