@@ -29,7 +29,8 @@ provided by JAX.
 
 .. code-block:: python
 
-    from catalyst import qjit, measure, cond, for_loop, while_loop, grad
+    from catalyst import qjit, measure, cond, for_loop, while_loop
+    from pennylane2 import grad, jacobian
     import pennylane2 as qp
     from jax import numpy as jnp
 
@@ -468,7 +469,7 @@ as the loop body function. The return type of the condition function must be a B
 Calculating Quantum Gradients
 =============================
 
-**Catalyst-provided gradient operations:**
+**PennyLane gradient operations:**
 
 .. raw:: html
 
@@ -477,18 +478,18 @@ Calculating Quantum Gradients
 .. autosummary::
     :nosignatures:
 
-    ~catalyst.grad
-    ~catalyst.jacobian
-    ~catalyst.value_and_grad
-    ~catalyst.vjp
-    ~catalyst.jvp
+    ~pennylane2.grad
+    ~pennylane2.jacobian
+    ~pennylane2.value_and_grad
+    ~pennylane2.vjp
+    ~pennylane2.jvp
 
 .. raw:: html
 
     </div>
 
 
-:func:`.grad` is a QJIT compatible grad decorator in Catalyst that can differentiate a hybrid quantum function
+:func:`pennylane2.grad` is a QJIT compatible grad decorator in PennyLane that can differentiate a hybrid quantum function
 using finite-difference, parameter-shift, or adjoint-jacobian methods. See the documentation for more details.
 
 
@@ -526,7 +527,7 @@ Currently, higher-order differentiation is only supported by the
 finite-difference method. The gradient of circuits with QJIT compatible
 control flow is supported for all methods in Catalyst.
 
-You can further provide the step size (``h``-value) of finite-difference in the :func:`.grad` method.
+You can further provide the step size (``h``-value) of finite-difference in the :func:`pennylane2.grad` method.
 For example, the gradient call to differentiate ``circuit`` with respect to its second argument using
 finite-difference and ``h``-value :math:`0.1` should be:
 
@@ -554,7 +555,7 @@ also feasible.
 >>> workflow(jnp.array([2.0, 3.0]))
 Array([-2.88051099, -1.92034063], dtype=float64)
 
-The :func:`.grad` decorator works for functions that return a scalar value. You can also use the :func:`.jacobian`
+The :func:`pennylane2.grad` decorator works for functions that return a scalar value. You can also use the :func:`pennylane2.jacobian`
 decorator to compute Jacobian matrices of general hybrid functions with multiple or multivariate results.
 
 .. code-block:: python
@@ -579,7 +580,7 @@ This decorator has the same methods and API as ``grad``. See the documentation f
 Optimizers
 ----------
 
-You can develop your own optimization algorithm using the :func:`.grad` method, control-flow operators that are
+You can develop your own optimization algorithm using the :func:`pennylane2.grad` method, control-flow operators that are
 compatible with QJIT, or by utilizing differentiable optimizers in `Optax <https://optax.readthedocs.io/en/stable/index.html>`_.
 
 .. warning::

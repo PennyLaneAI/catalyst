@@ -18,7 +18,7 @@ import numpy as np
 import pennylane2 as qp
 import pytest
 
-from catalyst import grad, qjit
+from catalyst import qjit
 
 braket = pytest.importorskip("braket")
 
@@ -775,7 +775,7 @@ class TestBraketGradient:
         @qjit
         def compiled(x: float):
             g = qp.qnode(device)(f)
-            h = grad(g, method="fd", h=1e-4)
+            h = qp.grad(g, method="fd", h=1e-4)
             return h(x)
 
         def interpreted(x):
@@ -808,7 +808,7 @@ class TestBraketGradient:
         @qjit
         def compiled(x: float, y: float):
             g = qp.qnode(device)(f)
-            h = grad(g, method="fd", h=1e-4)
+            h = qp.grad(g, method="fd", h=1e-4)
             return h(x, y)
 
         def interpreted(x, y):
@@ -840,8 +840,8 @@ class TestBraketGradient:
         @qjit
         def compiled_grad_default(x: float):
             g = qp.qnode(device)(f)
-            h = grad(g, method="fd", h=1e-4)
-            i = grad(h, method="fd", h=1e-4)
+            h = qp.grad(g, method="fd", h=1e-4)
+            i = qp.grad(h, method="fd", h=1e-4)
             return i(x)
 
         def interpretted_grad_default(x):

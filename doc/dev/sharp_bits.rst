@@ -519,7 +519,7 @@ optimization to take place within Catalyst:
 
 The optimization now takes 574ms ± 43.1ms to complete when using 200 steps.
 Note that, to compute hybrid quantum-classical gradients within a qjit-compiled function,
-the :func:`catalyst.grad` function must be used.
+the :func:`pennylane2.grad` function must be used.
 
 JAX functions and transforms
 ----------------------------
@@ -567,8 +567,8 @@ quantum-classical processing:
 >>> f(0.4)
 Array(-0.71735609, dtype=float64)
 
-Always use the equivalent Catalyst transformation
-(:func:`catalyst.grad`, :func:`catalyst.jacobian`, :func:`catalyst.vjp`, :func:`catalyst.jvp`)
+Always use the equivalent PennyLane transformation
+(:func:`pennylane2.grad`, :func:`pennylane2.jacobian`, :func:`pennylane2.vjp`, :func:`pennylane2.jvp`)
 inside of a qjit-compiled function.
 
 Inspecting and drawing circuits

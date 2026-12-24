@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import pennylane2 as qp
 import pytest
 
-from catalyst import grad, qjit
+from catalyst import qjit
 from catalyst.utils.exceptions import CompileError
 
 
@@ -329,7 +329,7 @@ class TestStaticArguments:
         assert set(f.compile_options.static_argnums) == {0}
 
         @qjit(static_argnames=("x", "y"))
-        @grad
+        @qp.grad
         def f(x, y):
             return x * y
 

@@ -23,7 +23,7 @@ import pytest
 from jax.tree_util import register_pytree_node_class
 from pennylane2 import for_loop
 
-from catalyst import debug, qjit, value_and_grad
+from catalyst import debug, qjit
 from catalyst.compiler import _options_to_cli_flags, to_llvm, to_llvm_opt, to_mlir_opt
 from catalyst.debug import compile_executable, get_cmain, get_compilation_stage, replace_ir
 from catalyst.pipelines import CompileOptions
@@ -410,7 +410,6 @@ class TestCProgramGeneration:
         shutil.rmtree(str(jit_f.workspace), ignore_errors=True)
         assert old_result * data == new_result
 
-    @pytest.mark.old_frontend
     @pytest.mark.parametrize(
         "pass_name",
         [
@@ -431,7 +430,7 @@ class TestCProgramGeneration:
             """Square function."""
             return x**2
 
-        jit_grad_f = qjit(value_and_grad(f), keep_intermediate=True, capture=False)
+        jit_grad_f = qjit(qp.value_and_grad(f), keep_intermediate=True)
         # Create tmp workspaces for intermediates to avoid CI race conditions
         jit_grad_f.use_cwd_for_workspace = False
 

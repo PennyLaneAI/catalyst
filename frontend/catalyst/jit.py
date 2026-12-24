@@ -35,7 +35,6 @@ from jax.tree_util import tree_flatten, tree_unflatten
 from pennylane2.core.transforms import Transform
 from pennylane2.logging import debug_logger, debug_logger_init
 
-import catalyst
 from catalyst.backline import (
     attach_backline_attr,
     find_placement,
@@ -1067,8 +1066,8 @@ class JAX_QJIT:
     The primary mechanism through which this is effected is by wrapping the invocation of the QJIT
     object inside a JAX ``pure_callback``. Additionally, a custom JVP is defined in order to support
     JAX-based differentiation, which is itself a ``pure_callback`` around a second QJIT object which
-    invokes :func:`~.grad` on the original function. Using this class thus incurs additional
-    compilation time.
+    invokes :func:`pennylane2.jacobian` on the original function. Using this class thus incurs
+    additional compilation time.
 
     Args:
         qjit_function (QJIT): the compiled quantum function object to wrap
@@ -1117,7 +1116,7 @@ class JAX_QJIT:
             updated_params.append(param.replace(annotation=annotations[arg_name]))
 
         def deriv_wrapper(*args, **kwargs):
-            return catalyst.jacobian(self.qjit_function, argnums=argnums)(*args, **kwargs)
+            return qp.jacobian(self.qjit_function.user_function, argnums=argnums)(*args, **kwargs)
 
         deriv_wrapper.__name__ = "deriv_" + self.qjit_function.__name__
         deriv_wrapper.__annotations__ = annotations

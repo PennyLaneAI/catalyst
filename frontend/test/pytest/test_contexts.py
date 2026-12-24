@@ -17,7 +17,7 @@ import numpy as np
 import pennylane2 as qp
 import pytest
 
-from catalyst import accelerate, cond, grad, jacobian, measure, qjit, while_loop
+from catalyst import accelerate, cond, measure, qjit, while_loop
 from catalyst.tracing.contexts import (
     AccelerateContext,
     EvaluationContext,
@@ -104,49 +104,6 @@ class TestGradContextUnitTests:
                 assert not GradContext.am_inside_grad()
             assert GradContext.am_inside_grad()
         assert not GradContext.am_inside_grad()
-
-
-class TestGradContextIntegration:
-    """Test integration with qjit"""
-
-    def test_assert_inside_grad(self):
-        """Test assertion of grad context with grad"""
-
-        @qjit
-        @grad
-        def identity(x: float):
-            assert GradContext.am_inside_grad()
-            return x
-
-        identity(1.0)
-
-    def test_assert_inside_jacobian(self):
-        """Test assertion of grad context with jacobian"""
-
-        arg = jnp.array([[1.0, 1.0], [1.0, 1.0]])
-
-        @qjit
-        @jacobian
-        def identity(x):
-            assert GradContext.am_inside_grad()
-            return x
-
-        identity(arg)
-
-    def test_assert_inside_grad_negative(self):
-        """Test negative"""
-
-        msg = "verified fail"
-
-        @grad
-        def identity(x: float):
-            assert not GradContext.am_inside_grad(), msg
-            return x
-
-        identity = qjit(identity)
-
-        with pytest.raises(AssertionError, match=msg):
-            identity(1.2)
 
 
 @pytest.mark.old_frontend

@@ -23,6 +23,7 @@ import ctypes
 import functools
 import inspect
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from typing import Any, Callable
 
 import jax
@@ -103,21 +104,9 @@ def accelerate(func=None, *, dev=None):
             y = accelerate(classical_fn)(x) # will be executed on a GPU
             return jnp.cos(y)
 
-    Accelerated functions also fully support autodifferentiation with
-    :func:`~.grad`, :func:`~.jacobian`, and other Catalyst differentiation functions:
-
-    .. code-block:: python
-
-        @qjit
-        @grad
-        def f(x):
-            expm = accelerate(jax.scipy.linalg.expm)
-            return jnp.sum(expm(jnp.sin(x)) ** 2)
-
-    >>> x = jnp.array([[0.1, 0.2], [0.3, 0.4]])
-    >>> f(x)
-    Array([[2.80120452, 1.67518663],
-           [1.61605839, 4.42856163]], dtype=float64)
+    Automatic differentiation of accelerated functions is not yet supported with
+    program capture. Use :func:`pure_callback` with explicit forward and reverse
+    rules for differentiable callbacks.
     """
     # Setting default parameters
     if dev is None:
@@ -248,7 +237,7 @@ def pure_callback(callback_fn, result_type=None):
                 return catalyst.pure_callback(vjp)(res, dy)
 
         >>> @qp.qjit
-        ... @catalyst.grad
+        ... @qp.grad
         ... def f(x):
         ...     y = jnp.array([jnp.cos(x[0]), x[1]])
         ...     return jnp.sin(callback_fn(y))
@@ -433,7 +422,9 @@ class CallbackWithCustomGrad(AnnotatedFunction):
 
         # The forward pass must have the same input types as the original function
         no_dyn_shapes = {"jax_dynamic_shapes": False}
-        with transient_jax_config(no_dyn_shapes), GradContext(peel=True):
+        with transient_jax_config(no_dyn_shapes), (
+            GradContext(peel=True) if GradContext.am_inside_grad() else nullcontext()
+        ):
             self._fwd_jaxpr, shape = jax.make_jaxpr(self._fwd, return_shape=True)(
                 *absargs, **abskwargs
             )
@@ -442,7 +433,9 @@ class CallbackWithCustomGrad(AnnotatedFunction):
         _primal, residuals = shape
 
         # The input for the bwd pass is the residuals and the cotangents.
-        with transient_jax_config(no_dyn_shapes), GradContext(peel=True):
+        with transient_jax_config(no_dyn_shapes), (
+            GradContext(peel=True) if GradContext.am_inside_grad() else nullcontext()
+        ):
             self._bwd_jaxpr = jax.make_jaxpr(self._bwd)(residuals, cotangents)
 
         return self.callback(*args, **kwargs)

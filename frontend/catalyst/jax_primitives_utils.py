@@ -51,14 +51,6 @@ def _calculate_diff_method(qn: qp.QNode, call_jaxpr: core.ClosedJaxpr):
     return "parameter-shift"
 
 
-def get_call_jaxpr(jaxpr):
-    """Extracts the `call_jaxpr` from a JAXPR if it exists.""" ""
-    for eqn in jaxpr.eqns:
-        if eqn.params.get("call_jaxpr"):
-            return eqn.params["call_jaxpr"]
-    raise AssertionError("No call_jaxpr found in the JAXPR.")
-
-
 def get_call_equation(jaxpr):
     """Extracts the equation which has a call_jaxpr."""
     for eqn in jaxpr.eqns:

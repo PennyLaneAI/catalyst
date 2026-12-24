@@ -18,8 +18,7 @@ import jax.numpy as jnp
 import pennylane2 as qp
 import pytest
 
-from catalyst import DifferentiableCompileError as DiffErr
-from catalyst import grad, qjit
+from catalyst import qjit
 
 
 class TestExamplesFromWebsite:
@@ -256,41 +255,6 @@ class TestPossibleErrors:
                 return qp.state()
 
             example_circuit()
-
-
-@pytest.mark.old_frontend
-class TestGrad:
-    """What happens if grad?"""
-
-    def test_state_prep_grad(self, backend):
-        """Test error happens with gradient"""
-
-        with pytest.raises(DiffErr):
-
-            @qjit(capture=False)
-            @grad
-            @qp.qnode(qp.device(backend, wires=2))
-            def example_circuit(a: float):
-                qp.StatePrep(jnp.array([0, 1]), wires=[0])
-                qp.RX(a, wires=[0])
-                return qp.state()
-
-            example_circuit(0.0)
-
-    def test_basis_state_grad(self, backend):
-        """Test error happens with gradient"""
-
-        with pytest.raises(DiffErr):
-
-            @qjit(capture=False)
-            @grad
-            @qp.qnode(qp.device(backend, wires=2))
-            def example_circuit(a: float):
-                qp.BasisState(jnp.array([0, 1]), wires=range(2))
-                qp.RX(a, wires=[0])
-                return qp.state()
-
-            example_circuit(0.0)
 
 
 class TestControlled:

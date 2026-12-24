@@ -27,7 +27,6 @@ from catalyst.api_extensions.control_flow import (
     switch,
     while_loop,
 )
-from catalyst.api_extensions.differentiation import grad, jacobian, jvp, value_and_grad, vjp
 from catalyst.api_extensions.error_mitigation import (
     exponential_extrapolate,
     mitigate_with_rem,
@@ -54,11 +53,6 @@ __all__ = (
     "switch",
     "while_loop",
     "ctrl",
-    "grad",
-    "value_and_grad",
-    "jacobian",
-    "vjp",
-    "jvp",
     "mitigate_with_zne",
     "mitigate_with_rem",
     "polynomial_extrapolate",

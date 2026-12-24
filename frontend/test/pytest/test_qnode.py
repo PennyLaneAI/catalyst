@@ -19,8 +19,8 @@ import pennylane2 as qp
 import pytest
 
 import catalyst
-from catalyst import CompileError, grad, qjit
-from catalyst.device.qjit_device import QJITDevice
+from catalyst import CompileError, qjit
+from catalyst.jax_tracer import _make_execution_config, mark_gradient_tracing
 
 
 @pytest.mark.parametrize("_in,_out", [(0, False), (1, True)])
@@ -119,35 +119,6 @@ def test_qfunc_output_shape_list():
         assert len(res) == 1
 
         return res[0] * 1j
-
-
-@pytest.mark.old_frontend
-@pytest.mark.parametrize("grad_method", ["adjoint", "parameter-shift"])
-def test_qnode_grad_method_stored_on_execution_config(grad_method, mocker):
-    """Test that the grad_method specified on the qnode is updated on the ExecutionConfig
-    that is passed to the preprocess method"""
-
-    spy = mocker.spy(QJITDevice, "preprocess")
-
-    @qp.qnode(qp.device("lightning.qubit", wires=1), diff_method=grad_method)
-    def circ(x):
-        qp.RX(x, wires=0)
-        return qp.expval(qp.PauliX(0))
-
-    qjit(circ, capture=False)(1.2)
-
-    assert spy.call_count == 1
-    _, config = spy.spy_return
-    assert config.gradient_method == None
-
-    def grad_circ(x: float):
-        return grad(circ)(x)
-
-    qjit(grad_circ, capture=False)(1.2)
-
-    assert spy.call_count == 2
-    _, config = spy.spy_return
-    assert config.gradient_method == grad_method
 
 
 # pylint: disable=protected_access

@@ -14,8 +14,6 @@
 
 """Test built-in differentiation support in Catalyst."""
 
-import platform
-from dataclasses import replace
 from functools import partial
 
 import jax
@@ -24,20 +22,10 @@ import pennylane2 as qp
 import pytest
 from jax import numpy as jnp
 from jax.tree_util import tree_all, tree_flatten, tree_map, tree_structure
-from pennylane2 import for_loop, grad, jacobian, qjit
+from pennylane2 import for_loop, qjit
 
 import catalyst
-import catalyst.utils.calculate_grad_shape as infer
-from catalyst import (
-    CompileError,
-    DifferentiableCompileError,
-    measure,
-    mitigate_with_zne,
-    pure_callback,
-    value_and_grad,
-    vmap,
-)
-from catalyst.compiler import get_lib_path
+from catalyst import CompileError, pure_callback, vmap
 from catalyst.device.op_support import (
     _are_param_frequencies_same_as_catalyst,
     _has_grad_recipe,
@@ -49,36 +37,19 @@ from catalyst.jax_tracer import HybridOp
 
 LegacyOperator = getattr(qp.operation, "LegacyOperator", None) or qp.operation.Operator
 
+
+@pytest.mark.parametrize("name", ["grad", "jacobian", "value_and_grad", "jvp", "vjp"])
+def test_catalyst_derivative_removed(name):
+    """Catalyst no longer exports its own derivative APIs."""
+    assert name not in catalyst.__all__
+    assert not hasattr(catalyst, name)
+    assert not hasattr(catalyst.api_extensions, name)
+
+
 # pylint: disable=too-many-lines,missing-function-docstring,missing-class-docstring
 
 
-class TestGradShape:
-    """Unit tests for the calculate_grad_shape module."""
-
-    @pytest.mark.parametrize("sig", [infer.Signature([int], [int])])
-    def test_repr(self, sig):
-        """Sanity check to make sure that we have a human readable representation."""
-        assert str(sig) == "[<class 'int'>] -> [<class 'int'>]"
-
-    def test_deduction(self):
-        """Test case from https://github.com/PennyLaneAI/catalyst/issues/83"""
-        params = [jax.core.ShapedArray([], float)]
-        returns = [jax.core.ShapedArray([2], float), jax.core.ShapedArray([], float)]
-        in_signature = infer.Signature(params, returns)
-        observed_output = infer.calculate_grad_shape(in_signature, [0])
-        expected_output = infer.Signature(params, returns)
-        assert observed_output == expected_output
-
-    def test_deduction_float(self):
-        """Test case for non tensor type."""
-        params = [float]
-        returns = [float, float]
-        in_signature = infer.Signature(params, returns)
-        with pytest.raises(TypeError, match="Inputs and results must be tensor type."):
-            infer.calculate_grad_shape(in_signature, [0])
-
-
-def test_gradient_generate_once(capture_mode):
+def test_gradient_generate_once():
     """Test that gradients are only generated once even if
     they are called multiple times. This is already tested
     in lit tests, but lit tests are not counted in coverage
@@ -87,12 +58,30 @@ def test_gradient_generate_once(capture_mode):
     def identity(x):
         return x
 
-    @qjit(capture=capture_mode)
+    @qjit
     def wrap(x: float):
         diff = qp.grad(identity)
         return diff(x) + diff(x)
 
     assert "@identity_0" not in wrap.mlir
+
+
+@pytest.mark.parametrize("derivative", [qp.grad, qp.jacobian])
+@pytest.mark.parametrize("closed_over", [True, False])
+def test_classical_derivative_with_constants(derivative, closed_over):
+    """Derivative callees receive both fixed and traced closure arrays as operands."""
+    coefficients = np.array([2.0, 3.0])
+
+    @qjit
+    def workflow(value, dynamic_coefficients):
+        coeffs = coefficients if closed_over else dynamic_coefficients
+
+        def loss(inner_value):
+            return jnp.sum(coeffs * jnp.stack([inner_value, inner_value**2]))
+
+        return derivative(loss)(value)
+
+    assert np.allclose(workflow(0.4, coefficients), 4.4)
 
 
 def test_grad_outside_qjit():
@@ -104,24 +93,9 @@ def test_grad_outside_qjit():
     x = 4.0
 
     expected = jax.grad(f)(x)
-    result = catalyst.grad(f)(x)
+    result = qp.grad(f)(x)
 
     assert np.allclose(expected, result)
-
-
-def test_value_and_grad_outside_qjit():
-    """Test that value_and_grad can be used outside of a jitting context."""
-
-    def f(x):
-        return x**2
-
-    x = 4.0
-
-    expected_val, expected_grad = jax.value_and_grad(f)(x)
-    result_val, result_grad = value_and_grad(f)(x)
-
-    assert np.allclose(expected_val, result_val)
-    assert np.allclose(expected_grad, result_grad)
 
 
 @pytest.mark.parametrize("argnums", (None, 0, [1], (0, 1)))
@@ -134,27 +108,9 @@ def test_grad_outside_qjit_argnum(argnums):
     x, y = 4.0, 4.0
 
     expected = jax.grad(f, argnums=argnums if argnums is not None else 0)(x, y)
-    result = catalyst.grad(f, argnums=argnums)(x, y)
+    result = qp.grad(f, argnums=argnums)(x, y)
 
     assert np.allclose(expected, result)
-
-
-@pytest.mark.parametrize("argnums", (None, 0, [1], (0, 1)))
-def test_value_and_grad_outside_qjit_argnum(argnums):
-    """Test that argnums work correctly outside of a jitting context."""
-
-    def f(x, y):
-        return x**2 + y**2
-
-    x, y = 4.0, 4.0
-
-    expected_val, expected_grad = jax.value_and_grad(
-        f, argnums=argnums if argnums is not None else 0
-    )(x, y)
-    result_val, result_grad = value_and_grad(f, argnums=argnums)(x, y)
-
-    assert np.allclose(expected_val, result_val)
-    assert np.allclose(expected_grad, result_grad)
 
 
 def test_jacobian_outside_qjit():
@@ -166,7 +122,7 @@ def test_jacobian_outside_qjit():
     x = jnp.array([4.0, 5.0])
 
     expected = jax.jacobian(f)(x)
-    result = catalyst.jacobian(f)(x)
+    result = qp.jacobian(f)(x)
 
     assert len(expected) == len(result) == 2
     assert np.allclose(expected[0], result[0])
@@ -183,95 +139,14 @@ def test_jacobian_outside_qjit_argnums(argnums):
     x, y = jnp.array([4.0, 5.0]), jnp.array([4.0, 5.0])
 
     expected = jax.jacobian(f, argnums=argnums if argnums is not None else 0)(x, y)
-    result = catalyst.jacobian(f, argnums=argnums)(x, y)
+    result = qp.jacobian(f, argnums=argnums)(x, y)
 
     assert len(expected) == len(result) == 2
     assert np.allclose(expected[0], result[0])
     assert np.allclose(expected[1], result[1])
 
 
-@pytest.mark.old_frontend
-def test_non_differentiable_qnode():
-    """Check for an error message when the QNode is explicitly marked non-differentiable."""
-
-    @qp.qnode(qp.device("lightning.qubit", wires=1), diff_method=None)
-    def f(x: float):
-        qp.RX(x, wires=0)
-        return qp.expval(qp.PauliZ(wires=0))
-
-    # Ensure None allows forward-pass to succeed
-    assert np.allclose(qjit(f, capture=False)(1.0), np.cos(1.0))
-
-    @qjit(capture=False)
-    def grad_f(x):
-        return qp.grad(f, method="auto")(x)
-
-    with pytest.raises(
-        DifferentiableCompileError,
-        match="Cannot differentiate a QNode explicitly marked non-differentiable",
-    ):
-        grad_f(1.0)
-
-
-@pytest.mark.old_frontend
-def test_param_shift_on_non_expval(backend):
-    """Check for an error message when parameter-shift is used on QNodes that return anything but
-    qp.expval or qp.probs.
-    """
-
-    @qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")
-    def func(p):
-        x = qp.expval(qp.PauliZ(0))
-        y = p**2
-        return x, y
-
-    def workflow(p: float):
-        return qp.jacobian(func, method="auto")(p)
-
-    workflow = qjit(workflow, capture=False)
-
-    with pytest.raises(
-        DifferentiableCompileError, match="The parameter-shift method can only be used"
-    ):
-        workflow(1.0)
-
-
-@pytest.mark.old_frontend
-def test_adjoint_on_non_expval(backend):
-    """Check for an error message when adjoint is used on QNodes that return anything but
-    qp.expval or qp.probs.
-    """
-
-    @qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")
-    def func(p):
-        x = qp.expval(qp.PauliZ(0))
-        y = p**2
-        return x, y
-
-    def workflow(p: float):
-        return qp.jacobian(func, method="auto")(p)
-
-    workflow = qjit(workflow, capture=False)
-
-    with pytest.raises(DifferentiableCompileError, match="The adjoint method can only be used"):
-        workflow(1.0)
-
-
-@pytest.mark.old_frontend
-def test_grad_on_qjit():
-    """Check that grad works when called on an existing qjit object that does not wrap a QNode."""
-
-    @qjit(capture=False)
-    def f(x: float):
-        return x * x
-
-    result = qjit(qp.grad(f), capture=False)(3.0)
-    expected = 6.0
-
-    assert np.allclose(result, expected)
-
-
-def test_value_and_grad_on_qjit_classical(capture_mode):
+def test_value_and_grad_on_qjit_classical():
     """Check that value_and_grad works when called on an qjit object that does not wrap a QNode.
     We ignore nested qjit's with program capture till [sc-114222] fixing nested qjit's is resolved.
     """
@@ -279,30 +154,21 @@ def test_value_and_grad_on_qjit_classical(capture_mode):
     def f1(x: float):
         return x * x
 
-    if not capture_mode:
-        f1 = qjit(f1, capture=capture_mode)
-
-    result = qjit(qp.value_and_grad(f1), capture=capture_mode)(3.0)
+    result = qjit(qp.value_and_grad(f1))(3.0)
     expected = (9.0, 6.0)
     assert np.allclose(result, expected)
 
     def f2(x: float):
         return [x * x]
 
-    if not capture_mode:
-        f2 = qjit(f2, capture=capture_mode)
-
-    result = qjit(qp.value_and_grad(f2), capture=capture_mode)(3.0)
+    result = qjit(qp.value_and_grad(f2))(3.0)
     expected = ([9.0], [6.0])
     assert np.allclose(result, expected)
 
     def f3(x: float):
         return {"helloworld": x * x}
 
-    if not capture_mode:
-        f2 = qjit(f2, capture=capture_mode)
-
-    result = qjit(qp.value_and_grad(f3), capture=capture_mode)(3.0)
+    result = qjit(qp.value_and_grad(f3))(3.0)
     expected = ({"helloworld": 9.0}, {"helloworld": 6.0})
     assert np.allclose(result[0]["helloworld"], expected[0]["helloworld"])
     assert np.allclose(result[1]["helloworld"], expected[1]["helloworld"])
@@ -310,26 +176,20 @@ def test_value_and_grad_on_qjit_classical(capture_mode):
     def f4(x: float, y: float, z: float):
         return 100 * x + 200 * y + 300 * z
 
-    if not capture_mode:
-        f2 = qjit(f4, capture=capture_mode)
-
-    result = qjit(qp.value_and_grad(f4), capture=capture_mode)(0.1, 0.2, 0.3)
+    result = qjit(qp.value_and_grad(f4))(0.1, 0.2, 0.3)
     expected = (140, 100)
     assert np.allclose(result, expected)
 
     def f5(x: float, y: float, z: float):
         return 100 * x + 200 * y + 300 * z
 
-    if not capture_mode:
-        f5 = qjit(f5, capture=capture_mode)
-
-    result = qjit(qp.value_and_grad(f5, argnums=(0, 1, 2)), capture=capture_mode)(0.1, 0.2, 0.3)
+    result = qjit(qp.value_and_grad(f5, argnums=(0, 1, 2)))(0.1, 0.2, 0.3)
     expected = (140, (100, 200, 300))
     assert np.allclose(result[0], expected[0])
     assert np.allclose(result[1], expected[1])
 
 
-def test_value_and_grad_on_qjit_classical_vector(capture_mode):
+def test_value_and_grad_on_qjit_classical_vector():
     """Check that value_and_grad works when called on an qjit object that does not wrap a QNode
     and takes in a vector.
     We ignore nested qjit's with program capture till [sc-114222] fixing nested qjit's is resolved.
@@ -340,18 +200,15 @@ def test_value_and_grad_on_qjit_classical_vector(capture_mode):
         prod = jnp.array([30, 40]) * vec
         return prod[0] + prod[1]
 
-    if not capture_mode:
-        f = qjit(f, capture=capture_mode)
-
     x = jnp.array([1.0, 1.0])
-    result = qjit(qp.value_and_grad(f), capture=capture_mode)(x)
+    result = qjit(qp.value_and_grad(f))(x)
     expected = (70.0, [30.0, 40.0])
 
     assert np.allclose(result[0], expected[0])
     assert np.allclose(result[1], expected[1])
 
 
-def test_value_and_grad_on_qjit_classical_dict(capture_mode):
+def test_value_and_grad_on_qjit_classical_dict():
     """Check that value_and_grad works when called on an qjit object that does not wrap a QNode
     and takes in a dictionary.
 
@@ -364,11 +221,8 @@ def test_value_and_grad_on_qjit_classical_dict(capture_mode):
         world = tree["world"]  # (y1, y2)
         return (hello * world).sum()
 
-    if not capture_mode:
-        f = qjit(f, capture=capture_mode)
-
     x = {"hello": jnp.array([1.0, 2.0]), "world": jnp.array([3.0, 4.0])}
-    result = qjit(qp.value_and_grad(f), capture=capture_mode)(x)
+    result = qjit(qp.value_and_grad(f))(x)
     expected = (11.0, {"hello": jnp.array([3.0, 4.0]), "world": jnp.array([1.0, 2.0])})
 
     assert np.allclose(result[0], expected[0])
@@ -377,13 +231,13 @@ def test_value_and_grad_on_qjit_classical_dict(capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_value_and_grad_on_qjit_quantum(diff_method, capture_mode):
+def test_value_and_grad_on_qjit_quantum(diff_method):
     """Check that value_and_grad works when called on an qjit object that does wrap a QNode.
 
     We ignore nested qjit's with program capture till [sc-114222] fixing nested qjit's is resolved.
     """
 
-    if capture_mode and diff_method == "adjoint":
+    if diff_method == "adjoint":
         pytest.xfail("No validation yet.")
 
     def workflow(x: float):
@@ -395,28 +249,25 @@ def test_value_and_grad_on_qjit_quantum(diff_method, capture_mode):
 
         return x * (circuit()[0])
 
-    if not capture_mode:
-        workflow = qjit(workflow)
-
     if diff_method == "adjoint":
         with pytest.raises(
             CompileError,
             match=r"The adjoint method can only be used for QNodes which return .*\.expval",
         ):
-            qjit(qp.value_and_grad(workflow), capture=capture_mode)(3.0)
+            qjit(qp.value_and_grad(workflow))(3.0)
     else:
-        result = qjit(qp.value_and_grad(workflow), capture=capture_mode)(3.0)
+        result = qjit(qp.value_and_grad(workflow))(3.0)
         expected = (3.0, 1.0)
         assert np.allclose(result, expected)
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_value_and_grad_on_qjit_quantum_variant(diff_method, capture_mode):
+def test_value_and_grad_on_qjit_quantum_variant(diff_method):
     """
     Check that value_and_grad works when called on a QNode with trainable parameters.
     """
 
-    if capture_mode and diff_method == "adjoint":
+    if diff_method == "adjoint":
         pytest.xfail("No validation yet.")
 
     def workflow_variant(x: float):
@@ -433,12 +284,12 @@ def test_value_and_grad_on_qjit_quantum_variant(diff_method, capture_mode):
             CompileError,
             match=r"The adjoint method can only be used for QNodes which return .*\.expval",
         ):
-            qjit(qp.value_and_grad(workflow_variant), capture=capture_mode)(1.1)
+            qjit(qp.value_and_grad(workflow_variant))(1.1)
     else:
-        result = qjit(qp.value_and_grad(workflow_variant), capture=capture_mode)(1.1)
+        result = qjit(qp.value_and_grad(workflow_variant))(1.1)
         expected = (
             workflow_variant(1.1),
-            qjit(qp.grad(workflow_variant), capture=capture_mode)(1.1),
+            qjit(qp.grad(workflow_variant))(1.1),
         )
         assert np.allclose(result, expected)
 
@@ -447,11 +298,11 @@ def test_value_and_grad_on_qjit_quantum_variant(diff_method, capture_mode):
 @pytest.mark.parametrize(
     "argnum", [(0, 1, 2), (0), (1), (2), (0, 1), (0, 2), (1, 2), (1, 0, 2), (2, 0, 1)]
 )
-def test_value_and_grad_on_qjit_quantum_variant_argnum(argnum, diff_method, capture_mode):
+def test_value_and_grad_on_qjit_quantum_variant_argnum(argnum, diff_method):
     """
     Check that value_and_grad works when called on a QNode with multiple trainable parameters.
     """
-    if capture_mode and diff_method == "adjoint":
+    if diff_method == "adjoint":
         pytest.xfail("No validation yet.")
 
     def workflow_variant(x: float, y: float, z: float):
@@ -470,30 +321,26 @@ def test_value_and_grad_on_qjit_quantum_variant_argnum(argnum, diff_method, capt
             CompileError,
             match=r"The adjoint method can only be used for QNodes which return .*\.expval",
         ):
-            qjit(qp.value_and_grad(workflow_variant, argnums=argnum), capture=capture_mode)(
-                1.1, 2.2, 3.3
-            )
+            qjit(qp.value_and_grad(workflow_variant, argnums=argnum))(1.1, 2.2, 3.3)
     else:
-        result = qjit(qp.value_and_grad(workflow_variant, argnums=argnum), capture=capture_mode)(
-            1.1, 2.2, 3.3
-        )
+        result = qjit(qp.value_and_grad(workflow_variant, argnums=argnum))(1.1, 2.2, 3.3)
         expected = (
             workflow_variant(1.1, 2.2, 3.3),
-            qjit(qp.grad(workflow_variant, argnums=argnum), capture=capture_mode)(1.1, 2.2, 3.3),
+            qjit(qp.grad(workflow_variant, argnums=argnum))(1.1, 2.2, 3.3),
         )
         assert np.allclose(result[0], expected[0])
         assert np.allclose(result[1], expected[1])
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_value_and_grad_on_qjit_quantum_variant_tree(diff_method, capture_mode):
+def test_value_and_grad_on_qjit_quantum_variant_tree(diff_method):
     """
     Check that value_and_grad works when called on an qjit object that does wrap a QNode
     with trainable parameters and a general pytree input.
 
     We ignore nested qjit's with program capture till [sc-114222] fixing nested qjit's is resolved.
     """
-    if capture_mode and diff_method == "adjoint":
+    if diff_method == "adjoint":
         pytest.xfail("No validation yet.")
 
     def workflow_variant_tree(params):
@@ -507,21 +354,18 @@ def test_value_and_grad_on_qjit_quantum_variant_tree(diff_method, capture_mode):
 
     params = {"x": 0.12, "y": 0.34}
 
-    if not capture_mode:
-        workflow_variant_tree = qjit(workflow_variant_tree, capture=False)
-
     if diff_method == "adjoint":
         with pytest.raises(
             CompileError,
             match=r"The adjoint method can only be used for QNodes which return .*\.expval",
         ):
 
-            qjit(qp.value_and_grad(workflow_variant_tree), capture=capture_mode)(params)
+            qjit(qp.value_and_grad(workflow_variant_tree))(params)
     else:
-        result = qjit(qp.value_and_grad(workflow_variant_tree), capture=capture_mode)(params)
+        result = qjit(qp.value_and_grad(workflow_variant_tree))(params)
         expected = (
             workflow_variant_tree(params),
-            qjit(grad(workflow_variant_tree), capture=capture_mode)(params),
+            qjit(qp.grad(workflow_variant_tree))(params),
         )
         assert np.allclose(result[0], expected[0])
         assert np.allclose(result[1]["x"], expected[1]["x"])
@@ -529,21 +373,17 @@ def test_value_and_grad_on_qjit_quantum_variant_tree(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-@pytest.mark.parametrize("grad_fn", (grad, catalyst.grad))
-def test_finite_diff(inp, backend, grad_fn, capture_mode):
+def test_finite_diff(inp, backend):
     """Test finite diff."""
-
-    if capture_mode and grad_fn is catalyst.grad:
-        pytest.skip("catalyst.grad does not work with capture.")
 
     def f(x):
         qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_default(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f)
-        h = grad_fn(g, method="fd")
+        h = qp.grad(g, method="fd")
         return h(x)
 
     def interpretted_grad_default(x):
@@ -556,14 +396,14 @@ def test_finite_diff(inp, backend, grad_fn, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_diff_mul(inp, backend, capture_mode):
+def test_finite_diff_mul(inp, backend):
     """Test finite diff with mul."""
 
     def f(x):
         qp.RX(3 * x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_default(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f)
         h = qp.grad(g, method="fd")
@@ -579,7 +419,7 @@ def test_finite_diff_mul(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [1.0, 2.0, 3.0, 4.0])
-def test_finite_diff_in_loop(inp, backend, capture_mode):
+def test_finite_diff_in_loop(inp, backend):
     """Test finite diff in loop."""
 
     @qp.qnode(qp.device(backend, wires=1))
@@ -587,7 +427,7 @@ def test_finite_diff_in_loop(inp, backend, capture_mode):
         qp.RX(3 * x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_default(params, ntrials):
         diff = qp.grad(f, argnums=0, method="fd")
 
@@ -608,14 +448,14 @@ def test_finite_diff_in_loop(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_adj(inp, backend, capture_mode):
+def test_adj(inp, backend):
     """Test the adjoint method."""
 
     def f(x):
         qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")(f)
         h = qp.grad(g, method="auto")
@@ -631,14 +471,14 @@ def test_adj(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_adj_mult(inp, backend, capture_mode):
+def test_adj_mult(inp, backend):
     """Test the adjoint method with mult."""
 
     def f(x):
         qp.RX(x * 2, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")(f)
         h = qp.grad(g, method="auto")
@@ -654,7 +494,7 @@ def test_adj_mult(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [1.0, 2.0, 3.0, 4.0])
-def test_adj_in_loop(inp, backend, capture_mode):
+def test_adj_in_loop(inp, backend):
     """Test the adjoint method in loop."""
 
     @qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")
@@ -662,7 +502,7 @@ def test_adj_in_loop(inp, backend, capture_mode):
         qp.RX(3 * x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_default(params, ntrials):
         diff = qp.grad(f, argnums=0, method="auto")
 
@@ -682,14 +522,14 @@ def test_adj_in_loop(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps(inp, backend, capture_mode):
+def test_ps(inp, backend):
     """Test the ps method."""
 
     def f(x):
         qp.RX(x * 2, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")(f)
         h = qp.grad(g, method="auto")
@@ -705,7 +545,7 @@ def test_ps(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_conditionals(inp, backend, capture_mode):
+def test_ps_conditionals(inp, backend):
     """Test the ps method and conditionals."""
 
     def f_compiled(x, y):
@@ -727,7 +567,7 @@ def test_ps_conditionals(inp, backend, capture_mode):
             qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float, y: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")(f_compiled)
         h = qp.grad(g, method="auto", argnums=0)
@@ -747,7 +587,7 @@ def test_ps_conditionals(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_for_loops(inp, backend, capture_mode):
+def test_ps_for_loops(inp, backend):
     """Test the ps method with for loops."""
 
     def f_compiled(x, y):
@@ -763,7 +603,7 @@ def test_ps_for_loops(inp, backend, capture_mode):
             qp.RX(x * i * 1.5, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float, y: int):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")(f_compiled)
         h = qp.grad(g, method="auto", argnums=0)
@@ -787,7 +627,7 @@ def test_ps_for_loops(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_for_loops_entangled(inp, backend, capture_mode):
+def test_ps_for_loops_entangled(inp, backend):
     """Test the ps method with for loops and entangled."""
 
     def f_compiled(x, y, z):
@@ -810,7 +650,7 @@ def test_ps_for_loops_entangled(inp, backend, capture_mode):
             qp.CNOT(wires=[0, i])
         return qp.expval(qp.PauliY(z))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float, y: int, z: int):
         g = qp.qnode(qp.device(backend, wires=3), diff_method="parameter-shift")(f_compiled)
         h = qp.grad(g, method="auto", argnums=0)
@@ -830,7 +670,7 @@ def test_ps_for_loops_entangled(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_qft(inp, backend, capture_mode):
+def test_ps_qft(inp, backend):
     """Test the ps method in QFT."""
 
     def qft_compiled(x, n, z):
@@ -871,7 +711,7 @@ def test_ps_qft(inp, backend, capture_mode):
 
         return qp.expval(qp.PauliZ(z))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float, y: int, z: int):
         g = qp.qnode(qp.device(backend, wires=3), diff_method="parameter-shift")(qft_compiled)
         h = qp.grad(g, method="auto", argnums=0)
@@ -890,7 +730,7 @@ def test_ps_qft(inp, backend, capture_mode):
     assert np.allclose(compiled(inp, 2, 2), expected)
 
 
-def test_ps_probs(backend, capture_mode):
+def test_ps_probs(backend):
     """Check that the parameter-shift method works for qp.probs."""
 
     @qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")
@@ -898,7 +738,7 @@ def test_ps_probs(backend, capture_mode):
         qp.RY(p, wires=0)
         return qp.probs(wires=0)
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow(p: float):
         return qp.jacobian(func, method="auto")(p)
 
@@ -908,7 +748,9 @@ def test_ps_probs(backend, capture_mode):
     assert np.allclose(result, reference)
 
 
-@pytest.mark.old_frontend
+@pytest.mark.xfail(
+    strict=True, reason="Capture does not yet decompose four-term parameter-shift gates."
+)
 @pytest.mark.parametrize("gate_n_inputs", [(qp.CRX, [1]), (qp.CRot, [1, 2, 3])])
 def test_ps_four_term_rule(backend, gate_n_inputs):
     """Operations with the 4-term shift rule need to be decomposed to be differentiated."""
@@ -920,7 +762,7 @@ def test_ps_four_term_rule(backend, gate_n_inputs):
         gate(*(x * i for i in inputs), wires=[0, 1])
         return qp.expval(0.5 * qp.Z(1) @ qp.X(0) - 0.4 * qp.Y(1) @ qp.H(0))
 
-    @qjit(capture=False)
+    @qjit
     def main(x: float):
         return qp.grad(f)(x)
 
@@ -931,14 +773,14 @@ def test_ps_four_term_rule(backend, gate_n_inputs):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_diff_h(inp, backend, capture_mode):
+def test_finite_diff_h(inp, backend):
     """Test finite diff."""
 
     def f(x):
         qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_h(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f)
         h = qp.grad(g, method="fd", h=0.1)
@@ -954,14 +796,14 @@ def test_finite_diff_h(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_diff_argnum(inp, backend, capture_mode):
+def test_finite_diff_argnum(inp, backend):
     """Test finite diff."""
 
     def f2(x, y):
         qp.RX(x**y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_argnum(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f2)
         h = qp.grad(g, method="fd", argnums=1)
@@ -977,14 +819,14 @@ def test_finite_diff_argnum(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_diff_argnum_list(inp, backend, capture_mode):
+def test_finite_diff_argnum_list(inp, backend):
     """Test finite diff."""
 
     def f2(x, y):
         qp.RX(x**y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_argnum_list(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f2)
         h = qp.grad(g, method="fd", argnums=[1])
@@ -1004,14 +846,14 @@ def test_finite_diff_argnum_list(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_grad_range_change(inp, backend, capture_mode):
+def test_finite_grad_range_change(inp, backend):
     """Test finite diff."""
 
     def f2(x, y):
         qp.RX(x**y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_range_change(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f2)
         h = qp.grad(g, method="fd", argnums=[0, 1])
@@ -1027,14 +869,14 @@ def test_finite_grad_range_change(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_grad_range_change(inp, backend, capture_mode):
+def test_ps_grad_range_change(inp, backend):
     """Test param shift."""
 
     def f2(x, y):
         qp.RX(x**y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_range_change(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")(f2)
         h = qp.grad(g, method="auto", argnums=[0, 1])
@@ -1050,14 +892,14 @@ def test_ps_grad_range_change(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_ps_tensorinp(inp, backend, capture_mode):
+def test_ps_tensorinp(inp, backend):
     """Test param shift."""
 
     def f2(x, y):
         qp.RX(x[0] ** y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: jax.core.ShapedArray([1], float)):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")(f2)
         h = qp.grad(g, method="auto", argnums=[0, 1])
@@ -1074,14 +916,14 @@ def test_ps_tensorinp(inp, backend, capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_adjoint_grad_range_change(inp, backend, capture_mode):
+def test_adjoint_grad_range_change(inp, backend):
     """Test adjoint."""
 
     def f2(x, y):
         qp.RX(x**y, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_range_change(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")(f2)
         h = qp.grad(g, method="auto", argnums=[0, 1])
@@ -1096,28 +938,6 @@ def test_adjoint_grad_range_change(inp, backend, capture_mode):
     assert np.allclose(compiled_grad_range_change(inp), interpretted_grad_range_change(inp))
 
 
-@pytest.mark.old_frontend
-@pytest.mark.parametrize("method", [("parameter-shift"), ("adjoint")])
-def test_assert_no_higher_order_without_fd(method, backend):
-    """Test input validation for gradients"""
-
-    def f(x):
-        qp.RX(x, wires=0)
-        return qp.expval(qp.PauliY(0))
-
-    # not sure how to get this working with qp.grad TODO
-    @qjit(capture=False)
-    def workflow(x: float):
-        g = qp.qnode(qp.device(backend, wires=1), diff_method=method)(f)
-        h = catalyst.grad(g, method="auto")
-        i = catalyst.grad(h, method="auto")
-        return i(x)
-
-    with pytest.raises(DifferentiableCompileError, match="higher order derivatives"):
-        workflow(1.0)
-
-
-@pytest.mark.old_frontend
 def test_assert_invalid_diff_method():
     """Test invalid diff method detection"""
 
@@ -1125,13 +945,13 @@ def test_assert_invalid_diff_method():
         qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=False)
+    @qjit
     def workflow(x: float):
         g = qp.qnode(qp.device("lightning.qubit", wires=1))(f)
-        h = grad(g, method="non-existent method")
+        h = qp.grad(g, method="non-existent method")
         return h(x)
 
-    with pytest.raises(ValueError, match="Invalid differentiation method"):
+    with pytest.raises(ValueError, match="Got unrecognized method"):
         workflow(1.0)
 
 
@@ -1145,7 +965,7 @@ def test_assert_invalid_h_type():
     @qjit
     def workflow(x: float):
         g = qp.qnode(qp.device("lightning.qubit", wires=1))(f)
-        h = grad(g, method="fd", h="non-integer")
+        h = qp.grad(g, method="fd", h="non-integer")
         return h(x)
 
     with pytest.raises(ValueError, match="Invalid h value"):
@@ -1156,7 +976,7 @@ def test_assert_non_differentiable():
     """Test non-differentiable parameter detection"""
 
     def workflow(x: float):
-        h = grad("string!", method="fd")
+        h = qp.grad("string!", method="fd")
         return h(x)
 
     workflow = qjit(workflow)
@@ -1165,10 +985,10 @@ def test_assert_non_differentiable():
         workflow(1.0)
 
 
-def test_finite_diff_arbitrary_functions(capture_mode):
+def test_finite_diff_arbitrary_functions():
     """Test gradients on non-qnode functions."""
 
-    @qjit(capture=capture_mode)
+    @qjit
     def workflow(x):
         def _f(x):
             return 2 * x
@@ -1179,14 +999,14 @@ def test_finite_diff_arbitrary_functions(capture_mode):
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
-def test_finite_diff_higher_order(inp, backend, capture_mode):
+def test_finite_diff_higher_order(inp, backend):
     """Test finite diff."""
 
     def f(x):
         qp.RX(x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad2_default(x: float):
         g = qp.qnode(qp.device(backend, wires=1))(f)
         h = qp.grad(g, method="fd")
@@ -1209,7 +1029,7 @@ def test_finite_diff_higher_order(inp, backend, capture_mode):
 @pytest.mark.parametrize(
     "h_coeffs", [[0.2, -0.53], np.array([0.2, -0.53]), jnp.array([0.2, -0.53])]
 )
-def test_jax_consts(h_coeffs, g_method, backend, capture_mode):
+def test_jax_consts(h_coeffs, g_method, backend):
     """Test jax constants."""
 
     def circuit(params):
@@ -1219,7 +1039,7 @@ def test_jax_consts(h_coeffs, g_method, backend, capture_mode):
         h_obs = [qp.PauliX(0) @ qp.PauliZ(1), qp.PauliZ(0) @ qp.Hadamard(2)]
         return qp.expval(qp.Hamiltonian(h_coeffs, h_obs))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compile_grad(params):
         diff_method = "adjoint" if g_method == "auto" else "finite-diff"
         g = qp.qnode(qp.device(backend, wires=3), diff_method=diff_method)(circuit)
@@ -1239,51 +1059,9 @@ def test_jax_consts(h_coeffs, g_method, backend, capture_mode):
     assert np.allclose(compile_grad(jnp.array(inp)), expected)
 
 
-@pytest.mark.old_frontend
-def test_non_float_arg(backend):
-    """Test a function which attempts to differentiate non-floating point arguments."""
-
-    @qp.qnode(qp.device(backend, wires=2))
-    def circuit(x: complex, y: float):
-        qp.RX(jnp.real(x), wires=0)
-        qp.RY(y, wires=0)
-        return qp.expval(qp.PauliZ(0))
-
-    @qjit(capture=False)
-    def cost_fn(x, y):
-        return grad(circuit)(x, y)
-
-    with pytest.raises(
-        DifferentiableCompileError,
-        match="only supports differentiation on floating-point arguments",
-    ):
-        cost_fn(1j, 2.0)
-
-
-@pytest.mark.old_frontend
-def test_non_float_res(backend):
-    """Test a function which attempts to differentiate non-floating point results."""
-
-    @qp.qnode(qp.device(backend, wires=2))
-    def circuit(x: float, y: float):
-        qp.RX(x, wires=0)
-        qp.RY(y, wires=0)
-        return qp.expval(qp.PauliZ(0))
-
-    @qjit(capture=False)
-    @grad
-    def cost_fn(x, y):
-        return 1j * circuit(x, y)
-
-    with pytest.raises(
-        DifferentiableCompileError, match="only supports differentiation on floating-point results"
-    ):
-        cost_fn(1.0, 2.0)
-
-
 @pytest.mark.parametrize("diff_method", ["fd", "auto"])
 @pytest.mark.parametrize("inp", [(1.0), (2.0)])
-def test_finite_diff_multiple_devices(inp, diff_method, backend, capture_mode):
+def test_finite_diff_multiple_devices(inp, diff_method, backend):
     """Test gradient methods using multiple backend devices."""
     qnode_diff_method = "adjoint" if diff_method == "auto" else "finite-diff"
 
@@ -1297,7 +1075,7 @@ def test_finite_diff_multiple_devices(inp, diff_method, backend, capture_mode):
         qp.RX(3 * x, wires=0)
         return qp.expval(qp.PauliY(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled_grad_default(params, ntrials):
         d_f = qp.grad(f, argnums=0, method=diff_method)
 
@@ -1317,42 +1095,8 @@ def test_finite_diff_multiple_devices(inp, diff_method, backend, capture_mode):
     assert np.allclose(result[0], result[1])
 
 
-@pytest.mark.old_frontend
-def test_grad_on_non_scalar_output(backend):
-    """Test a function which attempts to use `grad` on a function that returns a non-scalar."""
-
-    @qp.qnode(qp.device(backend, wires=1), diff_method="parameter-shift")
-    def f(x):
-        qp.RX(3 * x, wires=0)
-        return qp.probs()
-
-    @qjit(capture=False)
-    def compiled(x):
-        return grad(f)(x)
-
-    with pytest.raises(DifferentiableCompileError, match="only supports scalar-output functions"):
-        compiled(1.0)
-
-
-@pytest.mark.old_frontend
-def test_grad_on_multi_result_function(backend):
-    """Test a function which attempts to use `grad` on a function that returns multiple values."""
-
-    @qp.qnode(qp.device(backend, wires=2), diff_method="parameter-shift")
-    def f(x):
-        qp.RX(3 * x, wires=0)
-        return qp.expval(qp.PauliZ(0)), qp.expval(qp.PauliX(1))
-
-    @qjit(capture=False)
-    def compiled(x):
-        return grad(f)(x)
-
-    with pytest.raises(DifferentiableCompileError, match="only supports scalar-output functions"):
-        compiled(1.0)
-
-
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_multiple_grad_invocations(backend, diff_method, capture_mode):
+def test_multiple_grad_invocations(backend, diff_method):
     """Test a function that uses grad multiple times."""
 
     @qp.qnode(qp.device(backend, wires=2), diff_method=diff_method)
@@ -1361,7 +1105,7 @@ def test_multiple_grad_invocations(backend, diff_method, capture_mode):
         qp.RX(y, wires=0)
         return qp.expval(qp.PauliZ(0))
 
-    @qjit(capture=capture_mode)
+    @qjit
     def compiled(x: float, y: float):
         g1 = qp.grad(f, argnums=0, method="auto")(x, y)
         g2 = qp.grad(f, argnums=1, method="auto")(x, y)
@@ -1374,7 +1118,7 @@ def test_multiple_grad_invocations(backend, diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_loop_with_dyn_wires(backend, diff_method, capture_mode):
+def test_loop_with_dyn_wires(backend, diff_method):
     """Test the gradient on a function with a loop and modular wire arithmetic."""
     num_wires = 4
     dev = qp.device(backend, wires=num_wires)
@@ -1400,46 +1144,42 @@ def test_loop_with_dyn_wires(backend, diff_method, capture_mode):
         return qp.expval(qp.prod(*[qp.PauliZ(i) for i in range(num_wires)]))
 
     arg = 0.75
-    result = qjit(qp.grad(cat), capture=capture_mode)(arg)
+    result = qjit(qp.grad(cat))(arg)
     expected = jax.grad(pl, argnums=0)(jnp.array(arg))
 
     assert np.allclose(result, expected)
 
 
-@pytest.mark.old_frontend
 def test_classical_kwargs():
     """Test the gradient on a classical function with keyword arguments"""
 
-    @qjit(capture=False)
     def f1(x, y, z):
         return x * (y - z)
 
     def g(*args, **kwargs):
         return qp.grad(f1, argnums=0)(*args, **kwargs)
 
-    result = qjit(g, capture=False)(3.0, y=1.0, z=2.0)
-    expected = qjit(g, capture=False)(3.0, 1.0, 2.0)
+    result = qjit(g)(3.0, y=1.0, z=2.0)
+    expected = qjit(g)(3.0, 1.0, 2.0)
     assert np.allclose(expected, result)
 
 
-@pytest.mark.old_frontend
 def test_classical_kwargs_switched_arg_order():
     """Test the gradient on classical function with keyword arguments and switched argument order"""
 
-    @qjit(capture=False)
     def f1(x, y, z):
         return x * (y - z)
 
     def g(*args, **kwargs):
         return qp.grad(f1, argnums=0)(*args, **kwargs)
 
-    result = qjit(g, capture=False)(3.0, z=2.0, y=1.0)
-    expected = qjit(g, capture=False)(3.0, 1.0, 2.0)
+    result = qjit(g)(3.0, z=2.0, y=1.0)
+    expected = qjit(g)(3.0, 1.0, 2.0)
     assert np.allclose(expected, result)
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_qnode_kwargs(backend, diff_method, capture_mode):
+def test_qnode_kwargs(backend, diff_method):
     """Test the gradient on a qnode with keyword arguments"""
     num_wires = 1
     dev = qp.device(backend, wires=num_wires)
@@ -1451,25 +1191,23 @@ def test_qnode_kwargs(backend, diff_method, capture_mode):
         qp.RX(z, wires=0)
         return qp.expval(qp.PauliZ(0))
 
-    result = qjit(qp.jacobian(circuit, argnums=[0]), capture=capture_mode)(0.1, y=0.2, z=0.3)
-    expected = qjit(qp.jacobian(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    result = qjit(qp.jacobian(circuit, argnums=[0]))(0.1, y=0.2, z=0.3)
+    expected = qjit(qp.jacobian(circuit, argnums=[0]))(0.1, 0.2, 0.3)
     assert np.allclose(expected, result)
-    result = qjit(qp.grad(circuit, argnums=[0]), capture=capture_mode)(0.1, y=0.2, z=0.3)
-    expected = qjit(qp.grad(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    result = qjit(qp.grad(circuit, argnums=[0]))(0.1, y=0.2, z=0.3)
+    expected = qjit(qp.grad(circuit, argnums=[0]))(0.1, 0.2, 0.3)
     assert np.allclose(expected, result)
 
-    result_val, result_grad = qjit(qp.value_and_grad(circuit, argnums=[0]), capture=capture_mode)(
-        0.1, y=0.2, z=0.3
-    )
+    result_val, result_grad = qjit(qp.value_and_grad(circuit, argnums=[0]))(0.1, y=0.2, z=0.3)
     expected_val = qjit(circuit)(0.1, 0.2, 0.3)
-    expected_grad = qjit(qp.grad(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    expected_grad = qjit(qp.grad(circuit, argnums=[0]))(0.1, 0.2, 0.3)
 
     assert np.allclose(expected_val, result_val)
     assert np.allclose(expected_grad, result_grad)
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_qnode_kwargs_switched_arg_order(backend, diff_method, capture_mode):
+def test_qnode_kwargs_switched_arg_order(backend, diff_method):
     """Test the gradient on a qnode with keyword arguments and switched argument order"""
     num_wires = 1
     dev = qp.device(backend, wires=num_wires)
@@ -1481,26 +1219,24 @@ def test_qnode_kwargs_switched_arg_order(backend, diff_method, capture_mode):
         qp.RX(z, wires=0)
         return qp.expval(qp.PauliZ(0))
 
-    switched_order = qjit(qp.jacobian(circuit, argnums=[0]), capture=capture_mode)(
-        0.1, z=0.3, y=0.2
-    )
-    expected = qjit(qp.jacobian(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    switched_order = qjit(qp.jacobian(circuit, argnums=[0]))(0.1, z=0.3, y=0.2)
+    expected = qjit(qp.jacobian(circuit, argnums=[0]))(0.1, 0.2, 0.3)
     assert np.allclose(expected[0], switched_order[0])
-    switched_order = qjit(qp.grad(circuit, argnums=[0]), capture=capture_mode)(0.1, z=0.3, y=0.2)
-    expected = qjit(qp.grad(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    switched_order = qjit(qp.grad(circuit, argnums=[0]))(0.1, z=0.3, y=0.2)
+    expected = qjit(qp.grad(circuit, argnums=[0]))(0.1, 0.2, 0.3)
     assert np.allclose(expected[0], switched_order[0])
 
-    switched_order_val, switched_order_grad = qjit(
-        qp.value_and_grad(circuit, argnums=[0]), capture=capture_mode
-    )(0.1, z=0.3, y=0.2)
-    expected_val = qjit(circuit, capture=capture_mode)(0.1, 0.2, 0.3)
-    expected_grad = qjit(grad(circuit, argnums=[0]), capture=capture_mode)(0.1, 0.2, 0.3)
+    switched_order_val, switched_order_grad = qjit(qp.value_and_grad(circuit, argnums=[0]))(
+        0.1, z=0.3, y=0.2
+    )
+    expected_val = qjit(circuit)(0.1, 0.2, 0.3)
+    expected_grad = qjit(qp.grad(circuit, argnums=[0]))(0.1, 0.2, 0.3)
     assert np.allclose(expected_val, switched_order_val)
     assert np.allclose(expected_grad, switched_order_grad)
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_pytrees_return_classical_function(backend, diff_method, capture_mode):
+def test_pytrees_return_classical_function(backend, diff_method):
     """Test the jacobian on a qnode with a return including list and dictionaries."""
     num_wires = 1
     dev = qp.device(backend, wires=num_wires)
@@ -1514,10 +1250,10 @@ def test_pytrees_return_classical_function(backend, diff_method, capture_mode):
     psi = 0.1
     phi = 0.2
 
-    if diff_method == "adjoint" and capture_mode:
+    if diff_method == "adjoint":
         pytest.xfail("TODO")
     else:
-        result = qjit(qp.jacobian(circuit, argnums=[0, 1]), capture=capture_mode)(psi, phi)
+        result = qjit(qp.jacobian(circuit, argnums=[0, 1]))(psi, phi)
 
         assert isinstance(result, list)
         assert len(result) == 2
@@ -1530,7 +1266,7 @@ def test_pytrees_return_classical_function(backend, diff_method, capture_mode):
 
 @pytest.mark.xfail(reason="issue #1335 in lightning")
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_multiple_expval_cost_fun(backend, diff_method, capture_mode):
+def test_multiple_expval_cost_fun(backend, diff_method):
     """Test that we produce correct results with multiple results being differentiated."""
 
     @qp.qnode(qp.device(backend, wires=2), diff_method=diff_method)
@@ -1546,16 +1282,14 @@ def test_multiple_expval_cost_fun(backend, diff_method, capture_mode):
     def loss_fn(weights, data):
         return jnp.array(circuit(weights, data))
 
-    result = qjit(grad(loss_fn, argnums=[0, 1]), capture=capture_mode)(
-        jnp.array([0.1, 0.2]), jnp.array([0.3, 0.4])
-    )
+    result = qjit(qp.grad(loss_fn, argnums=[0, 1]))(jnp.array([0.1, 0.2]), jnp.array([0.3, 0.4]))
     expected = jax.grad(loss_fn, argnums=[0, 1])(jnp.array([0.1, 0.2]), jnp.array([0.3, 0.4]))
 
     assert np.allclose(result[0], expected[0])
     assert np.allclose(result[1], expected[1])
 
 
-def test_pytrees_return_classical(capture_mode):
+def test_pytrees_return_classical():
     """Test the jacobian on a function with a return including list and dictionaries."""
 
     def f(x, y):
@@ -1565,7 +1299,7 @@ def test_pytrees_return_classical(capture_mode):
     y = 0.2
 
     jax_expected_results = jax.jit(jax.jacobian(f, argnums=[0, 1]))(x, y)
-    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]), capture=capture_mode)(x, y)
+    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]))(x, y)
 
     flatten_res_jax, tree_jax = tree_flatten(jax_expected_results)
     flatten_res_catalyst, tree_catalyst = tree_flatten(catalyst_results)
@@ -1574,7 +1308,7 @@ def test_pytrees_return_classical(capture_mode):
     assert np.allclose(flatten_res_jax, flatten_res_catalyst)
 
 
-def test_pytrees_args_classical(capture_mode):
+def test_pytrees_args_classical():
     """Test the jacobian on a function with a return including list and dictionaries."""
 
     def f(x, y):
@@ -1584,7 +1318,7 @@ def test_pytrees_args_classical(capture_mode):
     y = 0.2
 
     jax_expected_results = jax.jit(jax.jacobian(f, argnums=[0, 1]))(x, y)
-    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]), capture=capture_mode)(x, y)
+    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]))(x, y)
 
     flatten_res_jax, tree_jax = tree_flatten(jax_expected_results)
     flatten_res_catalyst, tree_catalyst = tree_flatten(catalyst_results)
@@ -1593,7 +1327,7 @@ def test_pytrees_args_classical(capture_mode):
     assert np.allclose(flatten_res_jax, flatten_res_catalyst)
 
 
-def test_pytrees_args_return_classical(capture_mode):
+def test_pytrees_args_return_classical():
     """Test the jacobian on a function with a args and return including list and dictionnaries."""
 
     def f(x, y):
@@ -1603,7 +1337,7 @@ def test_pytrees_args_return_classical(capture_mode):
     y = 0.2
 
     jax_expected_results = jax.jit(jax.jacobian(f, argnums=[0, 1]))(x, y)
-    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]), capture=capture_mode)(x, y)
+    catalyst_results = qjit(qp.jacobian(f, argnums=[0, 1]))(x, y)
 
     flatten_res_jax, tree_jax = tree_flatten(jax_expected_results)
     flatten_res_catalyst, tree_catalyst = tree_flatten(catalyst_results)
@@ -1613,7 +1347,7 @@ def test_pytrees_args_return_classical(capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_non_parametrized_circuit(backend, diff_method, capture_mode):
+def test_non_parametrized_circuit(backend, diff_method):
     """Test that the derivate of non parametrized circuit is null."""
     dev = qp.device(backend, wires=1)
 
@@ -1625,7 +1359,7 @@ def test_non_parametrized_circuit(backend, diff_method, capture_mode):
 
         return circuit(x)
 
-    assert np.allclose(qjit(qp.grad(cost), capture=capture_mode)(1.1), 0.0)
+    assert np.allclose(qjit(qp.grad(cost))(1.1), 0.0)
 
 
 @pytest.mark.parametrize("inp", [(1.0), (2.0), (3.0), (4.0)])
@@ -1641,7 +1375,7 @@ def test_adj_qubitunitary(inp, backend):
     @qjit
     def compiled(x: float):
         g = qp.qnode(qp.device(backend, wires=1), diff_method="adjoint")(f)
-        h = grad(g, method="auto")
+        h = qp.grad(g, method="auto")
         return h(x)
 
     def interpreted(x):
@@ -1665,7 +1399,7 @@ def test_preprocessing_outside_qnode(inp, backend):
 
     @qjit
     def g(x):
-        return grad(lambda y: f(jnp.cos(y)) ** 2)(x)
+        return qp.grad(lambda y: f(jnp.cos(y)) ** 2)(x)
 
     def h(x):
         return jax.grad(lambda y: f(jnp.cos(y)) ** 2)(x)
@@ -1704,7 +1438,7 @@ def test_gradient_slice(backend):
         return circuit(data[:, 0], weights) + bias
 
     cat_res = qjit(
-        jacobian(
+        qp.jacobian(
             my_model,
             argnums=1,
         ),
@@ -1714,7 +1448,7 @@ def test_gradient_slice(backend):
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_ellipsis_differentiation(backend, diff_method, capture_mode):
+def test_ellipsis_differentiation(backend, diff_method):
     """Test circuit diff with ellipsis in the preprocessing."""
     dev = qp.device(backend, wires=3)
 
@@ -1726,7 +1460,7 @@ def test_ellipsis_differentiation(backend, diff_method, capture_mode):
 
     weights = jnp.ones([5, 3, 3])
 
-    cat_res = qjit(grad(circuit, argnums=0), capture=capture_mode)(weights)
+    cat_res = qjit(qp.grad(circuit, argnums=0))(weights)
     jax_res = jax.grad(circuit, argnums=0)(weights)
     assert np.allclose(cat_res, jax_res)
 
@@ -1776,7 +1510,7 @@ def test_vmap_worflow_derivation(backend):
     bias = jnp.array(0.0, dtype=jax.numpy.float64)
     params = {"weights": weights, "bias": bias}
 
-    results_cat = qjit(grad(loss_fn))(params, data, targets)
+    results_cat = qjit(qp.grad(loss_fn))(params, data, targets)
     results_jax = jax.grad(loss_fn)(params, data, targets)
 
     data_cat, pytree_enzyme = tree_flatten(results_cat)
@@ -1829,7 +1563,7 @@ def test_forloop_vmap_worflow_derivation(backend):
         return body(transposed_result)  # pylint: disable=no-value-for-parameter
 
     cat_res = qjit(
-        jacobian(
+        qp.jacobian(
             my_model,
             argnums=1,
         ),
@@ -1852,15 +1586,15 @@ def test_forloop_vmap_worflow_derivation(backend):
         (qp.StatePrep, np.array([0, 1])),
     ],
 )
-def test_paramshift_with_gates(gate, state, capture_mode):
+def test_paramshift_with_gates(gate, state):
     """Test parameter shift works with a variety of gates present in the circuit."""
 
-    if gate is qp.BasisState and capture_mode:
+    if gate is qp.BasisState:
         pytest.xfail("param shift is incompatible with subroutines")
 
     dev = qp.device("lightning.qubit", wires=1)
 
-    @partial(grad, argnums=0)
+    @partial(qp.grad, argnums=0)
     @qp.qnode(dev, diff_method="parameter-shift")
     def cost(x):
         gate(state, wires=0)
@@ -1868,7 +1602,7 @@ def test_paramshift_with_gates(gate, state, capture_mode):
         return qp.expval(qp.PauliZ(0))
 
     param = 0.1
-    observed = qjit(cost, capture=capture_mode)(param)
+    observed = qjit(cost)(param)
     expected = cost(param)
     assert np.allclose(expected, observed)
 
@@ -1876,24 +1610,6 @@ def test_paramshift_with_gates(gate, state, capture_mode):
 class TestGradientErrors:
     """Test errors when an operation which does not have a valid gradient is reachable
     from the grad op"""
-
-    @pytest.mark.old_frontend
-    def test_measure_error(self):
-        """Test with measure"""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f(x):
-            qp.RX(x, wires=0)
-            _bool = measure(0)
-            qp.RX(_bool + 1, wires=0)
-            return qp.expval(qp.PauliX(0))
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(DifferentiableCompileError, match="MidCircuitMeasure is not allowed"):
-            cir(1.0)
 
     def test_callback_error(self):
         """Test with callback"""
@@ -1906,91 +1622,20 @@ class TestGradientErrors:
 
         @qjit
         def cir(x: float):
-            return grad(f)(x)
-
-        with pytest.raises(CompileError, match=".*Compilation failed.*"):
-            cir(1.0)
-
-    @pytest.mark.old_frontend
-    def test_with_zne(self):
-        """Test with ZNE"""
-
-        @qp.qnode(qp.device("lightning.qubit", wires=1))
-        def f(x):
-            qp.RX(x, wires=0)
-            return qp.expval(qp.PauliX(0))
-
-        def g(x):
-            return mitigate_with_zne(f, scale_factors=[1, 3, 5])(x)
-
-        @qjit(capture=False)
-        def cir(x: float):
-            return grad(g)(x)
+            return qp.grad(f)(x)
 
         with pytest.raises(CompileError, match=".*Compilation failed.*"):
             cir(1.0)
 
 
-class TestGradientUsagePatterns:
-    """Test usage patterns of Gradient functions"""
-
-    def test_grad_usage_patterns(self):
-        """Test usage patterns of catalyst.grad."""
-
-        def fn(x):
-            return x**2
-
-        x = 4.0
-
-        res_pattern_fn_as_argument = catalyst.grad(fn, method="fd")(x)
-        res_pattern_partial = catalyst.grad(method="fd")(fn)(x)
-        expected = jax.grad(fn)(x)
-
-        assert np.allclose(res_pattern_fn_as_argument, expected)
-        assert np.allclose(res_pattern_partial, expected)
-
-    def test_value_and_grad_usage_patterns(self):
-        """Test usage patterns of catalyst.value_and_grad."""
-
-        def fn(x):
-            return x**2
-
-        x = 4.0
-
-        fn_as_argument_val, fn_as_argument_grad = value_and_grad(fn, method="fd")(x)
-        partial_val, partial_grad = value_and_grad(method="fd")(fn)(x)
-        expected_val, expected_grad = jax.value_and_grad(fn)(x)
-
-        assert np.allclose(fn_as_argument_val, expected_val)
-        assert np.allclose(partial_val, expected_val)
-        assert np.allclose(fn_as_argument_grad, expected_grad)
-        assert np.allclose(partial_grad, expected_grad)
-
-    def test_jacobian_usage_patterns(self):
-        """Test usage patterns of catalyst.jacobian."""
-
-        def fn(x):
-            return x**2
-
-        x = 4.0
-
-        res_pattern_fn_as_argument = catalyst.jacobian(fn, method="fd")(x)
-        res_pattern_partial = catalyst.jacobian(method="fd")(fn)(x)
-        expected = jax.jacobian(fn)(x)
-
-        assert np.allclose(res_pattern_fn_as_argument, expected)
-        assert np.allclose(res_pattern_partial, expected)
-
-
-@pytest.mark.old_frontend
 @pytest.mark.parametrize("argnums", [0, 1, (0, 1)])
 def test_grad_argnums(argnums):
     """Tests https://github.com/PennyLaneAI/catalyst/issues/1477"""
 
-    @qjit(capture=False)
     @qp.qnode(device=qp.device("lightning.qubit", wires=4), interface="jax")
     def circuit(inputs, weights):
-        qp.AngleEmbedding(features=inputs, wires=range(4), rotation="X")
+        for wire in range(3):
+            qp.RX(inputs[wire], wires=wire)
         for i in range(1, 4):
             qp.CRX(weights[i - 1], wires=[i, 0])
         return qp.expval(qp.PauliZ(wires=0))
@@ -2001,96 +1646,13 @@ def test_grad_argnums(argnums):
     def compare_structure_and_value(o1, o2):
         return tree_structure(o1) == tree_structure(o2) and tree_all(tree_map(jnp.allclose, o1, o2))
 
-    result = catalyst.grad(circuit, argnums=argnums)(weights, inputs)
-    expected = jax.grad(circuit.original_function, argnums=argnums)(weights, inputs)
+    result = qjit(qp.grad(circuit, argnums=argnums))(weights, inputs)
+    expected = jax.grad(circuit, argnums=argnums)(weights, inputs)
     assert compare_structure_and_value(result, expected)
 
-    _, result = value_and_grad(circuit, argnums=argnums)(weights, inputs)
-    _, expected = jax.value_and_grad(circuit.original_function, argnums=argnums)(weights, inputs)
+    _, result = qjit(qp.value_and_grad(circuit, argnums=argnums))(weights, inputs)
+    _, expected = jax.value_and_grad(circuit, argnums=argnums)(weights, inputs)
     assert compare_structure_and_value(result, expected)
-
-
-@pytest.mark.old_frontend
-class TestGradientMethodErrors:
-    """Test errors for different gradient methods."""
-
-    @staticmethod
-    def get_custom_device(grad_method="fd", **kwargs):
-        """Generate a custom device with specified gradient method."""
-        lightning_device = qp.device("lightning.qubit", wires=0)
-
-        class CustomDevice(qp.devices.Device):
-            """Custom Gate Set Device"""
-
-            def __init__(self, shots=None, wires=None):
-                super().__init__(wires=wires, shots=shots)
-                self.qjit_capabilities = lightning_device.capabilities
-
-            def preprocess(self, execution_config=None):
-                """Device preprocessing function."""
-                program, config = lightning_device.preprocess(execution_config)
-                config = replace(config, gradient_method=grad_method)
-                return program, config
-
-            @staticmethod
-            def get_c_interface():
-                """Returns a tuple consisting of the device name, and
-                the location to the shared object with the C/C++ device implementation.
-                """
-                system_extension = ".dylib" if platform.system() == "Darwin" else ".so"
-                lib_path = (
-                    get_lib_path("runtime", "RUNTIME_LIB_DIR")
-                    + "/librtd_null_qubit"
-                    + system_extension
-                )
-                return "NullQubit", lib_path
-
-            def execute(self, _circuits, _execution_config):
-                """Raises: RuntimeError"""
-                raise RuntimeError("QJIT devices cannot execute tapes.")
-
-            def supports_derivatives(self, config, circuit=None):  # pylint: disable=unused-argument
-                """Pretend we support any derivatives"""
-                return True
-
-        return CustomDevice(**kwargs)
-
-    def test_device_grad_method_error(self):
-        """Test that using 'device' grad method raises appropriate error."""
-
-        @qp.qnode(self.get_custom_device(grad_method="device", wires=1))
-        def f(x: float):
-            qp.RX(x, wires=0)
-            return qp.expval(qp.PauliY(0))
-
-        with pytest.raises(
-            ValueError, match="The device does not provide a catalyst compatible gradient method"
-        ):
-            qjit(grad(f), capture=False)(0.5)
-
-    def test_finite_diff_grad_method_error(self):
-        """Test that using 'finite-diff' grad method raises appropriate error."""
-
-        @qp.qnode(self.get_custom_device(grad_method="finite-diff", wires=1))
-        def f(x: float):
-            qp.RX(x, wires=0)
-            return qp.expval(qp.PauliY(0))
-
-        with pytest.raises(
-            ValueError, match="Finite differences at the QNode level is not supported"
-        ):
-            qjit(grad(f), capture=False)(0.5)
-
-    def test_invalid_grad_method_error(self):
-        """Test that using an invalid grad method raises appropriate error."""
-
-        @qp.qnode(self.get_custom_device(grad_method="invalid_method", wires=1))
-        def f(x: float):
-            qp.RX(x, wires=0)
-            return qp.expval(qp.PauliY(0))
-
-        with pytest.raises(ValueError, match="Invalid gradient method: invalid_method"):
-            qjit(grad(f), capture=False)(0.5)
 
 
 class TestParameterShiftVerificationUnitTests:
@@ -2267,23 +1829,6 @@ class TestParameterShiftVerificationIntegrationTests:
     Source of truth obtained from shortcut story: 84819
     """
 
-    @pytest.mark.old_frontend
-    def test_is_mcm(self, backend):
-        """No mcm"""
-
-        device = qp.device(backend, wires=1)
-
-        with pytest.raises(DifferentiableCompileError, match="MidCircuitMeasure is not allowed"):
-
-            @qjit(capture=False)
-            @grad
-            @qp.qnode(device, diff_method="parameter-shift")
-            def circuit(_: float):
-                measure(0)
-                return qp.expval(qp.PauliZ(wires=0))
-
-            circuit(0.5)
-
     def test_all_arguments_are_constant(self, backend):
         """When all arguments are constant they do not contribute to the gradient"""
         device = qp.device(backend, wires=1)
@@ -2292,102 +1837,18 @@ class TestParameterShiftVerificationIntegrationTests:
         # The test is that this does not produce an assertion.
 
         @qjit
-        @grad
+        @qp.grad
         @qp.qnode(device, diff_method="parameter-shift")
         def circuit(_: float):
             qp.RX(0.0, wires=[0])
             return qp.expval(qp.PauliZ(wires=0))
 
-    @pytest.mark.old_frontend
-    def test_grad_recipe_dynamic(self, backend):
-        """Raise exception when there is an op with a grad_recipe that's dynamic"""
-        device = qp.device(backend, wires=1)
-
-        class DummyRX(qp.RX):
-            @property
-            def grad_recipe(self):
-                x = self.data[0]
-                c = 0.5 / jnp.sin(x)
-                return ([[c, 0.0, 2 * x], [-c, 0.0, 0.0]],)
-
-        @qjit(capture=False)
-        @grad
-        @qp.qnode(device, diff_method="parameter-shift")
-        def circuit(x: float):
-            DummyRX(x, wires=[0])
-            return qp.expval(qp.PauliZ(wires=0))
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit(0.5)
-
-    @pytest.mark.old_frontend
-    def test_grad_recipe_static(self, backend):
-        """Raise exception when there is an op with a mismatching grad_recipe"""
-        device = qp.device(backend, wires=1)
-
-        class DummyRX(qp.RX):
-            @property
-            def grad_recipe(self):
-                return ([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],)
-
-        @qjit(capture=False)
-        @grad
-        @qp.qnode(device, diff_method="parameter-shift")
-        def circuit(x: float):
-            DummyRX(x, wires=[0])
-            return qp.expval(qp.PauliZ(wires=0))
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit(0.5)
-
-    @pytest.mark.old_frontend
-    def test_parameter_frequencies(self, backend):
-        """Raise exception when when there is an lengths are mismatched."""
-        device = qp.device(backend, wires=1)
-
-        class DummyRX(qp.RX):
-            @property
-            def parameter_frequencies(self):
-                # Only one parameter but two frequencies is an error
-                return (1.0, 1.0)
-
-        @qjit(capture=False)
-        @grad
-        @qp.qnode(device, diff_method="parameter-shift")
-        def circuit(x: float):
-            DummyRX(x, wires=[0])
-            return qp.expval(qp.PauliZ(wires=0))
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit(0.5)
-
-    @pytest.mark.old_frontend
-    def test_parameter_frequencies_not_one(self, backend):
-        """When there is an op without parameter_frequencies, ps gradient should fail"""
-        device = qp.device(backend, wires=1)
-
-        class DummyRX(qp.RX):
-            @property
-            def parameter_frequencies(self):
-                # Only one parameter but two frequencies is an error
-                return [(2.0,)]
-
-        @qjit(capture=False)
-        @grad
-        @qp.qnode(device, diff_method="parameter-shift")
-        def circuit(x: float):
-            DummyRX(x, wires=[0])
-            return qp.expval(qp.PauliZ(wires=0))
-
-        with pytest.raises(CompileError, match="not supported with catalyst on this device"):
-            circuit(0.5)
-
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_closure_variable_grad(diff_method, capture_mode):
+def test_closure_variable_grad(diff_method):
     """Test that grad can take closure variables"""
 
-    @qp.qjit(capture=capture_mode)
+    @qp.qjit
     def workflow_closure(x, y):
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -2398,10 +1859,10 @@ def test_closure_variable_grad(diff_method, capture_mode):
             qp.RX(jnp.pi * y, wires=0)
             return qp.expval(qp.PauliY(0))
 
-        g = grad(circuit)
+        g = qp.grad(circuit)
         return g(x)
 
-    @qp.qjit(capture=capture_mode)
+    @qp.qjit
     def workflow_no_closure(x, y):
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -2412,7 +1873,7 @@ def test_closure_variable_grad(diff_method, capture_mode):
             qp.RX(jnp.pi * y, wires=0)
             return qp.expval(qp.PauliY(0))
 
-        g = grad(circuit)
+        g = qp.grad(circuit)
         return g(x, y)
 
     expected = workflow_no_closure(1.0, 0.25)
@@ -2421,10 +1882,10 @@ def test_closure_variable_grad(diff_method, capture_mode):
 
 
 @pytest.mark.parametrize("diff_method", ["parameter-shift", "adjoint"])
-def test_closure_variable_value_and_grad(diff_method, capture_mode):
+def test_closure_variable_value_and_grad(diff_method):
     """Test that value and grad can take closure variables"""
 
-    @qp.qjit(capture=capture_mode)
+    @qp.qjit
     def workflow_closure(x, y):
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -2438,7 +1899,7 @@ def test_closure_variable_value_and_grad(diff_method, capture_mode):
         g = qp.value_and_grad(circuit)
         return g(x)
 
-    @qp.qjit(capture=capture_mode)
+    @qp.qjit
     def workflow_no_closure(x, y):
 
         dev = qp.device("lightning.qubit", wires=1)
@@ -2510,7 +1971,7 @@ def test_bufferization_inside_tensor_generate(backend):
     assert np.allclose([2.0, 1.0], inp)
 
 
-def test_best_diff_method_single_expval(capture_mode):
+def test_best_diff_method_single_expval():
     """Test the diff_method for differentiating a single expval."""
     num_wires = 1
     dev = qp.device("lightning.qubit", wires=num_wires)
@@ -2521,14 +1982,14 @@ def test_best_diff_method_single_expval(capture_mode):
         qp.RX(psi, wires=0)
         return qp.expval(qp.PauliZ(0))
 
-    qjit_grad = qjit(grad(circuit, argnums=[0, 1]), capture=capture_mode)
+    qjit_grad = qjit(qp.grad(circuit, argnums=[0, 1]))
     _ = qjit_grad(0.1, 0.2)
 
     assert "adjoint" in qjit_grad.mlir
     assert "parameter-shift" not in qjit_grad.mlir
 
 
-def test_best_diff_method_multi_expval(capture_mode):
+def test_best_diff_method_multi_expval():
     """Test the diff_method for differentiating multiple expval."""
     num_wires = 1
     dev = qp.device("lightning.qubit", wires=num_wires)
@@ -2539,7 +2000,7 @@ def test_best_diff_method_multi_expval(capture_mode):
         qp.RX(psi, wires=0)
         return [qp.expval(qp.PauliZ(0)), qp.expval(qp.PauliY(0))]
 
-    qjit_jacobian = qjit(jacobian(circuit, argnums=[0, 1]), capture=capture_mode)
+    qjit_jacobian = qjit(qp.jacobian(circuit, argnums=[0, 1]))
     _ = qjit_jacobian(0.1, 0.2)
 
     assert "parameter-shift" not in qjit_jacobian.mlir

@@ -26,7 +26,7 @@ import pytest
 from jax import numpy as jnp
 from numpy import pi
 
-from catalyst import QJIT, for_loop, grad, qjit
+from catalyst import QJIT, for_loop, qjit
 from catalyst.decomposition import RuleLoweringWarning
 from catalyst.jax_primitives import _scalar_abstractify
 from catalyst.tracing.type_signatures import (
@@ -998,76 +998,6 @@ class TestTracingQJITAnnotatedFunctions:
 
         assert g2.mlir
 
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("phi", [(0.0), (1.0), (2.0)])
-    def test_gradient_of_qjit_equivalence(self, phi, backend):
-        """Test gradient of qjit equivalence."""
-
-        # Issue 376
-        @qjit(capture=False)
-        @qp.qnode(device=qp.device(backend, wires=1))
-        def circuit(phi):
-            qp.RX(phi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        @qjit(capture=False)
-        def workflow(phi):
-            g = grad(circuit)
-            return g(phi)
-
-        assert np.allclose(
-            qjit(grad(qjit(circuit, capture=False)), capture=False)(phi),
-            qjit(grad(circuit), capture=False)(phi),
-        )
-        assert np.allclose(qjit(grad(circuit), capture=False)(phi), workflow(phi))
-        assert np.allclose(workflow(phi), qjit(grad(circuit), capture=False)(phi))
-
-    @pytest.mark.old_frontend
-    @pytest.mark.parametrize("phi", [(0.0), (1.0), (2.0)])
-    def test_gradient_of_qjit_correctness(self, phi, backend):
-        """Test gradient of qjit correctness."""
-
-        @qp.qnode(device=qp.device(backend, wires=1))
-        def circuit(phi):
-            qp.RX(phi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        @qjit(capture=False)
-        def workflow1(phi):
-            g = grad(circuit)
-            return g(phi)
-
-        @qjit(capture=False)
-        def workflow2(phi):
-            g = grad(qjit(circuit, capture=False))
-            return g(phi)
-
-        assert np.allclose(workflow1(phi), workflow2(phi))
-
-    def test_gradient_of_qjit_names(self, backend):
-        """Test gradient of qjit names."""
-
-        @qp.qnode(device=qp.device(backend, wires=1))
-        def circuit(phi):
-            qp.RX(phi, wires=0)
-            return qp.expval(qp.PauliZ(0))
-
-        @qjit
-        def workflow(phi: float):
-            g = grad(circuit)
-            return g(phi)
-
-        mlir_v1 = workflow.mlir
-
-        @qjit
-        def workflow(phi: float):  # pylint: disable=function-redefined
-            g = grad(qjit(circuit))
-            return g(phi)
-
-        mlir_v2 = workflow.mlir
-
-        assert mlir_v1 == mlir_v2
-
 
 class TestDefaultAvailableIR:
 
@@ -1280,7 +1210,7 @@ class TestGradPartial:
 
         @qjit
         def grad_partial_fn(x):
-            return grad(partial_fn)(x)
+            return qp.grad(partial_fn)(x)
 
         expected = jax.grad(partial_fn)(0.3)
 
