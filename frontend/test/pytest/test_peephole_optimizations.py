@@ -37,6 +37,8 @@ from catalyst.utils.exceptions import CompileError
 
 # pylint: disable=missing-function-docstring
 
+push_single_qubit_cliffords = qp.transform(pass_name="push-single-qubit-cliffords")
+
 
 ### Test peephole pass decorators preserve functionality of circuits ###
 @pytest.mark.parametrize("theta", [42.42])
@@ -267,6 +269,65 @@ def test_commute_ppr():
     assert gate_types.get("PPR-pi/8-w1", 0) == 1
     assert ppm_specs_output.any_commuting_depth == 5
     assert ppm_specs_output.qubit_disjoint_depth == 7
+
+
+def test_push_single_qubit_cliffords():
+
+    pipe = [("pipe", ["quantum-compilation-stage"])]
+
+    @qjit(pipelines=pipe, target="mlir")
+    @push_single_qubit_cliffords
+    @to_ppr
+    @qp.qnode(qp.device("lightning.qubit", wires=2))
+    def test_push_single_qubit_cliffords_workflow():
+        qp.H(0)
+        qp.T(0)
+        qp.CNOT([0, 1])
+        return qp.expval(qp.Z(0))
+
+    pass_name = 'transform.apply_registered_pass "push-single-qubit-cliffords"'
+    assert pass_name in test_push_single_qubit_cliffords_workflow.mlir
+    optimized_ir = test_push_single_qubit_cliffords_workflow.mlir_opt
+    assert pass_name not in optimized_ir
+    assert 'pbc.ppr ["X"](8)' in optimized_ir
+    assert 'pbc.ppr ["X", "X"](4)' in optimized_ir
+    assert "PauliX" in optimized_ir
+
+    resources = qp.analyze(test_push_single_qubit_cliffords_workflow, level=2)().resources
+
+    gate_types = resources.quantum_operations
+    assert gate_types.get("PPR-pi/4-w1", 0) == 0
+    assert gate_types.get("PPR-pi/2-w1", 0) == 0
+    assert gate_types.get("PPR-pi/4-w2", 0) == 1
+    assert gate_types.get("PPR-pi/8-w1", 0) == 1
+
+
+@pytest.mark.parametrize("theta", [0.42])
+def test_push_single_qubit_cliffords_functionality(theta, backend):
+
+    def circuit(x):
+        qp.RY(x, 0)
+        qp.H(0)
+        qp.T(0)
+        qp.CNOT([0, 1])
+        qp.X(1)
+
+        @qp.for_loop(0, 3, 1)
+        def loop(_):
+            qp.T(0)
+            qp.S(1)
+
+        loop()
+        qp.RX(x, wires=1)
+        qp.H(1)
+        return qp.expval(qp.Z(0)), qp.expval(qp.Y(1)), qp.var(qp.X(0))
+
+    reference_workflow = qjit(qp.QNode(circuit, qp.device(backend, wires=2)))
+    optimized_workflow = qjit(
+        push_single_qubit_cliffords(to_ppr(qp.QNode(circuit, qp.device(backend, wires=2))))
+    )
+
+    assert np.allclose(reference_workflow(theta), optimized_workflow(theta))
 
 
 def test_merge_ppr_ppm():
