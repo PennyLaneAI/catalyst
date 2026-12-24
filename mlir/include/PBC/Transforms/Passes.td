@@ -111,6 +111,9 @@ def MergePPRIntoPPMPass : Pass<"merge-ppr-ppm"> {
 def PushSingleQubitCliffordsPass : Pass<"push-single-qubit-cliffords"> {
     let summary = "Move single-qubit Clifford PPRs towards the end of the circuit.";
     let description = [{
+        This pass is intended to be used after conversion to PBC, e.g. with `to-ppr`, so that
+        all operations `G` are PBC operations.
+
         Pushes each unconditional single-qubit Clifford PPR `C`, i.e. a `pbc.ppr` on one qubit
         with a rotation of π/2 (a Pauli) or π/4, past the next operation `G` on its qubit, by
         applying `G C = C (C^† G C)`. Since `C^† P C` is again a signed Pauli for every Pauli

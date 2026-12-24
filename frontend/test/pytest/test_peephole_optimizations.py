@@ -31,12 +31,13 @@ from catalyst.passes import (
     merge_ppr_ppm,
     merge_rotations,
     ppr_to_ppm,
-    push_single_qubit_cliffords,
     to_ppr,
 )
 from catalyst.utils.exceptions import CompileError
 
 # pylint: disable=missing-function-docstring
+
+push_single_qubit_cliffords = qp.transform(pass_name="push-single-qubit-cliffords")
 
 
 ### Test peephole pass decorators preserve functionality of circuits ###
@@ -274,7 +275,7 @@ def test_push_single_qubit_cliffords():
 
     pipe = [("pipe", ["quantum-compilation-stage"])]
 
-    @qjit(pipelines=pipe, target="mlir", skip_preprocess=True)
+    @qjit(pipelines=pipe, target="mlir")
     @push_single_qubit_cliffords
     @to_ppr
     @qp.qnode(qp.device("lightning.qubit", wires=2))
@@ -321,7 +322,7 @@ def test_push_single_qubit_cliffords_functionality(theta, backend):
         qp.H(1)
         return qp.expval(qp.Z(0)), qp.expval(qp.Y(1)), qp.var(qp.X(0))
 
-    reference_workflow = qp.QNode(circuit, qp.device("default.qubit", wires=2))
+    reference_workflow = qjit(qp.QNode(circuit, qp.device(backend, wires=2)))
     optimized_workflow = qjit(
         push_single_qubit_cliffords(to_ppr(qp.QNode(circuit, qp.device(backend, wires=2))))
     )

@@ -50,7 +50,6 @@ from catalyst.passes.builtin_passes import (
     ppm_compilation,
     ppr_to_mbqc,
     ppr_to_ppm,
-    push_single_qubit_cliffords,
     reduce_t_depth,
     to_ppr,
 )
@@ -60,7 +59,6 @@ __all__ = (
     "gridsynth",
     "to_ppr",
     "commute_ppr",
-    "push_single_qubit_cliffords",
     "ppr_to_ppm",
     "merge_ppr_ppm",
     "ppm_compilation",

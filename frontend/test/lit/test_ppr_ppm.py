@@ -28,10 +28,11 @@ from catalyst.passes import (
     ppm_compilation,
     ppr_to_mbqc,
     ppr_to_ppm,
-    push_single_qubit_cliffords,
     reduce_t_depth,
     to_ppr,
 )
+
+push_single_qubit_cliffords = qp.transform(pass_name="push-single-qubit-cliffords")
 
 
 def test_convert_clifford_to_ppr():
