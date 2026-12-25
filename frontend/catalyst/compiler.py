@@ -30,6 +30,7 @@ import warnings
 from os import path
 from typing import List, Optional
 
+from jaxlib.mlir.ir import Module
 from pennylane2.logging import debug_logger, debug_logger_init
 
 from catalyst.pipelines import CompileOptions, KeepIntermediateLevel
@@ -485,11 +486,11 @@ class Compiler:
 
     # pylint: disable=too-many-branches
     @debug_logger
-    def run_from_ir(self, ir: str, module_name: str, workspace: Directory):
-        """Compile an IR or object file from a textual IR (MLIR or LLVM). Linking is done seperately.
+    def run_from_ir(self, ir: Module | str, module_name: str, workspace: Directory):
+        """Compile an MLIR module or textual IR to an IR or object file. Linking is done separately.
 
         Args:
-            ir (str): Textual IR to be compiled
+            ir (Module | str): In-memory MLIR module or textual MLIR or LLVM IR.
             module_name (str): Module name to use for naming
             workspace (Directory): directory that holds output files and/or debug dumps.
 
@@ -515,10 +516,14 @@ class Compiler:
                 assert False, "unknown compiler tool"
         output_filename = os.path.join(str(workspace), f"{module_name}{suffix}")
 
+        input_suffix = ".mlir" if isinstance(ir, str) else ".mlirbc"
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".mlir", dir=str(workspace)
+            mode="wb", suffix=input_suffix, dir=str(workspace)
         ) as tmp_infile:
-            tmp_infile.write(ir)
+            if isinstance(ir, str):
+                tmp_infile.write(ir.encode("utf-8"))
+            else:
+                ir.operation.write_bytecode(tmp_infile)
             tmp_infile.flush()
 
             cmd = self.get_cli_command(tmp_infile.name, output_filename, module_name, workspace)
@@ -710,6 +715,10 @@ class Compiler:
         using_python_compiler = self.is_using_python_compiler(mlir_module)
         workspace = args[0] if args else kwargs.get("workspace")
         module_name = str(mlir_module.operation.attributes["sym_name"]).replace('"', "")
+        # Only xDSL and the initial IR snapshot need textual assembly.
+        if not using_python_compiler and not self.options.keep_intermediate:
+            return self.run_from_ir(mlir_module, module_name, *args, **kwargs)
+
         ir = mlir_module.operation.get_asm(
             binary=False, print_generic_op_form=using_python_compiler, assume_verified=True
         )
