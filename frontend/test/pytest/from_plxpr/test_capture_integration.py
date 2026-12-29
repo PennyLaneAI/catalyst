@@ -68,7 +68,7 @@ def is_rot_decomposed(mlir):
 def test_transforms_must_have_pass_name():
     """Test that an error is raised if a transform does not have a pass_name."""
 
-    @qp.transform
+    @qp.core.Transform
     def some_transform(tape):
         return (tape,), lambda res: res[0]
 
@@ -78,7 +78,7 @@ def test_transforms_must_have_pass_name():
         return qp.state()
 
     with pytest.raises(ValueError, match="<transform: some_transform> does not have a pass_name"):
-        qp.qjit(c, capture=True, collect_decomp_rules=False)()
+        qp.qjit(c, collect_decomp_rules=False)()
 
 
 @pytest.mark.usefixtures("use_capture")

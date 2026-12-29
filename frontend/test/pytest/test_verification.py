@@ -114,7 +114,7 @@ def get_custom_device(
     return CustomDevice(**kwargs)
 
 
-@qp.transform
+@qp.core.Transform
 def null_transform(tape, *args, **kwargs):
     """A null transform that passes on the tape and the null post processing function.
     Used to overwrite transforms in the device preprocess with mocker when we want to

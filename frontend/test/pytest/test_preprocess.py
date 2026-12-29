@@ -40,7 +40,7 @@ from catalyst.api_extensions.control_flow import (
 )
 from catalyst.api_extensions.quantum_operators import HybridAdjoint, adjoint
 from catalyst.compiler import get_lib_path
-from catalyst.device.decomposition import catalyst_decompose, decompose_ops_to_unitary
+from catalyst.device.decomposition import catalyst_decompose
 from catalyst.jax_tracer import HybridOpRegion
 
 # pylint: disable=unused-argument,unsubscriptable-object
@@ -141,20 +141,9 @@ class TestDecomposition:
         assert "RY" in mlir
         assert "SingleExcitationPlus" not in mlir
 
-    def test_decompose_ops_to_unitary(self):
-        """Test the decompose ops to unitary transform."""
-        operations = [qp.CNOT(wires=[0, 1]), qp.RX(0.1, wires=0)]
-        tape = qp.tape.QuantumScript(ops=operations)
-        ops_to_decompose = ["CNOT"]
-
-        tapes, _ = decompose_ops_to_unitary(tape, ops_to_decompose)
-        decomposed_ops = tapes[0].operations
-        assert isinstance(decomposed_ops[0], qp.QubitUnitary)
-        assert isinstance(decomposed_ops[1], qp.RX)
-
     @pytest.mark.old_frontend
-    def test_decompose_ops_to_unitary_integration(self):
-        """Test the decompose ops to unitary transform as part of the Catalyst pipeline."""
+    def test_block_encode_to_unitary_integration(self):
+        """Check that device preprocessing lowers BlockEncode to a unitary."""
         dev = CustomDevice(wires=4, shots=None)
 
         @qp.qnode(dev)

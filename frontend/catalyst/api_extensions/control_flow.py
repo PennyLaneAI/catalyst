@@ -747,7 +747,7 @@ class CondCallable:
 
     .. code-block:: python
 
-        @qp.transform
+        @qp.core.Transform
         def my_quantum_transform(tape):
             ops = tape.operations.copy()
 
@@ -1009,7 +1009,7 @@ class ForLoopCallable:
 
     .. code-block:: python
 
-        @qp.transform
+        @qp.core.Transform
         def my_quantum_transform(tape):
             ops = tape.operations.copy()
 
@@ -1469,7 +1469,7 @@ class WhileLoopCallable:
 
     .. code-block:: python
 
-        @qp.transform
+        @qp.core.Transform
         def my_quantum_transform(tape):
             ops = tape.operations.copy()
             print("input tape", ops)

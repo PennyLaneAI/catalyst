@@ -20,8 +20,8 @@ with the compiler and device.
 from typing import Any, Callable, List, Sequence
 
 import pennylane2 as qp
-from pennylane2 import transform
 from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.transforms import Transform
 from pennylane2.devices.capabilities import DeviceCapabilities, OperatorProperties
 from pennylane2.measurements import (
     ExpectationMP,
@@ -118,7 +118,7 @@ def _verify_observable(obs: Operation, _obs_checker: Callable) -> bool:
 EMPTY_PROPERTIES = OperatorProperties()
 
 
-@transform
+@Transform
 def verify_no_state_variance_returns(tape: QuantumScript) -> None:
     """Verify that no measuremnts contain state or variance."""
 
@@ -131,7 +131,7 @@ def verify_no_state_variance_returns(tape: QuantumScript) -> None:
     return (tape,), lambda x: x[0]
 
 
-@transform
+@Transform
 def verify_operations(tape: QuantumScript, grad_method, qjit_device):
     """verify the quantum program against Catalyst requirements. This transform makes no
     transformations.
@@ -249,7 +249,7 @@ def verify_operations(tape: QuantumScript, grad_method, qjit_device):
     return (tape,), lambda x: x[0]
 
 
-@transform
+@Transform
 def validate_observables_parameter_shift(tape: QuantumScript):
     """Validate that the observables on the tape support parameter shift"""
 
@@ -269,7 +269,7 @@ def validate_observables_parameter_shift(tape: QuantumScript):
     return (tape,), lambda x: x[0]
 
 
-@transform
+@Transform
 def validate_observables_adjoint_diff(tape: QuantumScript, qjit_device):
     """Validate that the observables on the tape support adjoint differentiation"""
 
@@ -287,7 +287,7 @@ def validate_observables_adjoint_diff(tape: QuantumScript, qjit_device):
     return (tape,), lambda x: x[0]
 
 
-@transform
+@Transform
 def validate_measurements(
     tape: QuantumScript, capabilities: DeviceCapabilities, name: str, shots: ShotsLike = None
 ) -> (Sequence[QuantumScript], Callable):

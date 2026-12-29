@@ -547,7 +547,7 @@ def dynamic_one_shot(qnode, **kwargs):
         shot_vector = qnode._shots.shot_vector if qnode._shots else []
         wires = qnode.device.wires
 
-        @qp.transform
+        @qp.core.Transform
         def dynamic_one_shot_partial(
             tape: QuantumScript,
         ) -> tuple[Sequence[QuantumScript], Callable]:
