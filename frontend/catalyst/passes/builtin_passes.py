@@ -1838,6 +1838,10 @@ def graph_decomposition_setup_inputs(
     Returns:
         ~.QNode:
 
+    For custom ``C(op)`` rules, functions registered with ``register_condition`` or
+    ``register_resources`` may depend only on static data such as ``len(control_wires)``.
+    Read dynamic values such as ``control_values[0]`` only in the rule body.
+
     **Example**
 
     .. code-block:: python
