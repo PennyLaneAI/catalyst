@@ -645,6 +645,14 @@
   which file is missing.
   [(#3303)](https://github.com/PennyLaneAI/catalyst/pull/3303)
 
+* Device libraries now carry a device ABI version, so a device can offer optional features without
+  changing the `QuantumDevice` vtable. `GENERATE_DEVICE_FACTORY` also emits
+  `<Name>DeviceAbiVersion`, the new optional `QuantumDevice::QueryInterface` returns a versioned C
+  function table by name (`DeviceExtensions.h`), and `__catalyst__rt__device_require` returns the
+  active device's table, or fails naming the table, the version and the device. Existing device
+  libraries load and run unchanged.
+  [(#3527)](https://github.com/PennyLaneAI/catalyst/pull/3527)
+
 * When `qjit` is applied directly to a QNode, arguments marked with `static_argnums` or
   `static_argnames` are now also static inside the QNode. They reach the circuit as concrete
   Python values, so ordinary Python control flow on them, such as `if c == 0:`, works.
