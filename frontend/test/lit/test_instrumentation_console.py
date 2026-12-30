@@ -51,6 +51,8 @@ weights = np.random.random(size=shape)
 # Compiler diagnostics can appear between stage records.
 # CHECK:      [DIAGNOSTICS] Running compile
 # CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms{{[ \t]*$}}
+# CHECK:      [DIAGNOSTICS] Running link
+# CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms{{[ \t]*$}}
 # CHECK-NEXT: [DIAGNOSTICS] Running run
 # CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms
 
@@ -67,6 +69,8 @@ with instrumentation(circuit.__name__, filename=None, detailed=False):
 # CHECK:      [DIAGNOSTICS] > Total generate_ir
 # COM: Check for "compile" exactly, otherwise we could match things like "compileObjFile".
 # CHECK:      [DIAGNOSTICS] > Total compile{{ }}
+# CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms{{[ \t]*$}}
+# CHECK:      [DIAGNOSTICS] > Total link{{ }}
 # CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms{{[ \t]*$}}
 # CHECK-NEXT: [DIAGNOSTICS] Running device_init
 # CHECK-SAME:   walltime: {{[0-9\.]+}} ms{{\s*}} cputime: {{[0-9\.]+}} ms

@@ -20,14 +20,13 @@
 # pylint: disable=expression-not-assigned
 # pylint: disable=too-many-arguments
 # pylint: disable=too-many-lines
-# pylint: disable=no-member # for pnp.pi, sqrt, eye, sort
 
 import copy
 from typing import Callable
 
 import jax.numpy as jnp
+import numpy as np
 import pennylane2 as qp
-import pennylane2.numpy as pnp
 import pytest
 from numpy.testing import assert_allclose
 from pennylane2 import adjoint as PL_adjoint
@@ -437,7 +436,7 @@ class TestCatalystOnlyControlled:
         def circuit():
             def func(anc, wires):
                 qp.Hadamard(anc)
-                h = pnp.array([[1, 1], [1, -1]]) / pnp.sqrt(2)
+                h = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
                 qp.ctrl(qp.BlockEncode, control=anc)(h, wires=wires)
                 qp.Hadamard(anc)
 
@@ -455,7 +454,7 @@ class TestCatalystOnlyControlled:
         def circuit(anc, wires):
             def func(anc, wires):
                 qp.Hadamard(anc)
-                h = pnp.array([[1, 1], [1, -1]]) / pnp.sqrt(2)
+                h = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
                 qp.ctrl(qp.BlockEncode, control=anc)(h, wires=wires)
                 qp.Hadamard(anc)
 
@@ -794,7 +793,7 @@ class TestControlledProperties:
     def test_data(self):
         """Test that Controlled data is read-only."""
 
-        x = pnp.array(1.234)
+        x = np.array(1.234)
 
         base = qp.RX(x, wires="a")
         op = C_ctrl(base, (0, 1))
@@ -805,7 +804,7 @@ class TestControlledProperties:
             AttributeError,
             match="has no setter",
         ):
-            setattr(op, "data", (pnp.array(2.3454),))
+            setattr(op, "data", (np.array(2.3454),))
 
     @pytest.mark.parametrize(
         "val, arr", ((4, [1, 0, 0]), (6, [1, 1, 0]), (1, [0, 0, 1]), (5, [1, 0, 1]))
@@ -1029,7 +1028,7 @@ class TestControlledMiscMethods:
 
     def test_label_matrix_param(self):
         """Test that the label method simply returns the label of the base and updates the cache."""
-        U = pnp.eye(2)
+        U = np.eye(2)
         base = qp.QubitUnitary(U, wires=0)
         op = C_ctrl(base, ["a", "b"])
 
@@ -1043,10 +1042,10 @@ class TestControlledMiscMethods:
         op = C_ctrl(base, (2, 3))
 
         mat = op.matrix()
-        mat_eigvals = pnp.sort(qp.math.linalg.eigvals(mat))
+        mat_eigvals = np.sort(qp.math.linalg.eigvals(mat))
 
         eigs = op.eigvals()
-        sort_eigs = pnp.sort(eigs)
+        sort_eigs = np.sort(eigs)
 
         assert qp.math.allclose(mat_eigvals, sort_eigs)
 
@@ -1270,15 +1269,15 @@ def ControlledPhaseShift(phi):
 
 
 special_non_par_op_decomps = [
-    (qp.PauliY, [], [0], [1], qp.CY, [qp.CRY(pnp.pi, wires=[1, 0]), qp.S(1)]),
-    (qp.PauliZ, [], [1], [0], qp.CZ, [qp.ControlledPhaseShift(pnp.pi, wires=[0, 1])]),
+    (qp.PauliY, [], [0], [1], qp.CY, [qp.CRY(np.pi, wires=[1, 0]), qp.S(1)]),
+    (qp.PauliZ, [], [1], [0], qp.CZ, [qp.ControlledPhaseShift(np.pi, wires=[0, 1])]),
     (
         qp.Hadamard,
         [],
         [1],
         [0],
         qp.CH,
-        [qp.RY(-pnp.pi / 4, wires=1), qp.CZ(wires=[0, 1]), qp.RY(pnp.pi / 4, wires=1)],
+        [qp.RY(-np.pi / 4, wires=1), qp.CZ(wires=[0, 1]), qp.RY(np.pi / 4, wires=1)],
     ),
     (
         qp.PauliZ,
@@ -1346,12 +1345,12 @@ special_par_op_decomps = [
         [0],
         qp.CRX,
         [
-            qp.RZ(pnp.pi / 2, wires=1),
+            qp.RZ(np.pi / 2, wires=1),
             qp.RY(0.123 / 2, wires=1),
             qp.CNOT(wires=[0, 1]),
             qp.RY(-0.123 / 2, wires=1),
             qp.CNOT(wires=[0, 1]),
-            qp.RZ(-pnp.pi / 2, wires=1),
+            qp.RZ(-np.pi / 2, wires=1),
         ],
     ),
     (
@@ -1511,14 +1510,14 @@ class TestDecomposition:
 
         pytest.xfail("ValueError: The control_wires should be a single wire, instead got: 4-wires")
 
-        op = C_ctrl(qp.RZ(qp.numpy.array(1.2), 0), (1, 2, 3, 4))
+        op = C_ctrl(qp.RZ(jnp.array(1.2), 0), (1, 2, 3, 4))
         decomp = op.decomposition()
 
-        assert qp.equal(decomp[0], qp.RZ(qp.numpy.array(1.2), 0))
+        assert qp.equal(decomp[0], qp.RZ(jnp.array(1.2), 0))
         assert qp.equal(decomp[1], qp.MultiControlledX(wires=(1, 2, 3, 4, 0)))
-        assert qp.equal(decomp[2], qp.RZ(qp.numpy.array(-0.6), wires=0))
+        assert qp.equal(decomp[2], qp.RZ(jnp.array(-0.6), wires=0))
         assert qp.equal(decomp[3], qp.MultiControlledX(wires=(1, 2, 3, 4, 0)))
-        assert qp.equal(decomp[4], qp.RZ(qp.numpy.array(-0.6), wires=0))
+        assert qp.equal(decomp[4], qp.RZ(jnp.array(-0.6), wires=0))
 
         decomp_mat = qp.matrix(op.decomposition, wire_order=op.wires)()
         assert qp.math.allclose(op.matrix(), decomp_mat)

@@ -303,7 +303,7 @@ def test_gate_fabric(backend):
     interpreted_fn = qp.QNode(ansatz, device)
     jitted_fn = qjit(interpreted_fn)
 
-    assert np.allclose(interpreted_fn(qp.numpy.array(params)), jitted_fn(params))
+    assert np.allclose(interpreted_fn(params), jitted_fn(params))
 
 
 @pytest.mark.xfail(strict=True, reason="Template needs to be ported to Operator2.")

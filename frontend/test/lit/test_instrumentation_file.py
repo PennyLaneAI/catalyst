@@ -61,6 +61,9 @@ weights = np.random.random(size=shape)
 # CHECK-NEXT:   - compile:
 # CHECK-NEXT:       walltime: {{[0-9\.]+}}
 # CHECK-NEXT:       cputime: {{[0-9\.]+}}
+# CHECK-NEXT:   - link:
+# CHECK-NEXT:       walltime: {{[0-9\.]+}}
+# CHECK-NEXT:       cputime: {{[0-9\.]+}}
 # CHECK-NEXT:   - run:
 # CHECK-NEXT:       walltime: {{[0-9\.]+}}
 # CHECK-NEXT:       cputime: {{[0-9\.]+}}
@@ -82,6 +85,7 @@ with open(filename, mode="r", encoding="UTF-8") as f:
 # CHECK:        - capture:
 # CHECK:        - generate_ir:
 # CHECK:        - compile:
+# CHECK:        - link:
 # CHECK:        - run:
 
 # CHECK:      {{[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+}}:
@@ -115,6 +119,9 @@ with open(filename, mode="r", encoding="UTF-8") as f:
 # CHECK-NEXT:             walltime: {{[0-9\.]+}}
 # CHECK-NEXT:             cputime: {{[0-9\.]+}}
 # CHECK-NEXT:             programsize: {{[0-9\]+}}
+# CHECK:        - link:
+# CHECK-NEXT:       walltime:
+# CHECK-NEXT:       cputime:
 # CHECK:        - run:
 # CHECK-NEXT:       walltime:
 # CHECK-NEXT:       cputime:

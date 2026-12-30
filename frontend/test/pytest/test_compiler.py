@@ -39,7 +39,7 @@ from catalyst.compiler import (
     _catalyst,
     _options_to_cli_flags,
 )
-from catalyst.debug import instrumentation
+from catalyst.debug import instrumentation, instruments
 from catalyst.pipelines import KeepIntermediateLevel
 from catalyst.utils.exceptions import CompileError
 from catalyst.utils.filesystem import Directory
@@ -103,6 +103,68 @@ class TestCompilerOptions:
         capture_result = capsys.readouterr()
         capture = capture_result.out + capture_result.err
         assert "[DIAGNOSTICS]" in capture
+
+    def test_compilation_with_instrumentation_environ_restore(self, tmp_path, monkeypatch):
+        """Test if environment remains unchanged after debug session"""
+
+        monkeypatch.setenv("ENABLE_DIAGNOSTICS", "ON")
+        monkeypatch.delenv("DIAGNOSTICS_RESULTS_PATH", raising=False)
+        session_path = tmp_path / "session.yml"
+
+        with instrumentation("session", filename=str(session_path)):
+            pass
+
+        assert os.environ.get("DIAGNOSTICS_RESULTS_PATH") is None
+        assert os.environ.get("ENABLE_DIAGNOSTICS") == "ON"
+
+    @pytest.mark.parametrize(
+        "detailed",
+        [
+            (True),
+            (False),
+        ],
+    )
+    def test_compilation_with_instrumentation_output(self, capsys, backend, detailed):
+        """Test if the output sections from compilation with instrumentation are correct"""
+
+        @qp.qnode(qp.device(backend, wires=1))
+        def circuit():
+            return qp.state()
+
+        with instrumentation(circuit.__name__, filename=None, detailed=detailed):
+            qjit(circuit)()
+
+        capture_result = capsys.readouterr()
+        capture = capture_result.out + capture_result.err
+        assert "capture" in capture
+        assert "generate_ir" in capture
+        assert "compile" in capture
+        assert "link" in capture
+        assert "run" in capture
+
+    def test_compilation_with_instrumentation_wrapper(self, capsys):
+        """Test if the output sections from compilation with instrumentation are correct"""
+
+        @instruments.instrument
+        def expensive_function(a, b):
+            return a + b
+
+        @qjit
+        def fn(x):
+            z = expensive_function(1, 2)
+            return x + z
+
+        with instrumentation("session", filename=None, detailed=True):
+            fn(2)
+
+        capture_result = capsys.readouterr()
+        capture = capture_result.out + capture_result.err
+        assert "expensive_function" in capture
+        assert "capture" in capture
+        assert "generate_ir" in capture
+        assert "compile" in capture
+        assert "link" in capture
+        assert "run" in capture
 
     @pytest.mark.parametrize(
         "input_value, expected_level",
@@ -296,8 +358,11 @@ class TestCompilerOutput:
     )
     def test_frontend_output_path(self, tool, link, suffix, tmp_path):
         """The compiler returns the path of its generated file."""
-        compiler = Compiler(CompileOptions(compiler_tool=tool, link=link))
+        compiler = Compiler(CompileOptions(compiler_tool=tool))
         output = compiler.run_from_ir("func.func @foo() { return }", "foo", Directory(tmp_path))
+
+        if link:
+            output = compiler.link(output)
 
         assert output == str(tmp_path / f"foo{suffix}")
         assert pathlib.Path(output).stat().st_size > 0
@@ -477,8 +542,7 @@ void _catalyst_pyface_jit_cpp_exception_test(void*, void*) {
                         f"cc -shared {libcpp} -fPIC -x c++ {filename} -o {object_file}".split(),
                         check=True,
                     )
-                    output = LinkerDriver.run(object_file, options=self.options)
-                    filename = str(pathlib.Path(output).absolute())
+                    filename = str(pathlib.Path(object_file).absolute())
                     return filename
 
         @qjit(target="mlir")
@@ -487,7 +551,8 @@ void _catalyst_pyface_jit_cpp_exception_test(void*, void*) {
             return None
 
         cpp_exception_test.compiler = MockCompiler(cpp_exception_test.compiler.options)
-        compiled_function = cpp_exception_test.compile()
+        cpp_exception_test.compile_output_path = cpp_exception_test.compile()
+        compiled_function = cpp_exception_test.link()
 
         with pytest.raises(RuntimeError, match="Hello world"):
             compiled_function()
@@ -562,7 +627,6 @@ class TestCompilerState:
         if target not in ("object", "binary"):
             assert not list(workspace.glob("*.o"))
         assert f.compile_options.compiler_tool == "all"
-        assert f.compile_options.link
         assert f(0.5) == 1.5
 
     @pytest.mark.parametrize("target", ["llvmir", "llvmir_opt"])
@@ -605,7 +669,6 @@ class TestCompilerState:
             f.aot_compile(0.5)
 
         assert f.compile_options.compiler_tool == "all"
-        assert f.compile_options.link
 
     def test_callable_without_name(self):
         """Test that a callable without __name__ property can be compiled, if it is otherwise
@@ -724,6 +787,20 @@ class TestCompilerState:
             qjit(circuit, pipelines=test_pipelines, verbose=True)()
 
         assert stack_trace_pattern in e.value.args[0]
+
+    def test_compiler_linker_step(self, tmp_path):
+        """Tests the compiler.linker function step."""
+        compiler = Compiler(CompileOptions(compiler_tool="all"))
+
+        object_file = compiler.run_from_ir(
+            "func.func @foo() { return }", "foo", Directory(tmp_path)
+        )
+        assert object_file == str(tmp_path / "foo.o")
+        assert not (tmp_path / "foo.so").exists()
+
+        shared_object = compiler.link(object_file)
+        assert shared_object == str(tmp_path / "foo.so")
+        assert pathlib.Path(shared_object).stat().st_size > 0
 
 
 class TestCustomCall:

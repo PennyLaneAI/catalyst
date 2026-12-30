@@ -114,9 +114,9 @@ class CompileOptions:
             tuple corresponds to the name of a pipeline. The second entry of the tuple corresponds
             to a list of MLIR passes.
         autograph (Optional[bool]): Flag indicating whether experimental autograph support is to
-            be enabled.
-        autograph_include (Optional[Iterable[str]]): A list of (sub)modules to be allow-listed
-            for autograph conversion.
+            be enabled. Requires program capture.
+        autograph_include (Optional[Iterable[str]]): Reserved for AutoGraph module allow-listing.
+            Nonempty values are not supported by capture AutoGraph.
         async_qnodes (Optional[bool]): Flag indicating whether experimental asynchronous execution
             of QNodes support is to be enabled.
         compiler_tool (str): Internal compiler driver tool selection. Defaults to ``"all"``.
@@ -158,7 +158,6 @@ class CompileOptions:
     verbose: Optional[bool] = False
     logfile: Optional[TextIOWrapper] = sys.stderr
     target: Optional[str] = "binary"
-    link: Optional[bool] = True
     keep_intermediate: Optional[Union[str, int, bool, KeepIntermediateLevel]] = False
     use_nameloc: Optional[bool] = False
     pipelines: Optional[List[Any]] = None

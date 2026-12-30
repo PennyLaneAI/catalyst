@@ -290,3 +290,49 @@ func.func public @circuit_transformed_0() -> (tensor<i1>, tensor<i1>) {
     quantum.device_release
     return %from_elements, %from_elements_2 : tensor<i1>, tensor<i1>
 }
+
+// -----
+
+// Conditional PPRs are the identity when the condition is false, so they must not be absorbed into
+// a PPM unconditionally.
+
+// CHECK-LABEL: func.func public @conditional_ppr_terminal_ppm
+func.func public @conditional_ppr_terminal_ppm(%q: !quantum.bit, %b: i1) -> i1 {
+    // CHECK:     [[q0:%.+]] = pbc.ppr ["X"](2) %arg0 cond(%arg1) : !quantum.bit
+    // CHECK:     [[m:%.+]], {{%.+}} = pbc.ppm ["Z"] [[q0]] : i1, !quantum.bit
+    // CHECK-NOT: pbc.ppm
+    // CHECK:     return [[m]] : i1
+    %0 = pbc.ppr ["X"](2) %q cond(%b) : !quantum.bit
+    %m, %out = pbc.ppm ["Z"] %0 : i1, !quantum.bit
+    return %m : i1
+}
+
+// -----
+
+// CHECK-LABEL: func.func public @conditional_ppr_live_ppm
+func.func public @conditional_ppr_live_ppm(%q: !quantum.bit, %b: i1) -> (i1, !quantum.bit) {
+    // CHECK:     [[q0:%.+]] = pbc.ppr ["X"](4) %arg0 cond(%arg1) : !quantum.bit
+    // CHECK:     [[m:%.+]], [[o:%.+]] = pbc.ppm ["Y"] [[q0]] : i1, !quantum.bit
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     return [[m]], [[o]] : i1, !quantum.bit
+    %0 = pbc.ppr ["X"](4) %q cond(%b) : !quantum.bit
+    %m, %out = pbc.ppm ["Y"] %0 : i1, !quantum.bit
+    return %m, %out : i1, !quantum.bit
+}
+
+// -----
+
+// An unconditional PPR feeding the same PPM is still absorbed.
+
+// CHECK-LABEL: func.func public @conditional_and_unconditional_ppr_ppm
+func.func public @conditional_and_unconditional_ppr_ppm(%q1: !quantum.bit, %q2: !quantum.bit, %b: i1) -> i1 {
+    // CHECK:     [[q0:%.+]] = pbc.ppr ["X"](4) %arg0 cond(%arg2) : !quantum.bit
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     [[m:%.+]], {{%.+}}:2 = pbc.ppm ["Y", "X"](-) %arg1, [[q0]]
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     return [[m]] : i1
+    %0 = pbc.ppr ["X"](4) %q1 cond(%b) : !quantum.bit
+    %1 = pbc.ppr ["Z"](4) %q2 : !quantum.bit
+    %m, %out:2 = pbc.ppm ["X", "X"] %0, %1 : i1, !quantum.bit, !quantum.bit
+    return %m : i1
+}

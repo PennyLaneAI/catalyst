@@ -26,7 +26,6 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
-#include "llvm/Support/MathExtras.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
@@ -137,9 +136,12 @@ void populateCliffordTSwitchCases(PatternRewriter &rewriter, Location loc,
 /**
  * @brief Populates the scf.index_switch op for the PPR-Basis.
  * Maps the new enum (I, X2...adjZ8) to PPRotationOps.
+ *
+ * If `conjugateByY`, every case applies C† P C instead of P, for the Clifford C = (Y)−π/4. This
+ * maps X(k) to Z(−k), Z(k) to X(k), and leaves Y(k) unchanged.
  */
 void populatePPRBasisSwitchCases(PatternRewriter &rewriter, Location loc,
-                                 scf::IndexSwitchOp switchOp, Value qbitIn) {
+                                 scf::IndexSwitchOp switchOp, Value qbitIn, bool conjugateByY) {
     // Helper to create a single PPRotationOp directly on the qubit.
     auto createPPROp = [&](OpBuilder &builder, ArrayRef<StringRef> pauliWord, int8_t rotationKind,
                            bool isAdjoint, Value currentQbit) -> Value {
@@ -165,18 +167,24 @@ void populatePPRBasisSwitchCases(PatternRewriter &rewriter, Location loc,
     caseConfigs.push_back({true, {}, 0, false});
 
     // Helper to push X, Y, Z series
-    auto pushSeries = [&](ArrayRef<StringRef> pauli) {
-        caseConfigs.push_back({false, pauli, 2, false});
-        caseConfigs.push_back({false, pauli, 4, false});
-        caseConfigs.push_back({false, pauli, 8, false});
-        caseConfigs.push_back({false, pauli, 2, true});
-        caseConfigs.push_back({false, pauli, 4, true});
-        caseConfigs.push_back({false, pauli, 8, true});
+    auto pushSeries = [&](ArrayRef<StringRef> pauli, bool negate = false) {
+        caseConfigs.push_back({false, pauli, 2, negate});
+        caseConfigs.push_back({false, pauli, 4, negate});
+        caseConfigs.push_back({false, pauli, 8, negate});
+        caseConfigs.push_back({false, pauli, 2, !negate});
+        caseConfigs.push_back({false, pauli, 4, !negate});
+        caseConfigs.push_back({false, pauli, 8, !negate});
     };
 
-    pushSeries(xPauli);
-    pushSeries(yPauli);
-    pushSeries(zPauli);
+    if (conjugateByY) {
+        pushSeries(zPauli, /*negate=*/true);
+        pushSeries(yPauli);
+        pushSeries(xPauli);
+    } else {
+        pushSeries(xPauli);
+        pushSeries(yPauli);
+        pushSeries(zPauli);
+    }
 
     for (size_t i = 0; i < caseConfigs.size(); i++) {
         const auto &config = caseConfigs[i];
@@ -220,7 +228,8 @@ struct SequenceStatistics {
 
 // The switch cases are the runtime's gate enums (`GateType` and `PPRGateType` in
 // runtime/lib/RSDecompRuntime/CliffordData.hpp), in enum order. The switch population above and
-// the arrays below must follow the same order.
+// the arrays below must follow the same order. The arrays are indexed by the runtime enum, not by
+// the emitted rotation, which differs from the enum name for the conjugated projective sequence.
 constexpr int64_t numCliffordTCases = 10;
 constexpr int64_t numPPRCases = 19;
 
@@ -381,7 +390,7 @@ DecompositionExternalFuncs getOrDeclareExternalFuncs(PatternRewriter &rewriter, 
  */
 Value buildDecompositionLoop(PatternRewriter &rewriter, Location loc, Value qbitIn,
                              Value gatesMemref, Value numGates, double epsilon, bool pprBasis,
-                             const SequenceStatistics &stats) {
+                             const SequenceStatistics &stats, bool conjugateByY) {
     auto qbitType = QubitType::get(rewriter.getContext());
     Value c0 = arith::ConstantIndexOp::create(rewriter, loc, 0);
     Value c1 = arith::ConstantIndexOp::create(rewriter, loc, 1);
@@ -415,7 +424,7 @@ Value buildDecompositionLoop(PatternRewriter &rewriter, Location loc, Value qbit
 
         // Populate Switch Cases
         if (pprBasis) {
-            populatePPRBasisSwitchCases(rewriter, loc, switchOp, currentQbit);
+            populatePPRBasisSwitchCases(rewriter, loc, switchOp, currentQbit, conjugateByY);
         } else {
             populateCliffordTSwitchCases(rewriter, loc, switchOp, currentQbit);
         }
@@ -433,13 +442,16 @@ Value buildDecompositionLoop(PatternRewriter &rewriter, Location loc, Value qbit
 }
 
 /**
- * @brief Query a gate sequence from the runtime and apply it to `qbitIn`.
+ * @brief Query a gate sequence from the runtime and apply it to `qbitIn`, conjugated by (Y)−π/4
+ * if `conjugateByY` (PPR basis only, see `populatePPRBasisSwitchCases`).
  * @return The output qubit and the global phase of the sequence.
  */
 std::pair<Value, Value> applyRuntimeSequence(PatternRewriter &rewriter, Location loc, Value qbitIn,
                                              const DecompositionExternalFuncs &extFuncs,
                                              ValueRange scalarArgs, double epsilon, bool pprBasis,
-                                             const SequenceStatistics &stats) {
+                                             const SequenceStatistics &stats,
+                                             bool conjugateByY = false) {
+    assert((pprBasis || !conjugateByY) && "only the PPR basis supports a conjugated sequence");
     // Call GetSize
     Value numGates =
         func::CallOp::create(rewriter, loc, extFuncs.getSize, scalarArgs)->getResult(0);
@@ -458,7 +470,7 @@ std::pair<Value, Value> applyRuntimeSequence(PatternRewriter &rewriter, Location
 
     // Build the Loop logic
     Value qbitOut = buildDecompositionLoop(rewriter, loc, qbitIn, gatesMemref, numGates, epsilon,
-                                           pprBasis, stats);
+                                           pprBasis, stats, conjugateByY);
 
     // Clean up heap memory
     memref::DeallocOp::create(rewriter, loc, gatesMemref);
@@ -477,34 +489,32 @@ Value drawUniformSample(PatternRewriter &rewriter, Location loc, func::FuncOp fu
 
 /**
  * @brief Apply CY with control `control` and target `target`.
- *
- * In the PPR basis, CY = (Z ⊗ Y)π/4 · (Z ⊗ 1)−π/4 · (1 ⊗ Y)−π/4 up to a global phase of π/4, which
- * the caller applies. This is the conversion of CY in the `to_ppr` pass (`convertCYGate` in
- * mlir/lib/PBC/Transforms/ToPPR.cpp).
  * @return The output control and target qubits.
  */
 std::pair<Value, Value> applyCY(PatternRewriter &rewriter, Location loc, Value control,
-                                Value target, bool pprBasis) {
+                                Value target) {
     auto qbitType = QubitType::get(rewriter.getContext());
-    if (!pprBasis) {
-        auto cy = CustomOp::create(rewriter, loc,
-                                   /*out_qubits=*/TypeRange{qbitType, qbitType},
-                                   /*out_ctrl_qubits=*/TypeRange{},
-                                   /*params=*/ValueRange{},
-                                   /*in_qubits=*/ValueRange{control, target},
-                                   /*gate_name=*/"CY",
-                                   /*adjoint=*/false,
-                                   /*in_ctrl_qubits=*/ValueRange{},
-                                   /*in_ctrl_values=*/ValueRange{});
-        return {cy.getOutQubits()[0], cy.getOutQubits()[1]};
-    }
-    auto g0 =
-        catalyst::pbc::PPRotationOp::create(rewriter, loc, zyPauli, 4, ValueRange{control, target});
-    auto g1 = catalyst::pbc::PPRotationOp::create(rewriter, loc, zPauli, -4,
-                                                  ValueRange{g0.getOutQubits()[0]});
-    auto g2 = catalyst::pbc::PPRotationOp::create(rewriter, loc, yPauli, -4,
-                                                  ValueRange{g0.getOutQubits()[1]});
-    return {g1.getOutQubits()[0], g2.getOutQubits()[0]};
+    auto cy = CustomOp::create(rewriter, loc,
+                               /*out_qubits=*/TypeRange{qbitType, qbitType},
+                               /*out_ctrl_qubits=*/TypeRange{},
+                               /*params=*/ValueRange{},
+                               /*in_qubits=*/ValueRange{control, target},
+                               /*gate_name=*/"CY",
+                               /*adjoint=*/false,
+                               /*in_ctrl_qubits=*/ValueRange{},
+                               /*in_ctrl_values=*/ValueRange{});
+    return {cy.getOutQubits()[0], cy.getOutQubits()[1]};
+}
+
+/**
+ * @brief Apply (Z ⊗ Y)π/k to `control` and `target`.
+ * @return The output control and target qubits.
+ */
+std::pair<Value, Value> applyZY(PatternRewriter &rewriter, Location loc, Value control,
+                                Value target, int8_t rotationKind) {
+    auto ppr = catalyst::pbc::PPRotationOp::create(rewriter, loc, zyPauli, rotationKind,
+                                                   ValueRange{control, target});
+    return {ppr.getOutQubits()[0], ppr.getOutQubits()[1]};
 }
 
 /**
@@ -514,6 +524,14 @@ std::pair<Value, Value> applyCY(PatternRewriter &rewriter, Location loc, Value c
  * controlled by the target. Measuring the ancilla in |0> applies diag(u, u*) to the target, and
  * measuring it in |1> applies diag(v, v*), in which case the mixed diagonal fallback sequence is
  * applied to the target.
+ *
+ * In the PPR basis, CY = (Z ⊗ Y)π/4 · (Z ⊗ 1)−π/4 · (1 ⊗ Y)−π/4 up to a global phase, as in the
+ * `to_ppr` pass. Since CY is self-inverse, the second CY is applied as its inverse, so that the
+ * (Z ⊗ 1) rotations on the target cancel. The (1 ⊗ Y) rotations commute with (Z ⊗ Y), so the
+ * first one is moved past V, conjugating it to C† V C with C = (Y)−π/4, and then cancels the
+ * second one. This leaves
+ *   (Z ⊗ Y)−π/4 · (1 ⊗ C† V C) · (Z ⊗ Y)π/4,
+ * which equals the two CY gates including their global phases.
  * @return The output qubit and the global phase.
  */
 std::pair<Value, Value> buildMixedFallback(PatternRewriter &rewriter, Location loc,
@@ -531,12 +549,15 @@ std::pair<Value, Value> buildMixedFallback(PatternRewriter &rewriter, Location l
         getOrDeclareExternalFuncs(rewriter, func, "rs_fallback_projective_", 1);
 
     Value ancilla = AllocQubitOp::create(rewriter, loc).getResult();
-    auto [target, rotatedAncilla] = applyCY(rewriter, loc, qbitIn, ancilla, pprBasis);
+    auto [target, rotatedAncilla] = pprBasis ? applyZY(rewriter, loc, qbitIn, ancilla, 4)
+                                             : applyCY(rewriter, loc, qbitIn, ancilla);
     auto [projectedAncilla, projectivePhase] = applyRuntimeSequence(
         rewriter, loc, rotatedAncilla, projectiveFuncs, projectiveArgs, epsilon, pprBasis,
-        pprBasis ? fallbackProjectivePPRStatistics : fallbackProjectiveCliffordTStatistics);
+        pprBasis ? fallbackProjectivePPRStatistics : fallbackProjectiveCliffordTStatistics,
+        /*conjugateByY=*/pprBasis);
     auto [projectedTarget, finalAncilla] =
-        applyCY(rewriter, loc, target, projectedAncilla, pprBasis);
+        pprBasis ? applyZY(rewriter, loc, target, projectedAncilla, -4)
+                 : applyCY(rewriter, loc, target, projectedAncilla);
 
     Value failed;
     Value measuredAncilla;
@@ -593,12 +614,6 @@ std::pair<Value, Value> buildMixedFallback(PatternRewriter &rewriter, Location l
     }
 
     Value phase = arith::AddFOp::create(rewriter, loc, projectivePhase, ifOp.getResult(1));
-    if (pprBasis) {
-        // The global phases π/4 of the two CY gates.
-        Value cyPhases = arith::ConstantOp::create(rewriter, loc,
-                                                   rewriter.getF64FloatAttr(llvm::numbers::pi / 2));
-        phase = arith::AddFOp::create(rewriter, loc, phase, cyPhases);
-    }
     return {ifOp.getResult(0), phase};
 }
 

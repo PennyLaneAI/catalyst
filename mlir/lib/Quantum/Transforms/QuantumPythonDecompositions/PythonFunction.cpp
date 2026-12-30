@@ -195,11 +195,20 @@ static nb::object getPyvalFromMlirAttribute(mlir::Attribute attr) {
             return outDict;
         })
         .Case<mlir::ArrayAttr>([](auto arrAttr) {
-            nb::list outList;
-            for (auto val : arrAttr) {
-                outList.append(getPyvalFromMlirAttribute(val));
+            // Return tuples rather than lists so sequence-valued static_data stays hashable
+            // for Operator2 compilable_argnames (e.g. during on-demand operator reconstruction).
+            PyObject *outTuple = PyTuple_New(arrAttr.size());
+            if (!outTuple) {
+                throw nb::python_error();
             }
-            return outList;
+            nb::object tupleObj = nb::steal(outTuple);
+            for (auto [idx, val] : llvm::enumerate(arrAttr)) {
+                if (PyTuple_SetItem(outTuple, idx, getPyvalFromMlirAttribute(val).release().ptr()) <
+                    0) {
+                    throw nb::python_error();
+                }
+            }
+            return tupleObj;
         })
         .Case<mlir::StringAttr>([](auto strAttr) { return nb::cast(strAttr.getValue().str()); })
         // Needs to be before IntegerAttr, since bools are also integers (i1).

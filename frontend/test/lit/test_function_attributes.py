@@ -14,6 +14,7 @@
 
 # RUN: %PYTHON %s | FileCheck %s
 
+import numpy as np
 import pennylane2 as qp
 
 from catalyst import qjit
@@ -33,7 +34,7 @@ def qnode(x):
 # The entry point has no internal linkage.
 # CHECK-DAG: func.func public @jit_workload(%arg0: tensor<f64>) -> tensor<4xcomplex<f64>> attributes {llvm.emit_c_interface} {
 def workload(x: float):
-    y = x * qp.numpy.pi  # pylint: disable=no-member
+    y = x * np.pi
     return qnode(y)
 
 

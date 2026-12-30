@@ -396,3 +396,49 @@ func.func public @game_of_surface_code(%q1: !quantum.bit, %q2: !quantum.bit, %q3
 
     func.return
 }  
+
+// -----
+
+// Conditional PPRs are the identity when the condition is false, so a Clifford PPR must not be
+// commuted past a non-Clifford PPR when either of them is conditional.
+
+// CHECK-LABEL: func.func public @conditional_clifford_ppr
+func.func public @conditional_clifford_ppr(%q: !quantum.bit, %b: i1) -> !quantum.bit {
+    // CHECK:     [[q0:%.+]] = pbc.ppr ["X"](2) %arg0 cond(%arg1) : !quantum.bit
+    // CHECK:     [[q1:%.+]] = pbc.ppr ["Z"](8) [[q0]] : !quantum.bit
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     return [[q1]] : !quantum.bit
+    %0 = pbc.ppr ["X"](2) %q cond(%b) : !quantum.bit
+    %1 = pbc.ppr ["Z"](8) %0 : !quantum.bit
+    return %1 : !quantum.bit
+}
+
+// -----
+
+// CHECK-LABEL: func.func public @conditional_non_clifford_ppr
+func.func public @conditional_non_clifford_ppr(%q: !quantum.bit, %b: i1) -> !quantum.bit {
+    // CHECK:     [[q0:%.+]] = pbc.ppr ["X"](2) %arg0 : !quantum.bit
+    // CHECK:     [[q1:%.+]] = pbc.ppr ["Z"](8) [[q0]] cond(%arg1) : !quantum.bit
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     return [[q1]] : !quantum.bit
+    %0 = pbc.ppr ["X"](2) %q : !quantum.bit
+    %1 = pbc.ppr ["Z"](8) %0 cond(%b) : !quantum.bit
+    return %1 : !quantum.bit
+}
+
+// -----
+
+// An unconditional non-Clifford user of the same Clifford PPR is still commuted.
+
+// CHECK-LABEL: func.func public @conditional_and_unconditional_non_clifford_ppr
+func.func public @conditional_and_unconditional_non_clifford_ppr(%q1: !quantum.bit, %q2: !quantum.bit, %b: i1) -> (!quantum.bit, !quantum.bit) {
+    // CHECK:     [[q0:%.+]]:2 = pbc.ppr ["X", "Z"](8) %arg0, %arg1
+    // CHECK:     [[q1:%.+]]:2 = pbc.ppr ["X", "Y"](4) [[q0]]#0, [[q0]]#1
+    // CHECK:     [[q2:%.+]] = pbc.ppr ["Z"](8) [[q1]]#0 cond(%arg2) : !quantum.bit
+    // CHECK-NOT: pbc.ppr
+    // CHECK:     return [[q2]], [[q1]]#1 : !quantum.bit, !quantum.bit
+    %0:2 = pbc.ppr ["X", "Y"](4) %q1, %q2 : !quantum.bit, !quantum.bit
+    %1 = pbc.ppr ["Z"](8) %0#0 cond(%b) : !quantum.bit
+    %2 = pbc.ppr ["X"](8) %0#1 : !quantum.bit
+    return %1, %2 : !quantum.bit, !quantum.bit
+}

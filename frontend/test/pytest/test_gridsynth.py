@@ -370,6 +370,17 @@ def test_invalid_method():
         gridsynth(method="rus")
 
 
+@pytest.mark.parametrize("method", ["deterministic", "mixed", "mixed-fallback"])
+@pytest.mark.parametrize("epsilon", [float("nan"), float("inf"), 0.0, -1e-4])
+def test_invalid_epsilon(epsilon, method):
+    """Test that a non-positive or non-finite epsilon raises an error before compilation, instead
+    of failing in the resource analysis or at runtime."""
+    with pytest.raises(
+        ValueError, match="epsilon must be positive and finite, with values down to 1e-15"
+    ):
+        gridsynth(epsilon=epsilon, method=method)
+
+
 @pytest.mark.parametrize("eps", [1e-10, 1e-12, 1e-15])
 def test_gridsynth_high_precision(eps):
     """Test that gridsynth reaches precisions beyond double-precision geometry."""

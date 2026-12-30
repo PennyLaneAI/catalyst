@@ -32,13 +32,16 @@
 #include "mlir/IR/Types.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/LogicalResult.h"
 
+#include "QRef/IR/QRefDialect.h"
 #include "QRef/IR/QRefInterfaces.h"
 #include "QRef/IR/QRefOps.h"
 #include "QRef/IR/QRefTypes.h"
 #include "QRef/Transforms/Patterns.h"
+#include "Quantum/IR/QuantumDialect.h"
 
 #include "DecompUtils.hpp"
 #include "DecomposeLoweringImpl.hpp"
@@ -86,6 +89,23 @@ void inlineRule(PatternRewriter &rewriter, func::FuncOp rule, ValueRange operand
     for (Operation &op : body.without_terminator()) {
         rewriter.clone(op, mapping);
     }
+}
+
+/**
+ * @brief Return whether the body of `rule` contains any quantum operations, or calls that may
+ * apply them.
+ */
+bool ruleAppliesQuantumOps(func::FuncOp rule) {
+    return rule
+        .walk([](Operation *op) {
+            Dialect *dialect = op->getDialect();
+            if (isa<CallOpInterface>(op) ||
+                (dialect && isa<quantum::QuantumDialect, qref::QRefDialect>(dialect))) {
+                return WalkResult::interrupt();
+            }
+            return WalkResult::advance();
+        })
+        .wasInterrupted();
 }
 
 // Clone a rule function and create a call to the clone
@@ -197,11 +217,15 @@ struct DecomposableOpPattern final : public OpInterfaceRewritePattern<Decomposab
 
         // For null decomp rules, the signature will not have any quantum values
         // This is a deviation from the standard decomp func signature, so we deal with it
-        // separately
+        // separately.
+        // A signature without quantum values does not imply an empty rule: rules for gates without
+        // wires, such as `Adjoint(GlobalPhase) -> GlobalPhase(-phi)`, have no register argument
+        // either, but still apply gates. Only erase the op if the rule body applies none.
         if (!llvm::any_of(
                 llvm::concat<const Type>(rule.getFunctionType().getInputs(),
                                          rule.getFunctionType().getResults()),
-                [](const mlir::Type t) { return isa<qref::QuregType, qref::QubitType>(t); })) {
+                [](const mlir::Type t) { return isa<qref::QuregType, qref::QubitType>(t); }) &&
+            !ruleAppliesQuantumOps(rule)) {
             rewriter.eraseOp(op);
             return success();
         }

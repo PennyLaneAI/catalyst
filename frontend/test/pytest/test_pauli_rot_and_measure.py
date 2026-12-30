@@ -214,7 +214,8 @@ def test_pauli_measure_to_ppr_pauli_word_error():
 
     with pytest.raises(
         ValueError,
-        match=r"Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed.",
+        match=r"(Only Pauli words consisting of 'I', 'X', 'Y', and 'Z' are allowed"
+        r"|contains characters that are not allowed)",
     ):
         test_pauli_measure_to_ppr_pauli_word_error_workflow()
 
@@ -331,29 +332,3 @@ def test_legacy_pauli_measure_wires_length_mismatch():
             return f()
 
         test_legacy_pauli_measure_wires_length_mismatch_workflow()
-
-
-def test_legacy_cond_pauli_measure_result():
-    """Test conditional on Pauli measurement result is lowered properly."""
-    pipe = [("pipe", ["quantum-compilation-stage"])]
-
-    @qjit(pipelines=pipe, target="mlir", autograph=True, capture=False)
-    def test_legacy_cond_pauli_measure_result_workflow():
-
-        @qp.qnode(qp.device("null.qubit", wires=3))
-        def f():
-            m = catalyst.pauli_measure(wires=[0], pauli_word="X")
-            if m:
-                qp.PauliRot(np.pi / 4, "XX", wires=[0, 1])
-            else:
-                qp.PauliRot(np.pi / 4, "YY", wires=[0, 1])
-            return qp.probs()
-
-        return f()
-
-    optimized_ir = test_legacy_cond_pauli_measure_result_workflow.mlir_opt
-    assert "pbc.ppm" in optimized_ir
-    assert "scf.if" in optimized_ir
-    assert 'quantum.paulirot ["X", "X"]' in optimized_ir
-    assert "else" in optimized_ir
-    assert 'quantum.paulirot ["Y", "Y"]' in optimized_ir

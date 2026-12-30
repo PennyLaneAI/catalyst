@@ -26,8 +26,6 @@ from catalyst.decomposition.modifier_state import ModifierState
 from catalyst.decomposition.type_utils import (
     SerializedGraphOpID,
     convert_item_to_mlir_type,
-    post_process_concretize_leaves,
-    replace_wires_with_placeholder_wires,
 )
 from catalyst.from_plxpr.uid import generate_uid
 from catalyst.jax_extras.lowering import get_mlir_attribute_from_pyval, mlir_build_context
@@ -333,8 +331,7 @@ class GraphOpID:
                 if name not in self.op.hybrid_argnames
             )
             for _, hybrid_argval in self.op.hybrid_args.items():
-                leaves, tree = flatten(replace_wires_with_placeholder_wires(hybrid_argval))
-                leaves = post_process_concretize_leaves(leaves)
+                leaves, tree = flatten(hybrid_argval, is_leaf=_is_wires)
                 hybrid_lens.append(len(leaves))
                 hybrid_trees.append(tree)
                 hybrid_args.extend(leaves)

@@ -180,6 +180,16 @@ class BaseSignatureAnalyzer {
                     signature.inCtrlWireIndices, funcInputsNoQreg[operandIdx], rewriter, loc);
                 operandIdx++;
             }
+        } else if (signature.inQubits.empty() && signature.inCtrlQubits.empty()) {
+            // A rule for a gate without wires, such as `Adjoint(GlobalPhase)`, has no register
+            // argument, as it is unused, but still has the grouped base-wire operand, which is
+            // empty.
+            if (operandIdx < static_cast<int>(funcInputsNoQreg.size()) &&
+                isa<RankedTensorType>(funcInputsNoQreg[operandIdx])) {
+                operands[operandIdx] = fromTensorOrAsIs(
+                    ArrayRef<QubitIndex>{}, funcInputsNoQreg[operandIdx], rewriter, loc);
+                operandIdx++;
+            }
         } else {
             for (auto inQubit : signature.inQubits) {
                 operands[operandIdx] =

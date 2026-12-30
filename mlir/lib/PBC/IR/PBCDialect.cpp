@@ -15,6 +15,7 @@
 #include "PBC/IR/PBCDialect.h"
 
 #include "llvm/ADT/TypeSwitch.h" // needed for enums
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/DialectImplementation.h"
 
 #include "PBC/IR/PBCOps.h"

@@ -782,6 +782,30 @@ module @null_decomp_rule{
 
 // -----
 
+// A rule for a gate without wires has no quantum values in its signature either, but is not a null
+// rule if it applies gates: Adjoint(GlobalPhase)(phi) -> GlobalPhase(-phi) must not be erased.
+// ALL-LABEL: module @wireless_decomp_rule
+module @wireless_decomp_rule{
+  // ALL: func.func public @test_wireless_decomp_rule([[phi:%.+]]: f64)
+  func.func public @test_wireless_decomp_rule(%phi: f64) attributes {quantum.node} {
+    // CALL: call @adj_gphase_0([[phi]], {{%.+}}) : (f64, tensor<0xi64>) -> ()
+    // INLINE-NEXT: [[neg:%.+]] = arith.negf [[phi]] : f64
+    // INLINE-NEXT: quantum.gphase([[neg]])
+    // ALL-NEXT: return
+    quantum.gphase(%phi) adj
+    return
+  }
+
+  // ALL: func.func private @adj_gphase
+  func.func private @adj_gphase(%arg0: f64, %arg1: tensor<0xi64>) attributes {target_gate = "Adjoint(GlobalPhase){phi:[f64]}{}{}"} {
+    %0 = arith.negf %arg0 : f64
+    quantum.gphase(%0)
+    return
+  }
+}
+
+// -----
+
 // ALL-LABEL: module @different_qreg_values
 module @different_qreg_values{
   func.func public @circuit() attributes {quantum.node} {

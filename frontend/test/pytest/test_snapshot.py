@@ -20,7 +20,6 @@ import jax.numpy as jnp
 import numpy as np
 import pennylane2 as qp
 import pytest
-from pennylane2 import numpy as np
 
 from catalyst import qjit
 

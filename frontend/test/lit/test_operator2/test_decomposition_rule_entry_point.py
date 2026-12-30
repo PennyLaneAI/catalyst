@@ -105,7 +105,7 @@ def test_from_dynamic_argnames():
                 {
                     "op_name": "SingleParam",
                     "op_id": "SingleParam{x:[tensor<2xf64>]}{reg:2}{}",
-                    "dynamic_shape": {"x": ["f64", "f64"]},
+                    "dynamic_shape": {"x": ["tensor<2xf64>"]},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
                 }
@@ -175,8 +175,8 @@ def test_from_multiple_dynamic_argnames():
             [
                 {
                     "op_name": "MultiParams",
-                    "op_id": "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}",
-                    "dynamic_shape": {"b": ["i32", "i32"], "c": ["f64", "f64"], "a": ["f64"]},
+                    "op_id": "MultiParams{a:[tensor<f64>],b:[tensor<2xi32>],c:[tensor<2xf64>]}{reg:2}{}",
+                    "dynamic_shape": {"b": ["tensor<2xi32>"], "c": ["tensor<2xf64>"], "a": ["f64"]},
                     "wire_lens": {"reg": 2},
                     "static_data": {},
                 }
@@ -187,7 +187,7 @@ def test_from_multiple_dynamic_argnames():
 
 # CHECK: func.func private @__builtin_rule{{(_[0-9]+)?}}
 # CHECK-SAME:   resources = {operations = {"NoParamsCustomOp{}{wires:2}{}" = 1 : i64}
-# CHECK-SAME:   target_gate = "MultiParams{a:[tensor<f64>],b:[tensor<i32>,tensor<i32>],c:[tensor<f64>,tensor<f64>]}{reg:2}{}"
+# CHECK-SAME:   target_gate = "MultiParams{a:[tensor<f64>],b:[tensor<2xi32>],c:[tensor<2xf64>]}{reg:2}{}"
 test_from_multiple_dynamic_argnames()
 
 
@@ -895,7 +895,7 @@ def test_from_multiple_full_args_op():
                 {
                     "op_name": "MultipleFullArgs",
                     "op_id": "MultipleFullArgs{angles1:[tensor<f64>],angles2:[tensor<2xf64>]}{hwires1:2,hwires2:1,op1:1,op2:1,reg1:1,reg2:2}{}[4444]",
-                    "dynamic_shape": {"angles1": ["f64"], "angles2": ["f64", "f64"]},
+                    "dynamic_shape": {"angles1": ["f64"], "angles2": ["tensor<2xf64>"]},
                     "wire_lens": {
                         "reg1": 1,
                         "reg2": 2,
@@ -946,7 +946,7 @@ def test_multiple_rules():
 
     @qp.register_resources(rule1_resource_fn)
     def rule1(reg):
-        SingleParam(x=0.1, reg=[reg])
+        SingleParam(x=0.1, reg=reg)
 
     def rule2_resource_fn(reg):
         return {
@@ -955,7 +955,7 @@ def test_multiple_rules():
 
     @qp.register_resources(rule2_resource_fn)
     def rule2(reg):
-        CompilableData(b="b", thing="thing", a="a", wires=[reg, reg + 1, reg + 2])
+        CompilableData(b="b", thing="thing", a="a", wires=[reg[0], reg[0] + 1, reg[0] + 2])
 
     with qp.decomposition.local_decomps():
         qp.add_decomps(NoParams, rule1)
@@ -1016,7 +1016,7 @@ def test_for_loop():
                 {
                     "op_name": "LayerRX",
                     "op_id": "TestID",
-                    "dynamic_shape": {"angles": ["f64", "f64", "f64"]},
+                    "dynamic_shape": {"angles": ["tensor<3xf64>"]},
                     "wire_lens": {"wires": 3},
                     "static_data": {},
                 }
