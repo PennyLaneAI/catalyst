@@ -114,6 +114,9 @@ struct ResourceResult {
     // counting sometimes employed in branches for example
     void multiplyBy(double scalar);
 
+    // count `operations` again from `detailedOperations`, each under its operation key
+    void setOperationsFromSpecializations();
+
     // Serialize this function's resources into a JSON object.
     llvm::json::Object toJson() const;
 
@@ -125,6 +128,13 @@ struct ResourceResult {
     ResourceResult(ResourceResult &&) = default;
     ResourceResult &operator=(ResourceResult &&) = default;
 };
+
+/// The key under which `ResourceResult::operations` counts an operation with the given
+/// specialization, as the resource analysis does: its modified name, e.g. `2C(Adjoint(RX))`, and
+/// its numbers of wires, controls included, and params. The number of wires is -1 if it is only
+/// known at run time.
+std::pair<std::string, std::pair<int, int>>
+getOperationKey(quantum::OpSpecializationAttr specialization);
 
 mlir::DictionaryAttr buildResourceDict(mlir::MLIRContext *ctx, const ResourceResult &result);
 

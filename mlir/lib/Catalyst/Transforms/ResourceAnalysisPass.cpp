@@ -57,7 +57,8 @@ struct ResourceAnalysisPass : public impl::ResourceAnalysisPassBase<ResourceAnal
 
     void runOnOperation() final {
         auto moduleOp = cast<ModuleOp>(getOperation());
-        ResourceAnalysis analysis(moduleOp, ResourceAnalysisRegistry::get().all());
+        ResourceAnalysis analysis(moduleOp, ResourceAnalysisRegistry::get().all(),
+                                  detailedOperations);
         const auto &results = analysis.getResults();
 
         // Populate statistics from the entry function. The flattened view

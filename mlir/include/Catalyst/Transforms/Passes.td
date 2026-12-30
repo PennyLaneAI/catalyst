@@ -333,6 +333,14 @@ def ResourceAnalysisPass : Pass<"resource-analysis"> {
             /*type=*/"std::string",
             /*default=*/"",
             /*description=*/"The filename to save the output JSON to (only when output-json is true)"
+        >,
+        Option<
+            /*C++ var name=*/"detailedOperations",
+            /*CLI arg name=*/"detailed-operations",
+            /*type=*/"bool",
+            /*default=*/"false",
+            /*description=*/"Also count the quantum operations by operator specialization, under "
+                            "quantum_operations_detailed in the JSON"
         >
     ];
 }
