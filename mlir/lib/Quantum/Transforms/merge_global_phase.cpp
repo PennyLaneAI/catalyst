@@ -21,14 +21,15 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
 
+#include "Catalyst/Analysis/ResourceEffect.h"
 #include "Quantum/IR/QuantumOps.h"
+#include "Quantum/Transforms/Passes.h"
 
 using namespace mlir;
 
 namespace catalyst {
 namespace quantum {
 
-#define GEN_PASS_DECL_COMBINEGLOBALPHASESPASS
 #define GEN_PASS_DEF_COMBINEGLOBALPHASESPASS
 #include "Quantum/Transforms/Passes.h.inc"
 
@@ -72,6 +73,43 @@ struct CombineGlobalPhasesPass : impl::CombineGlobalPhasesPassBase<CombineGlobal
         });
     }
 };
+
+/// The pass merges the uncontrolled global phases of each block into one, and keeps a single phase
+/// as it is. Loop bodies and callees are functions of their own, and the phases of branches are
+/// assumed to be merged with the others.
+static void combineGlobalPhaseResources(ResourceResult &function, const Pass &) {
+    auto isUncontrolledPhase = [](OpSpecializationAttr specialization) {
+        return specialization.getName().getValue() == "GlobalPhase" &&
+               specialization.getNumCtrls() == 0;
+    };
+    double numPhases = 0;
+    MLIRContext *ctx = nullptr;
+    for (const auto &[specialization, count] : function.detailedOperations) {
+        if (isUncontrolledPhase(specialization)) {
+            numPhases += count;
+            ctx = specialization.getContext();
+        }
+    }
+    if (numPhases <= 1) {
+        return;
+    }
+    for (auto &[specialization, count] : function.detailedOperations) {
+        if (isUncontrolledPhase(specialization)) {
+            count = 0;
+        }
+    }
+    OpSpecializationAttr phase = getGlobalPhaseSpecialization(ctx);
+    function.detailedOperations[phase] = 1;
+    function.observedSpecializations.insert(phase);
+}
+
+void registerCombineGlobalPhasesResourceEffect() {
+    [[maybe_unused]] static const bool once = [] {
+        ResourceEffectRegistry::get().add("combine-global-phases",
+                                          makeTransferEffect(combineGlobalPhaseResources));
+        return true;
+    }();
+}
 
 } // namespace quantum
 } // namespace catalyst

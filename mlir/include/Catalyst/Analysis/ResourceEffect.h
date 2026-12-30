@@ -48,6 +48,20 @@ struct Substitution {
     double numAllocQubits = 0;
 };
 
+/// The specialization of the `quantum.custom` gate `name` on `numWires` wires with `numParams` f64
+/// parameters, as the resource analysis counts it.
+quantum::OpSpecializationAttr getGateSpecialization(mlir::MLIRContext *ctx, llvm::StringRef name,
+                                                    size_t numWires, size_t numParams = 0,
+                                                    bool adjoint = false);
+
+/// The specialization of an uncontrolled `quantum.gphase`.
+quantum::OpSpecializationAttr getGlobalPhaseSpecialization(mlir::MLIRContext *ctx);
+
+/// The specialization of the PBC operation `name` (e.g. "PPR-pi/4" or "PPM") on the qubits of
+/// `pauliWord`.
+quantum::OpSpecializationAttr getPauliSpecialization(mlir::MLIRContext *ctx, llvm::StringRef name,
+                                                     llvm::StringRef pauliWord);
+
 /// How a compilation pass changes the resources of a function, declared next to the pass so that
 /// the resources after it can be estimated without running it.
 ///
