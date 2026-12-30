@@ -18,3 +18,4 @@ if (CATALYST_GTEST_AVAILABLE)
 endif()
 
 add_subdirectory(DecompGraphSolver)
+add_subdirectory(SymbolicResource)

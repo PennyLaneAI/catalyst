@@ -223,10 +223,11 @@ dialects:
 		-DLLVM_ENABLE_ZSTD=$(ENABLE_ZSTD) \
 		-DCATALYST_ENABLE_WARNINGS=$(STRICT_WARNINGS)
 
-	cmake --build $(DIALECTS_BUILD_DIR) --target check-dialects quantum-lsp-server catalyst-cli check-unit-tests runner_tests_dgsolver
+	cmake --build $(DIALECTS_BUILD_DIR) --target check-dialects quantum-lsp-server catalyst-cli check-unit-tests runner_tests_dgsolver runner_tests_symbolic_resource
 
 	# Check Catch2 unit tests
 	$(DIALECTS_BUILD_DIR)/unittests/DecompGraphSolver/runner_tests_dgsolver --reporter compact 2>/dev/null
+	$(DIALECTS_BUILD_DIR)/unittests/SymbolicResource/runner_tests_symbolic_resource --reporter compact 2>/dev/null
 
 .PHONY: dialect-docs
 dialect-docs:

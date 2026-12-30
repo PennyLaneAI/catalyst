@@ -1342,6 +1342,11 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* Added `SymbolicResource`, an internal C++ library under `mlir/lib/Catalyst/Analysis` that ports
+  PennyLane's symbolic resource `Expression` arithmetic and the helpers used to merge callee
+  resources into their callers. It is unit tested but not yet used by `ResourceAnalysis`.
+  [(#XXXX)](https://github.com/PennyLaneAI/catalyst/pull/XXXX)
+
 * The backline tests no longer pass `bitpack` to `qp.backline.decode`, which PennyLane removed, and
   now check that `decode` sends Catalyst's Steane decoder one byte per syndrome check.
   [(#3486)](https://github.com/PennyLaneAI/catalyst/pull/3486)

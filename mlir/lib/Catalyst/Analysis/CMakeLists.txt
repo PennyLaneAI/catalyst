@@ -1,3 +1,6 @@
+# Internal symbolic arithmetic library; built and unit tested, not yet linked below.
+add_subdirectory(SymbolicResource)
+
 set(LIBRARY_NAME catalyst-analysis)
 
 set(SRC
