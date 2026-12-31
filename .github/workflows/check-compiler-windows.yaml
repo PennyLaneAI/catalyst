@@ -1,0 +1,231 @@
+name: Check Compiler on Windows
+
+# Builds LLVM/MLIR, StableHLO, Enzyme and the compiler with clang-cl, and runs the compiler's lit
+# and unit tests. The dependency builds are cached per pinned version. Native Windows support is
+# experimental: the frontend and the wheels are not built here.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "mlir/**"
+      - ".dep-versions"
+      - ".github/workflows/check-compiler-windows.yaml"
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+    paths:
+      - "mlir/**"
+      - ".dep-versions"
+      - ".github/workflows/check-compiler-windows.yaml"
+  workflow_dispatch:
+
+# Queue new runs instead of cancelling a running one, so that its dependency builds get cached.
+concurrency:
+  group: check-compiler-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  constants:
+    name: "Set build constants"
+    uses: ./.github/workflows/constants.yaml
+
+  compiler:
+    name: Compiler tests (Windows, clang-cl)
+    needs: [constants]
+    runs-on: windows-2022
+    # An uncached run builds LLVM/MLIR, which takes a few hours on this runner.
+    timeout-minutes: 360
+
+    steps:
+      # The patches are LF and the LLVM tree has paths longer than MAX_PATH.
+      - name: Configure Git
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Checkout Catalyst
+        uses: actions/checkout@v4
+
+      # The LLVM, StableHLO and Enzyme build trees refer to their sources, so the sources are needed
+      # even when the builds come from the cache.
+      - name: Checkout LLVM
+        uses: actions/checkout@v4
+        with:
+          repository: llvm/llvm-project
+          ref: ${{ needs.constants.outputs.llvm_version }}
+          path: mlir/llvm-project
+          sparse-checkout: |
+            cmake
+            llvm
+            mlir
+            third-party
+
+      - name: Checkout StableHLO
+        uses: actions/checkout@v4
+        with:
+          repository: openxla/stablehlo
+          ref: ${{ needs.constants.outputs.stablehlo_version }}
+          path: mlir/stablehlo
+
+      - name: Checkout Enzyme
+        uses: actions/checkout@v4
+        with:
+          repository: EnzymeAD/Enzyme
+          ref: ${{ needs.constants.outputs.enzyme_version }}
+          path: mlir/Enzyme
+
+      - name: Patch LLVM and Enzyme
+        shell: bash
+        run: |
+          git -C mlir/llvm-project apply ../patches/llvm-bufferization-segfault.patch
+          git -C mlir/llvm-project apply ../patches/llvm-python-bindinggen-annotations.patch
+          git -C mlir/llvm-project apply ../patches/llvm-scf-canonicalize-preserve-discardable-attrs.patch
+          git -C mlir/Enzyme apply ../patches/enzyme-nvvm-fabs-intrinsics.patch
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.constants.outputs.primary_python_version }}
+
+      - name: Install Python dependencies
+        shell: bash
+        run: python -m pip install ninja $(grep -E '^(numpy|nanobind|pybind11|PyYAML)' requirements.txt)
+
+      # Ninja needs the MSVC environment (headers, libraries and tools) that the Visual Studio
+      # generator sets up itself. Use the clang-cl that ships with Visual Studio.
+      - name: Set up the MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^(Path|INCLUDE|LIB|LIBPATH|VCToolsInstallDir|WindowsSdkDir|WindowsSDKVersion|UCRTVersion|UniversalCRTSdkDir)=(.*)$') {
+              $value = $matches[2]
+              if ($matches[1] -eq 'Path') { $value = "$vs\VC\Tools\Llvm\x64\bin;$value" }
+              "$($matches[1])=$value" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+
+      - name: Restore the LLVM build
+        id: llvm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: llvm-build
+          key: windows-clang-cl-llvm-${{ needs.constants.outputs.llvm_version }}-${{ hashFiles('mlir/patches/llvm-*.patch') }}
+
+      - name: Build LLVM and MLIR
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -G Ninja -S mlir/llvm-project/llvm -B llvm-build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=clang-cl `
+            -DCMAKE_CXX_COMPILER=clang-cl `
+            -DLLVM_ENABLE_PROJECTS=mlir `
+            -DLLVM_TARGETS_TO_BUILD=host `
+            -DLLVM_ENABLE_ASSERTIONS=ON `
+            -DLLVM_BUILD_EXAMPLES=OFF `
+            -DLLVM_INSTALL_UTILS=ON `
+            -DLLVM_ENABLE_ZLIB=OFF `
+            -DLLVM_ENABLE_ZSTD=OFF `
+            -DLLVM_ENABLE_LIBXML2=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build llvm-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the LLVM build
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: llvm-build
+          key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
+
+      - name: Restore the StableHLO build
+        id: stablehlo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: stablehlo-build
+          key: windows-clang-cl-stablehlo-${{ needs.constants.outputs.stablehlo_version }}-${{ steps.llvm-cache.outputs.cache-primary-key }}
+
+      - name: Build StableHLO
+        if: steps.stablehlo-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -G Ninja -S mlir/stablehlo -B stablehlo-build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=clang-cl `
+            -DCMAKE_CXX_COMPILER=clang-cl `
+            -DMLIR_DIR="${{ github.workspace }}/llvm-build/lib/cmake/mlir" `
+            -DLLVM_ENABLE_ASSERTIONS=ON `
+            -DLLVM_ENABLE_ZLIB=OFF `
+            -DSTABLEHLO_ENABLE_BINDINGS_PYTHON=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build stablehlo-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the StableHLO build
+        if: steps.stablehlo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: stablehlo-build
+          key: ${{ steps.stablehlo-cache.outputs.cache-primary-key }}
+
+      - name: Restore the Enzyme build
+        id: enzyme-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: enzyme-build
+          key: windows-clang-cl-enzyme-${{ needs.constants.outputs.enzyme_version }}-${{ hashFiles('mlir/patches/enzyme-*.patch') }}-${{ steps.llvm-cache.outputs.cache-primary-key }}
+
+      # LLVM is built without plugin support on Windows, so Enzyme drops its plugins and then refuses
+      # to configure unless its shared library is enabled. Only the static library is built.
+      - name: Build Enzyme
+        if: steps.enzyme-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -G Ninja -S mlir/Enzyme/enzyme -B enzyme-build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=clang-cl `
+            -DCMAKE_CXX_COMPILER=clang-cl `
+            -DLLVM_DIR="${{ github.workspace }}/llvm-build/lib/cmake/llvm" `
+            -DENZYME_STATIC_LIB=ON `
+            -DENZYME_EXTERNAL_SHARED_LIB=ON `
+            -DCMAKE_POLICY_DEFAULT_CMP0116=NEW
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build enzyme-build --target EnzymeStatic-22
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the Enzyme build
+        if: steps.enzyme-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: enzyme-build
+          key: ${{ steps.enzyme-cache.outputs.cache-primary-key }}
+
+      - name: Configure the compiler
+        run: >
+          cmake -G Ninja -S mlir -B compiler-build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang-cl
+          -DCMAKE_CXX_COMPILER=clang-cl
+          -DLLVM_ENABLE_ASSERTIONS=ON
+          -DLLVM_ENABLE_ZLIB=OFF
+          -DMLIR_DIR="${{ github.workspace }}/llvm-build/lib/cmake/mlir"
+          -DMLIR_LIB_DIR="${{ github.workspace }}/llvm-build/lib"
+          -DSTABLEHLO_DIR="${{ github.workspace }}/mlir/stablehlo"
+          -DSTABLEHLO_BUILD_DIR="${{ github.workspace }}/stablehlo-build"
+          -DEnzyme_DIR="${{ github.workspace }}/enzyme-build"
+          -DENZYME_SRC_DIR="${{ github.workspace }}/mlir/Enzyme"
+          -DQUANTUM_ENABLE_BINDINGS_PYTHON=OFF
+          -DCATALYST_ENABLE_WARNINGS=ON
+          -DPython_EXECUTABLE="$((Get-Command python).Source)"
+
+      - name: Build the compiler
+        run: cmake --build compiler-build --target catalyst-cli quantum-opt
+
+      - name: Run the compiler tests
+        run: cmake --build compiler-build --target check-dialects check-unit-tests

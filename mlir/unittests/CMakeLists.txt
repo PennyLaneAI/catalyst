@@ -11,6 +11,7 @@ endfunction()
 
 if (CATALYST_GTEST_AVAILABLE)
   add_subdirectory(Analysis)
+  add_subdirectory(Driver)
   add_subdirectory(Example)
   add_subdirectory(QRef)
   add_subdirectory(Quantum)

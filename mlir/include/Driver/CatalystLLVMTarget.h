@@ -28,6 +28,12 @@ namespace driver {
 /// Register the translations needed to convert to LLVM IR.
 void registerLLVMTranslations(mlir::DialectRegistry &registry);
 
+/// Prepare a module for linking into a Windows DLL. A DLL exports only the symbols marked
+/// dllexport, unlike an ELF or Mach-O shared library, and the frontend looks up the module's entry
+/// points by name. Every function also gets an unwind table, so that exceptions thrown by the
+/// runtime unwind through compiled code.
+void prepareForWindowsDLL(llvm::Module &module);
+
 mlir::LogicalResult compileObjectFile(const CompilerOptions &options,
                                       std::shared_ptr<llvm::Module> module,
                                       llvm::TargetMachine *targetMachine,

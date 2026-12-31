@@ -37,6 +37,21 @@ void catalyst::driver::registerLLVMTranslations(DialectRegistry &registry) {
     registerBuiltinDialectTranslation(registry);
 }
 
+void catalyst::driver::prepareForWindowsDLL(llvm::Module &module) {
+    for (llvm::GlobalValue &value : module.global_values()) {
+        if (value.isDeclaration()) {
+            continue;
+        }
+        if (auto *function = llvm::dyn_cast<llvm::Function>(&value)) {
+            function->setUWTableKind(llvm::UWTableKind::Async);
+        }
+        // Export what an ELF shared library exports: definitions that are neither local nor hidden.
+        if (!value.hasLocalLinkage() && !value.hasHiddenVisibility()) {
+            value.setDLLStorageClass(llvm::GlobalValue::DLLExportStorageClass);
+        }
+    }
+}
+
 LogicalResult catalyst::driver::compileObjectFile(const CompilerOptions &options,
                                                   std::shared_ptr<llvm::Module> llvmModule,
                                                   llvm::TargetMachine *targetMachine,

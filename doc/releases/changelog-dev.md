@@ -1873,6 +1873,12 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* The compiler now builds with clang-cl on native Windows, and exports the symbols of compiled
+  programs from Windows DLLs. A new CI workflow builds it there, with LLVM, StableHLO and Enzyme,
+  and runs its lit and unit tests. On-demand Python decomposition rules are not supported on Windows
+  yet.
+  [(#3624)](https://github.com/PennyLaneAI/catalyst/pull/3624)
+
 * The core runtime, null.qubit and the callback registry now build with clang-cl on native
   Windows, and a new CI workflow runs the runtime's C++ tests there. The compiler and frontend do
   not build on Windows yet.
