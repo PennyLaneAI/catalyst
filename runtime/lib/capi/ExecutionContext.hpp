@@ -28,6 +28,7 @@
 #include "DataView.hpp"
 #include "Dlfcn.hpp"
 #include "Exception.hpp"
+#include "HostMemory.hpp"
 #include "QuantumDevice.hpp"
 
 namespace Catalyst::Runtime {
@@ -48,7 +49,7 @@ class MemoryManager // NOLINT(cppcoreguidelines-special-member-functions,
         // Lock the mutex to protect _impl free
         std::lock_guard<std::mutex> lock(mu);
         for (auto *allocation : _impl) {
-            free(allocation); // NOLINT(cppcoreguidelines-no-malloc, hicpp-no-malloc)
+            hostFree(allocation);
         }
     }
 
