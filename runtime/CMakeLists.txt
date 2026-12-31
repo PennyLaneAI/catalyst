@@ -34,6 +34,9 @@ if(WIN32)
     endif()
     # M_PI, and no deprecation warnings for fopen, getenv and the like.
     add_compile_definitions(_USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+    # The C API reports errors by throwing from extern "C" functions, which /EHsc assumes never
+    # throw.
+    string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
 set(CMAKE_VERBOSE_MAKEFILE ON)
