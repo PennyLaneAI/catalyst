@@ -24,11 +24,19 @@
 #include "Exception.hpp"
 #include "Types.h"
 
+// The runtime looks device symbols up by name, so a Windows DLL must export them.
+#ifdef _WIN32
+#define CATALYST_DEVICE_EXPORT __declspec(dllexport)
+#else
+#define CATALYST_DEVICE_EXPORT
+#endif
+
 // A helper template macro to generate the <IDENTIFIER>Factory function by
 // calling <CONSTRUCTOR>(kwargs). Check the Custom Devices guideline for details:
 // https://docs.pennylane.ai/projects/catalyst/en/stable/dev/custom_devices.html
 #define GENERATE_DEVICE_FACTORY(IDENTIFIER, CONSTRUCTOR)                                           \
-    extern "C" Catalyst::Runtime::QuantumDevice *IDENTIFIER##Factory(const char *kwargs) {         \
+    extern "C" CATALYST_DEVICE_EXPORT Catalyst::Runtime::QuantumDevice *IDENTIFIER##Factory(       \
+        const char *kwargs) {                                                                      \
         return new CONSTRUCTOR(std::string(kwargs));                                               \
     }
 
