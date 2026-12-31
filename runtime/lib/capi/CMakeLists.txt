@@ -15,8 +15,10 @@ target_include_directories(rt_capi
 
 target_link_libraries(rt_capi PRIVATE
     ${CMAKE_DL_LIBS}  # dlopen
-    pthread
 )
+if(NOT WIN32)
+    target_link_libraries(rt_capi PRIVATE pthread)
+endif()
 
 set_property(TARGET rt_capi PROPERTY POSITION_INDEPENDENT_CODE ON)
 

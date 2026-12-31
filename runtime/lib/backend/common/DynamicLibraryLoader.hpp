@@ -14,9 +14,9 @@
 
 #pragma once
 
-#include <dlfcn.h>
 #include <string_view>
 
+#include "Dlfcn.hpp"
 #include "Exception.hpp"
 
 /**

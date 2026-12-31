@@ -19,6 +19,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <numeric> // iota
 #include <optional>
 #include <random>
 #include <string>

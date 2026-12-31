@@ -27,8 +27,19 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <sys/time.h>
 #include <utility> // std::forward
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/time.h>
+#endif
 
 namespace catalyst::utils {
 
@@ -62,10 +73,27 @@ template <IsRatio Duration = std::milli> class CPUTimeInstance {
      * @return int64_t
      */
     double getTime() {
+#ifdef _WIN32
+        // Kernel plus user time of the process, in units of 100 ns.
+        FILETIME creation, exit, kernel, user;
+        if (GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) {
+            ULARGE_INTEGER k, u;
+            k.LowPart = kernel.dwLowDateTime;
+            k.HighPart = kernel.dwHighDateTime;
+            u.LowPart = user.dwLowDateTime;
+            u.HighPart = user.dwHighDateTime;
+            const ULONGLONG ticks = k.QuadPart + u.QuadPart;
+            t.tv_sec = static_cast<time_t>(ticks / 10'000'000);
+            t.tv_nsec = static_cast<long>(ticks % 10'000'000 * 100);
+            return static_cast<double>(t.tv_sec * Duration::den + t.tv_nsec);
+        }
+        return 0.0;
+#else
         if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) == 0) {
             return static_cast<double>(t.tv_sec * Duration::den + t.tv_nsec);
         }
         return 0.0;
+#endif
     }
 
   private:

@@ -33,6 +33,8 @@ inline auto get_dylib_ext() -> std::string {
     return ".so";
 #elif defined(__APPLE__)
     return ".dylib";
+#elif defined(_WIN32)
+    return ".dll";
 #endif
 }
 

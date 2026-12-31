@@ -16,7 +16,7 @@
 #include "catch2/matchers/catch_matchers_floating_point.hpp"
 #include "catch2/matchers/catch_matchers_string.hpp"
 
-#include "Rings.cpp"
+#include "Rings.hpp"
 
 using namespace Catch::Matchers;
 using namespace RSDecomp::Rings;

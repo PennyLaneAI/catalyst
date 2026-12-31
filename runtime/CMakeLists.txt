@@ -22,6 +22,23 @@ if(ENABLE_TRANSPORT_FPGA AND NOT ENABLE_TRANSPORT)
         "ENABLE_TRANSPORT_FPGA requires ENABLE_TRANSPORT=ON.")
 endif()
 
+if(WIN32)
+    # Keep the library names the frontend and device TOML files use (librt_capi.dll, ...).
+    set(CMAKE_SHARED_LIBRARY_PREFIX "lib")
+    # Export every symbol, as default visibility does on Linux and macOS.
+    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    # Windows has no RPATH: executables find their DLLs in their own directory.
+    if(CMAKE_LIBRARY_OUTPUT_DIRECTORY)
+        set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
+        set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
+    endif()
+    # M_PI, and no deprecation warnings for fopen, getenv and the like.
+    add_compile_definitions(_USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+    # The C API reports errors by throwing from extern "C" functions, which /EHsc assumes never
+    # throw.
+    string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
 set(CMAKE_VERBOSE_MAKEFILE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -73,7 +90,12 @@ endif()
 
 if(RUNTIME_ENABLE_WARNINGS)
     set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
-    add_compile_options(-Wall)
+    if(MSVC)
+        # clang-cl reads -Wall as -Weverything; /W3 is clang's -Wall.
+        add_compile_options(/W3)
+    else()
+        add_compile_options(-Wall)
+    endif()
 endif()
 
 ######################

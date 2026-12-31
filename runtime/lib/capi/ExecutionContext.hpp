@@ -16,7 +16,6 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <dlfcn.h>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -27,7 +26,9 @@
 #include <unordered_set>
 
 #include "DataView.hpp"
+#include "Dlfcn.hpp"
 #include "Exception.hpp"
+#include "HostMemory.hpp"
 #include "QuantumDevice.hpp"
 
 namespace Catalyst::Runtime {
@@ -48,7 +49,7 @@ class MemoryManager // NOLINT(cppcoreguidelines-special-member-functions,
         // Lock the mutex to protect _impl free
         std::lock_guard<std::mutex> lock(mu);
         for (auto *allocation : _impl) {
-            free(allocation); // NOLINT(cppcoreguidelines-no-malloc, hicpp-no-malloc)
+            hostFree(allocation);
         }
     }
 
@@ -73,10 +74,28 @@ class SharedLibraryManager final {
   private:
     void *_handler{nullptr};
 
+#ifdef _WIN32
+    // Runtime paths are UTF-8, but std::filesystem uses the ANSI code page for std::string on
+    // Windows.
+    static std::filesystem::path toPath(const std::string &utf8) {
+        return std::u8string(utf8.begin(), utf8.end());
+    }
+    static std::string toString(const std::filesystem::path &path) {
+        const std::u8string utf8 = path.u8string();
+        return std::string(utf8.begin(), utf8.end());
+    }
+#else
+    static std::filesystem::path toPath(const std::string &path) { return path; }
+    static std::string toString(const std::filesystem::path &path) { return path.string(); }
+#endif
+
   public:
     SharedLibraryManager() = delete;
     explicit SharedLibraryManager(const std::string &filename) {
-#ifdef __APPLE__
+#if defined(_WIN32)
+        auto rtld_flags = RTLD_LAZY | RTLD_NODELETE;
+        constexpr const char *dl_ext = ".dll";
+#elif defined(__APPLE__)
         auto rtld_flags = RTLD_LAZY;
         constexpr const char *dl_ext = ".dylib";
 #else
@@ -99,20 +118,20 @@ class SharedLibraryManager final {
             primary_dlerror ? primary_dlerror : "unknown dlopen error";
         const std::string err = "dlopen failed to load " + filename + ": " + primary_error;
 
-        std::filesystem::path path(filename);
+        std::filesystem::path path = toPath(filename);
         std::error_code ec;
         RT_FAIL_IF(path.has_parent_path() && std::filesystem::exists(path, ec), err.c_str());
 
         // Normalize to the platform-native extension.
-        auto name = path.filename().string();
+        auto name = toString(path.filename());
         if (!name.ends_with(dl_ext)) {
             auto dot = name.find_last_of('.');
             if (dot != std::string::npos) {
                 name.resize(dot);
             }
             name += dl_ext;
-            path = path.has_parent_path() ? path.parent_path() / name : std::filesystem::path(name);
-            _handler = dlopen(path.c_str(), rtld_flags);
+            path = path.has_parent_path() ? path.parent_path() / toPath(name) : toPath(name);
+            _handler = dlopen(toString(path).c_str(), rtld_flags);
         }
 
         // Retry with basename via the loader search path.
@@ -205,6 +224,8 @@ class RTDevice {
         rtd_lib = "librtd_" + name + ".so";
 #elif defined(__APPLE__)
         rtd_lib = "librtd_" + name + ".dylib";
+#elif defined(_WIN32)
+        rtd_lib = "librtd_" + name + ".dll";
 #endif
     }
 
