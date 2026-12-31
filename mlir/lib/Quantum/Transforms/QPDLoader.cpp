@@ -15,8 +15,11 @@
 #include "Quantum/Transforms/QPDLoader.h"
 
 #include <atomic>
-#include <dlfcn.h>
 #include <string>
+
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/DebugLog.h"
@@ -31,6 +34,7 @@ namespace catalyst::quantum {
 // TODO: genericize this
 PythonRuleLoweringFn pythonRuleLowering = nullptr;
 
+#ifndef _WIN32
 namespace {
 
 // Cache the resolution attempt so
@@ -169,8 +173,16 @@ PythonRuleLoweringFn loadAndResolve(std::string libQPDPath, std::string libpytho
 }
 
 } // namespace
+#endif
 
 bool loadQPD(std::string libQPDPath, std::string libpythonPath) {
+#ifdef _WIN32
+    // The plugin resolves MLIR symbols from the process that loads it, which a Windows DLL cannot
+    // do.
+    llvm::errs()
+        << "[QPD-loader] On-demand decomposition rules are not supported on Windows yet.\n";
+    return false;
+#else
     if (pythonRuleLowering) {
         return true;
     }
@@ -184,6 +196,7 @@ bool loadQPD(std::string libQPDPath, std::string libpythonPath) {
     pythonRuleLowering = loadAndResolve(libQPDPath, libpythonPath);
 
     return pythonRuleLowering != nullptr;
+#endif
 }
 
 } // namespace catalyst::quantum

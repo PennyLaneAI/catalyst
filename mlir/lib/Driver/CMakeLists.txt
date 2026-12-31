@@ -89,8 +89,11 @@ set(LIBS
 ###################################
 ## Quantum Python Decompositions ##
 ###################################
-add_subdirectory(../Quantum/Transforms/QuantumPythonDecompositions
-    ${CMAKE_BINARY_DIR}/QuantumPythonDecompositionsBuild)
+# The plugin resolves MLIR symbols from the process that loads it, which a Windows DLL cannot do.
+if(NOT WIN32)
+    add_subdirectory(../Quantum/Transforms/QuantumPythonDecompositions
+        ${CMAKE_BINARY_DIR}/QuantumPythonDecompositionsBuild)
+endif()
 
 add_mlir_library(CatalystCompilerDriver
     Main.cpp
@@ -106,7 +109,9 @@ add_mlir_library(CatalystCompilerDriver
     MLIRSupport
 )
 
-add_dependencies(CatalystCompilerDriver QuantumPythonDecompositions)
+if(NOT WIN32)
+    add_dependencies(CatalystCompilerDriver QuantumPythonDecompositions)
+endif()
 
 #########################################################
 ## importable module with default pipeline definitions ##
