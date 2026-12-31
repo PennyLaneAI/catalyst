@@ -182,6 +182,8 @@ jobs:
           path: enzyme-build
           key: windows-clang-cl-enzyme-${{ needs.constants.outputs.enzyme_version }}-${{ hashFiles('mlir/patches/enzyme-*.patch') }}-${{ steps.llvm-cache.outputs.cache-primary-key }}
 
+      # LLVM is built without plugin support on Windows, so Enzyme drops its plugins and then refuses
+      # to configure unless its shared library is enabled. Only the static library is built.
       - name: Build Enzyme
         if: steps.enzyme-cache.outputs.cache-hit != 'true'
         run: |
@@ -191,6 +193,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang-cl `
             -DLLVM_DIR="${{ github.workspace }}/llvm-build/lib/cmake/llvm" `
             -DENZYME_STATIC_LIB=ON `
+            -DENZYME_EXTERNAL_SHARED_LIB=ON `
             -DCMAKE_POLICY_DEFAULT_CMP0116=NEW
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build enzyme-build --target EnzymeStatic-22
