@@ -16,9 +16,10 @@
 #include "nanobind/stl/string.h"
 
 #include <cstdint>
-#include <dlfcn.h>
 #include <string>
 #include <unordered_map>
+
+#include "Dlfcn.hpp"
 
 namespace nb = nanobind;
 
