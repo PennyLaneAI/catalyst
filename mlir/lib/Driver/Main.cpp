@@ -220,6 +220,9 @@ llvm::LogicalResult QuantumDriverMain(const CompilerOptions &options, CompilerOu
         targetMachine->setOptLevel(llvm::CodeGenOptLevel::None);
         llvmModule->setDataLayout(targetMachine->createDataLayout());
         llvmModule->setTargetTriple(targetTriple);
+        if (targetTriple.isOSWindows()) {
+            catalyst::driver::prepareForWindowsDLL(*llvmModule);
+        }
     }
 
     if (runLLVMOpt) {
