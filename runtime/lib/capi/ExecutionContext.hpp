@@ -91,7 +91,10 @@ class SharedLibraryManager final {
   public:
     SharedLibraryManager() = delete;
     explicit SharedLibraryManager(const std::string &filename) {
-#ifdef __APPLE__
+#if defined(_WIN32)
+        auto rtld_flags = RTLD_LAZY | RTLD_NODELETE;
+        constexpr const char *dl_ext = ".dll";
+#elif defined(__APPLE__)
         auto rtld_flags = RTLD_LAZY;
         constexpr const char *dl_ext = ".dylib";
 #else
@@ -220,6 +223,8 @@ class RTDevice {
         rtd_lib = "librtd_" + name + ".so";
 #elif defined(__APPLE__)
         rtd_lib = "librtd_" + name + ".dylib";
+#elif defined(_WIN32)
+        rtd_lib = "librtd_" + name + ".dll";
 #endif
     }
 

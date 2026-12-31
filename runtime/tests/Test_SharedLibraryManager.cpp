@@ -23,7 +23,10 @@
 using namespace Catalyst::Runtime;
 using Catch::Matchers::ContainsSubstring;
 
-#ifdef __APPLE__
+#if defined(_WIN32)
+constexpr const char *kPlatformExt = ".dll";
+constexpr const char *kWrongExt = ".so";
+#elif defined(__APPLE__)
 constexpr const char *kPlatformExt = ".dylib";
 constexpr const char *kWrongExt = ".so";
 #else
