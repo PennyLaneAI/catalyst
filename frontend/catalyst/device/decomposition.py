@@ -24,8 +24,8 @@ from typing import Union
 
 import jax
 import pennylane2 as qp
-from pennylane2 import transform
 from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.transforms import Transform
 from pennylane2.devices.capabilities import DeviceCapabilities
 from pennylane2.devices.preprocess import decompose
 from pennylane2.logging import debug_logger
@@ -39,7 +39,6 @@ from pennylane2.measurements import (
 )
 from pennylane2.transforms.decompose import _resolve_gate_set
 
-from catalyst.api_extensions import HybridCtrl
 from catalyst.device.op_support import (
     is_active,
     is_controllable,
@@ -112,7 +111,7 @@ def catalyst_decomposer(op, capabilities: DeviceCapabilities, grad_method: Union
     return op.decomposition()
 
 
-@transform
+@Transform
 @debug_logger
 def catalyst_decompose(
     tape: QuantumScript,
@@ -233,43 +232,6 @@ def _decompose_nested_tapes(op, capabilities: DeviceCapabilities, **decompose_kw
     return new_op
 
 
-@transform
-@debug_logger
-def decompose_ops_to_unitary(tape, convert_to_matrix_ops):
-    r"""Quantum transform that decomposes operations to unitary given a list of operations name.
-
-    Args:
-        tape (QNode or QuantumScript or Callable): A quantum circuit.
-        convert_to_matrix_ops (list[str]): The list of operation names to be converted to unitary.
-
-    Returns:
-        qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
-    """
-    new_operations = []
-
-    for op in tape.operations:
-        if op.name in convert_to_matrix_ops or isinstance(op, HybridCtrl):
-            try:
-                mat = op.matrix()
-            except Exception as e:
-                raise CompileError(
-                    f"Operation {op} could not be decomposed, it might be unsupported."
-                ) from e
-            op = qp.QubitUnitary(mat, wires=op.wires)
-        new_operations.append(op)
-
-    new_tape = type(tape)(new_operations, tape.measurements, shots=tape.shots)
-
-    def null_postprocessing(results):
-        """A postprocesing function returned by a transform that only converts the batch of results
-        into a result for a single ``QuantumScript``.
-        """
-        return results[0]
-
-    return [new_tape], null_postprocessing
-
-
 def catalyst_acceptance(
     op: LegacyOperator, capabilities: DeviceCapabilities, grad_method: Union[str, None]
 ) -> Union[str, None]:
@@ -297,7 +259,7 @@ def catalyst_acceptance(
     return None
 
 
-@transform
+@Transform
 @debug_logger
 def measurements_from_counts(tape, device_wires):
     r"""Replace all measurements from a tape with a single count measurement, it adds postprocessing
@@ -310,7 +272,7 @@ def measurements_from_counts(tape, device_wires):
 
     Returns:
         qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
+        transformed circuit as described in :class:`~.core.Transform`.
 
     .. note::
 
@@ -370,7 +332,7 @@ def measurements_from_counts(tape, device_wires):
     return [new_tape], postprocessing_counts
 
 
-@transform
+@Transform
 @debug_logger
 def measurements_from_samples(tape, device_wires):
     r"""Replace all measurements from a tape with sample measurements, and adds postprocessing
@@ -381,7 +343,7 @@ def measurements_from_samples(tape, device_wires):
 
     Returns:
         qnode (QNode) or quantum function (Callable) or tuple[List[QuantumScript], function]: The
-        transformed circuit as described in :func:`qp.transform <pennylane2.transform>`.
+        transformed circuit as described in :class:`~.core.Transform`.
 
     .. note::
 

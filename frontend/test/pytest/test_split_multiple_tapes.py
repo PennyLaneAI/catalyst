@@ -47,7 +47,7 @@ def test_split_multiple_tapes():
 
         return [tape1, tape2], post_processing_fn
 
-    dispatched_transform = qp.transform(my_quantum_transform)
+    dispatched_transform = qp.core.Transform(my_quantum_transform)
 
     @dispatched_transform
     @qp.qnode(dev)

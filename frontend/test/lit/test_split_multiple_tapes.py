@@ -50,7 +50,7 @@ def test_multiple_tape_transforms():
 
         return [tape1, tape2], post_processing_fn
 
-    dispatched_transform = qp.transform(my_quantum_transform)
+    dispatched_transform = qp.core.Transform(my_quantum_transform)
 
     @qjit(capture=False)
     @dispatched_transform
