@@ -1873,6 +1873,11 @@
 
 <h3>Internal changes ⚙️</h3>
 
+* The core runtime, null.qubit and the callback registry now build with clang-cl on native
+  Windows, and a new CI workflow runs the runtime's C++ tests there. The compiler and frontend do
+  not build on Windows yet.
+  [(#3623)](https://github.com/PennyLaneAI/catalyst/pull/3623)
+
 * Updates `catalyst.decomposition` internals to no longer use concrete dummy values and
   cuts out some unnecessary processing.
   [(#3612)](https://github.com/PennyLaneAI/catalyst/pull/3612)
