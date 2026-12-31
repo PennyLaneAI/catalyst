@@ -22,7 +22,10 @@ endif()
 
 if(CATALYST_ENABLE_WARNINGS)
     set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
-    add_compile_options(-Wall)
+    # clang-cl reads -Wall as -Weverything. HandleLLVMOptions sets LLVM's warning flags (/W4) there.
+    if(NOT MSVC)
+        add_compile_options(-Wall)
+    endif()
 endif()
 
 #########################
