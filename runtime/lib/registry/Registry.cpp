@@ -57,7 +57,7 @@ class LibraryManager {
         }
     }
 
-    void operator()(long elementSize, UnrankedMemrefType *src, UnrankedMemrefType *dst) {
+    void operator()(int64_t elementSize, UnrankedMemrefType *src, UnrankedMemrefType *dst) {
         void *f_ptr = dlsym(this->_handle, "memrefCopy");
         if (!f_ptr) {
             throw nb::value_error(dlerror());
@@ -69,17 +69,18 @@ class LibraryManager {
     }
 };
 
-inline const char *ext() {
+// MLIR names its libraries libNAME.so and libNAME.dylib, but NAME.dll on Windows.
+std::string library_name(const std::string &name) {
 #ifdef __APPLE__
-    return ".dylib";
+    return "lib" + name + ".dylib";
 #elif __linux__
-    return ".so";
+    return "lib" + name + ".so";
+#elif defined(_WIN32)
+    return name + ".dll";
 #else
-#error "Only apple and linux are currently supported";
+#error "Only apple, linux and windows are currently supported";
 #endif
 }
-
-std::string library_name(std::string name) { return name + ext(); }
 
 void convertResult(nb::handle tuple) {
     nb::object unrankedMemrefPtrSizeTuple = tuple.attr("__getitem__")(0);
@@ -88,18 +89,19 @@ void convertResult(nb::handle tuple) {
     nb::object element_size = unrankedMemrefPtrSizeTuple.attr("__getitem__")(1);
     nb::object unranked_memref_ptr_int = unranked_memref.attr("value");
 
-    void *unranked_memref_ptr = reinterpret_cast<void *>(nb::cast<long>(unranked_memref_ptr_int));
-    long e_size = nb::cast<long>(element_size);
+    // long is 32-bit on Windows.
+    void *unranked_memref_ptr =
+        reinterpret_cast<void *>(nb::cast<intptr_t>(unranked_memref_ptr_int));
+    int64_t e_size = nb::cast<int64_t>(element_size);
 
     nb::object dest = tuple.attr("__getitem__")(1);
 
-    long destAsLong = nb::cast<long>(dest);
-    void *destAsPtr = (void *)(destAsLong);
+    void *destAsPtr = reinterpret_cast<void *>(nb::cast<intptr_t>(dest));
 
     UnrankedMemrefType *src = (UnrankedMemrefType *)unranked_memref_ptr;
     UnrankedMemrefType destMemref = {src->rank, destAsPtr};
 
-    std::string libpath = libmlirpath + library_name("/libmlir_c_runner_utils");
+    std::string libpath = libmlirpath + "/" + library_name("mlir_c_runner_utils");
     LibraryManager memrefCopy(libpath);
     memrefCopy(e_size, src, &destMemref);
 }
@@ -112,9 +114,14 @@ void convertResults(nb::list results, nb::list allocated) {
     }
 }
 
+#ifdef _WIN32
+#define REGISTRY_EXPORT __declspec(dllexport)
+#else
+#define REGISTRY_EXPORT [[gnu::visibility("default")]]
+#endif
+
 extern "C" {
-[[gnu::visibility("default")]] void callbackCall(int64_t identifier, int64_t count, int64_t retc,
-                                                 va_list args) {
+REGISTRY_EXPORT void callbackCall(int64_t identifier, int64_t count, int64_t retc, va_list args) {
     nb::gil_scoped_acquire lock;
     auto it = references->find(identifier);
     if (it == references->end()) {
