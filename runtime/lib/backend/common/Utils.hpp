@@ -327,7 +327,7 @@ simulateDraw(const std::vector<double> &probs, std::optional<int32_t> postselect
     float draw;
     if (gen != nullptr) {
         draw = dis(*gen);
-        (*gen)();
+        gen->discard(1);
     } else {
         std::random_device rd;
         std::mt19937 gen_no_seed(rd());
