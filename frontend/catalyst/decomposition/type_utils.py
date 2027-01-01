@@ -15,7 +15,7 @@
 """Type handling utilities for decomposition rule lowering."""
 
 import re
-from typing import NewType, TypedDict
+from typing import NewType
 
 import numpy as np
 from jax._src.interpreters.mlir import dtype_to_ir_type
@@ -26,22 +26,6 @@ from catalyst.jax_extras.lowering import mlir_build_context
 
 # Distinguish graph IDs from names for static checking; this does not validate the string.
 SerializedGraphOpID = NewType("SerializedGraphOpID", str)
-
-
-class _RuleBuilderArgs(TypedDict):
-    """Shared builder arguments.
-
-    Typed keys keep operator names and serialized IDs distinct when unpacking ``**common`` in `build_decomp_rule_variants`.
-    """
-
-    op_name: str
-    op_id: SerializedGraphOpID
-    dynamic_shape: dict
-    wire_lens: dict
-    static_data: dict
-    extra_data: dict
-    is_custom_op: bool
-    op_cls: type | None
 
 
 _MLIR_DTYPES_TO_PY_DTYPES = {

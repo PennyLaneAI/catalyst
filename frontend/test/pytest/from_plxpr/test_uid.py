@@ -21,7 +21,7 @@ from pennylane2.pytrees import flatten
 from pennylane2.typing import AbstractArray, AbstractWires, Wire
 from pennylane2.wires import AbstractQubit, Wires
 
-from catalyst.decomposition.graph_op_id import GraphOpID
+from catalyst.decomposition.op_specialization import OpSpecialization
 from catalyst.from_plxpr.uid import _serialize_static, generate_uid
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -129,15 +129,17 @@ class TestGenerateUID:
 
         assert uid == lowering_uid
 
-    def test_graph_op_id_with_nested_controls(self):
-        """Abstract and concrete nested controls share an ID without rebuilding operators."""
+    def test_specialization_with_nested_controls(self):
+        """Abstract and concrete nested controls share a specialization, without rebuilding ops."""
         abstract_op = HybridOp(qp.ctrl(qp.RX(AbstractArray((), float), Wire[1]), Wire[1]))
         concrete_inner = qp.ctrl(qp.RX(AbstractArray((), float), 7), 3)
         concrete_op = HybridOp(concrete_inner)
         original_wires = concrete_inner.wires
         original_arguments = concrete_inner.arguments.copy()
 
-        assert GraphOpID(abstract_op).getGraphOpId() == GraphOpID(concrete_op).getGraphOpId()
+        assert OpSpecialization.from_operator(abstract_op) == OpSpecialization.from_operator(
+            concrete_op
+        )
         assert concrete_op.op is concrete_inner
         assert concrete_inner.wires == original_wires
         assert all(
@@ -163,7 +165,7 @@ class TestGenerateUID:
             )
             return qp.state()
 
-        assert f"UID({GraphOpID(abstract_op).uid})" in circuit.mlir
+        assert f"UID({OpSpecialization.from_operator(abstract_op).uid})" in circuit.mlir
 
     def test_same_static_args_same_uid(self):
         """Test that operators with the same static arguments have the same UID."""
@@ -352,11 +354,13 @@ class TestGenerateUID:
                 "2C(Adjoint(StaticOp)){}{wires:1}{}": qp.ctrl(qp.adjoint(base), control=[1, 2]),
             }
 
-        graph_op_ids = {name: GraphOpID(op) for name, op in variants.items()}
-        base_uid = graph_op_ids["StaticOp{}{wires:1}{}"].uid
+        specializations = {
+            name: OpSpecialization.from_operator(op) for name, op in variants.items()
+        }
+        base_uid = specializations["StaticOp{}{wires:1}{}"].uid
 
-        for name, graph_op_id in graph_op_ids.items():
-            assert graph_op_id.uid == base_uid
-            assert graph_op_id.getGraphOpId() == f"{name}[{base_uid}]"
+        for name, specialization in specializations.items():
+            assert specialization.uid == base_uid
+            assert specialization.serialize() == f"{name}[{base_uid}]"
             # The modifiers peel away to leave one shared base identity.
-            assert graph_op_id.getBaseGraphOpId() == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"
+            assert specialization.base.serialize() == f"StaticOp{{}}{{wires:1}}{{}}[{base_uid}]"

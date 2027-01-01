@@ -21,8 +21,12 @@ import pennylane2 as qp
 from jax.extend.core import ClosedJaxpr
 from pennylane2.core.operator import abstractify
 
-from catalyst.decomposition.graph_op_id import GraphOpID
 from catalyst.decomposition.modifier_state import ModifierState
+from catalyst.decomposition.op_specialization import (
+    OpSpecialization,
+    parse_is_custom_op,
+    parse_wire_lens,
+)
 from catalyst.decomposition.type_utils import SerializedGraphOpID
 
 Operator = getattr(qp.core, "Operator2", None) or qp.core.Operator
@@ -35,9 +39,9 @@ class RuleIdentity:
     """Dataclass with information needed to distinguish unique decomposition rules.
 
     Attributes:
-        target_gate: The GraphOpID of the gate this decomposition rule applies to
+        target_gate: The graph op id of the gate this decomposition rule applies to
         frontend_name: the name used to identify this decomposition rule in the frontend
-        resources: sorted pairs of GraphOpIDs and integer resource counts for the rule.
+        resources: sorted pairs of graph op ids and integer resource counts for the rule.
     """
 
     target_gate: SerializedGraphOpID
@@ -50,14 +54,33 @@ class RuleIdentity:
             sorted(self.resources)
         ), "RuleIdentity resources must be sorted for correctness."
 
+    @classmethod
+    def of(
+        cls,
+        target_gate: OpSpecialization,
+        frontend_name: str,
+        resources: dict[OpSpecialization, int],
+    ) -> "RuleIdentity":
+        """Identify a rule by the graph op ids of its target and resources."""
+        return cls(
+            target_gate.serialize(),
+            frontend_name,
+            tuple(
+                sorted(
+                    (specialization.serialize(), count)
+                    for specialization, count in resources.items()
+                )
+            ),
+        )
+
 
 @dataclass(frozen=True)
 class OpDecompRequest:
     """Dataclass with information needed to discover decomposition rules for one operator (variant).
 
     Attributes:
-        base_id: Canonical GraphOpID of the unmodified base operator. Used as the traversal key and
-            as the starting point for adjoint/control target IDs. Intentionally excludes modifiers.
+        base: Specialization of the unmodified base operator. Used as the traversal key and as the
+            starting point for adjoint/control targets. Intentionally excludes modifiers.
         op_name: Frontend operator name used to query PennyLane's decomposition registry.
         op_cls: Concrete Operator class used for registry lookup and to rebuild the base for
             registered symbolic rules.
@@ -74,7 +97,7 @@ class OpDecompRequest:
             adjoint and control transform regions around it.
     """
 
-    base_id: SerializedGraphOpID
+    base: OpSpecialization
     op_name: str
     op_cls: type | None
     dynamic_shape: dict
@@ -102,25 +125,25 @@ class OpDecompRequest:
         with qp.capture.pause():
             op = abstractify(op)
 
-        graph_op_id = GraphOpID(op)
-        base = graph_op_id.op
+        base, modifiers = ModifierState.peel_modifiers(op)
+        specialization = OpSpecialization.from_operator(base)
         static_data = {
             name: getattr(base, name) for name in (*base.compilable_argnames, *base.static_argnames)
         }
         return cls(
-            base_id=graph_op_id.getBaseGraphOpId(),
-            op_name=graph_op_id.get_operator_name(),
+            base=specialization,
+            op_name=specialization.name,
             op_cls=type(base),
             dynamic_shape={
-                name: types
-                for name, types in graph_op_id.dynamic_shape.items()
+                name: list(types)
+                for name, types in specialization.params
                 if name not in base.hybrid_argnames
             },
-            wire_lens=dict(graph_op_id.wire_lens),
+            wire_lens=parse_wire_lens(base),
             static_data=static_data,
             extra_data=base.hybrid_args,
-            is_custom_op=graph_op_id.is_custom_op,
-            modifier_state=modifier_context.compose(graph_op_id.modifiers),
+            is_custom_op=parse_is_custom_op(base),
+            modifier_state=modifier_context.compose(modifiers),
         )
 
 
@@ -135,23 +158,22 @@ class TracedRule:
         prepared_rule_fn: Adapted rule callable retained for naming and lowering the function.
         closed_jaxpr: Converted Catalyst JAXPR containing the rule body, or an empty JAXPR
             retaining only its signature when body compilation is skipped.
-        target_gate: Full GraphOpID of the operation decomposed by the rule.
-        resources: GraphOpID-to-multiplicity mapping produced by the rule.
+        target_gate: Specialization of the operation decomposed by the rule, with its modifiers.
+        resources: Specializations of the operations produced by the rule, with their
+            multiplicities.
         frontend_name: PennyLane rule name used for fixed and alternative rule selection.
     """
 
     prepared_rule_fn: Callable[..., None]
     closed_jaxpr: ClosedJaxpr
-    target_gate: SerializedGraphOpID
-    resources: dict[SerializedGraphOpID, int]
+    target_gate: OpSpecialization
+    resources: dict[OpSpecialization, int]
     frontend_name: str
 
     @property
     def identifier(self) -> RuleIdentity:
         """Rule identifier for deduplication."""
-        return RuleIdentity(
-            self.target_gate, self.frontend_name, tuple(sorted(self.resources.items()))
-        )
+        return RuleIdentity.of(self.target_gate, self.frontend_name, self.resources)
 
 
 @dataclass
@@ -159,12 +181,12 @@ class DecompositionScope:
     """A context to collect decomposition requests and the resulting traced rules.
 
     Attributes:
-        roots: Map of (base) GraphOpID to a request object and observed modifier states.
+        roots: Map of base specializations to a request object and observed modifier states.
         definitions: Map of rule identifiers to traced rules, in first-seen order.
         estimate_decomps: Whether to prepare rules for resource estimation without tracing bodies.
     """
 
-    roots: dict[SerializedGraphOpID, tuple[OpDecompRequest, set[ModifierState]]] = field(
+    roots: dict[OpSpecialization, tuple[OpDecompRequest, set[ModifierState]]] = field(
         default_factory=dict
     )
     definitions: dict[RuleIdentity, TracedRule] = field(default_factory=dict)
@@ -172,9 +194,9 @@ class DecompositionScope:
 
     def record_root(self, request: OpDecompRequest) -> None:
         """Record root nodes for later decomp rule capture, which are explored recursively."""
-        previous = self.roots.get(request.base_id)
+        previous = self.roots.get(request.base)
         if previous is None:
-            self.roots[request.base_id] = (request, {request.modifier_state})
+            self.roots[request.base] = (request, {request.modifier_state})
         else:
             previous[1].add(request.modifier_state)
 

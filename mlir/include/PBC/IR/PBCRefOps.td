@@ -15,7 +15,7 @@
 include "QRef/IR/QRefTypes.td"
 
 def RefPPRotationOp : PBC_Op<"ref.ppr", [AttrSizedOperandSegments,
-    DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName"]>]> {
+    DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName", "getResourceStaticData"]>]> {
     let summary = "Pauli Product Rotation on qubit references.";
 
     let description = [{
@@ -43,7 +43,7 @@ def RefPPRotationOp : PBC_Op<"ref.ppr", [AttrSizedOperandSegments,
 }
 
 def RefPPMeasurementOp : PBC_Op<"ref.ppm",
-    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName"]>]> {
+    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName", "getResourceStaticData"]>]> {
     let summary = "Pauli Product Measurement on qubit references.";
 
     let description = [{
@@ -72,7 +72,7 @@ def RefPPMeasurementOp : PBC_Op<"ref.ppm",
 }
 
 def RefSelectPPMeasurementOp : PBC_Op<"ref.select.ppm",
-    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName"]>]> {
+    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName", "getResourceStaticData"]>]> {
     let summary = "Multiplexed Pauli product measurement on qubit references.";
 
     let description = [{
@@ -104,7 +104,7 @@ def RefSelectPPMeasurementOp : PBC_Op<"ref.select.ppm",
 }
 
 def RefFabricateOp : PBC_Op<"ref.fabricate",
-    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName"]>, DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
+    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName", "getResourceStaticData"]>, DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
     let summary = "Fabricate auxiliary qubit references from qubit factories.";
 
     let description = [{
@@ -127,7 +127,7 @@ def RefFabricateOp : PBC_Op<"ref.fabricate",
 }
 
 def RefPrepareStateOp : PBC_Op<"ref.prepare",
-    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName"]>, DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
+    [DeclareOpInterfaceMethods<ResourceQuantumOpInterface, ["getResourceDetailedName", "getResourceStaticData"]>, DeclareOpInterfaceMethods<ResourceAllocQubitOpInterface>]> {
     let summary = "Prepare auxiliary qubit references in a given state.";
 
     let description = [{

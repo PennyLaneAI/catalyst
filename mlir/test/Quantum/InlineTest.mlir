@@ -73,7 +73,7 @@ func.func @test_target_gate_attribute(%q: !quantum.bit) -> !quantum.bit {
     return %out : !quantum.bit
 }
 
-func.func private @helper(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = "PauliX"} {
+func.func private @helper(%q: !quantum.bit) -> !quantum.bit attributes {target_gate = #quantum.op_specialization<"PauliX", wires = [wires: 1]>} {
     %out = quantum.custom "PauliX"() %q : !quantum.bit
     return %out : !quantum.bit
 }

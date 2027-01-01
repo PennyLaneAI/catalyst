@@ -49,6 +49,11 @@ def QuantumDialect : Dialect {
     let useDefaultTypePrinterParser = 1;
     let useDefaultAttributePrinterParser = 1;
     let hasOperationAttrVerify = 1;
+
+    let extraClassDeclaration = [{
+        /// Register the dialect's attributes, from the translation unit that defines them.
+        void registerAttributes();
+    }];
 }
 
 //===----------------------------------------------------------------------===//

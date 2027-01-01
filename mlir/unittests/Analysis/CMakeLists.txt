@@ -10,6 +10,7 @@ target_link_libraries(CatalystAnalysisTests PRIVATE
     MLIRIR
     MLIRParser
     MLIRPass
+    MLIRPBC
     MLIRQuantum
     MLIRSCFDialect
 )

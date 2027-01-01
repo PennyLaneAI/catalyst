@@ -28,7 +28,7 @@ func.func @static_qreg() attributes {quantum.node} {
   return
 }
 
-func.func private @x_rule(%reg: !qref.reg<?>, %wire: i64) attributes {target_gate = "PauliX"} {
+func.func private @x_rule(%reg: !qref.reg<?>, %wire: i64) attributes {target_gate = #quantum.op_specialization<"PauliX", wires = [wires: 1]>} {
   %q = qref.get %reg[%wire] : !qref.reg<?>, i64 -> !qref.bit
   qref.custom "PauliZ"() %q : !qref.bit
   return
