@@ -14,14 +14,20 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
+#include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/OwningOpRef.h"
+#include "mlir/Pass/Pass.h"
 #include "mlir/Support/LLVM.h"
 
 #include "Quantum/IR/QuantumAttrDefs.h"
@@ -64,10 +70,24 @@ prepareGraph(mlir::ModuleOp module, llvm::ArrayRef<OpSpecializationAttr> special
 /// "2C(RX){0:[f64]}{wires:1}{}".
 llvm::StringRef getGraphOpName(llvm::StringRef id);
 
+/// The graph node of an operator specialization: the serialized specialization, and the modified
+/// name without the number of controls, e.g. `C(Adjoint(RX))`.
+DecompGraph::Core::OperatorNode getOperatorNode(OpSpecializationAttr specialization);
+
+using RuleOperations = llvm::SmallVector<std::pair<OpSpecializationAttr, int64_t>>;
+
+/// The operators a rule produces with their counts: the `operations` entry of its resources, a
+/// list of `[specialization, count]` pairs.
+mlir::FailureOr<RuleOperations> getRuleOperations(mlir::DictionaryAttr resources);
+
 /// Import selected library rules and their transitive function dependencies.
 mlir::LogicalResult materializeSelectedLibraryRules(mlir::ModuleOp module,
                                                     mlir::ModuleOp ruleLibrary,
                                                     const llvm::StringSet<> &selectedRules);
+
+/// The options of `pass` if it is a `graph-decomposition` pass, or std::nullopt otherwise. They
+/// refer to the options of `pass`, so they must not outlive it.
+std::optional<PrepOptions> getGraphDecompositionOptions(const mlir::Pass &pass);
 
 } // namespace GraphPrep
 } // namespace quantum

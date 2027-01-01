@@ -65,6 +65,9 @@ using namespace mlir;
 using namespace catalyst::quantum;
 using namespace DecompGraph::Core;
 using namespace DecompGraph::Solver;
+using catalyst::quantum::GraphPrep::getOperatorNode;
+using catalyst::quantum::GraphPrep::getRuleOperations;
+using catalyst::quantum::GraphPrep::RuleOperations;
 
 namespace {
 
@@ -159,6 +162,10 @@ LogicalResult parseGateset(ArrayRef<std::string> targetGateSetOption,
     return success();
 }
 
+} // namespace
+
+namespace catalyst::quantum::GraphPrep {
+
 /// The graph node of an operator specialization: the serialized specialization, and the modified
 /// name without the number of controls, e.g. `C(Adjoint(RX))`.
 OperatorNode getOperatorNode(OpSpecializationAttr specialization) {
@@ -167,8 +174,6 @@ OperatorNode getOperatorNode(OpSpecializationAttr specialization) {
     node.name = llvm::StringRef(specialization.getModifiedName()).drop_while(llvm::isDigit).str();
     return node;
 }
-
-using RuleOperations = llvm::SmallVector<std::pair<OpSpecializationAttr, int64_t>>;
 
 /// The operators a rule produces with their counts: the `operations` entry of its resources, a
 /// list of `[specialization, count]` pairs.
@@ -192,6 +197,10 @@ FailureOr<RuleOperations> getRuleOperations(DictionaryAttr resources) {
     }
     return result;
 }
+
+} // namespace catalyst::quantum::GraphPrep
+
+namespace {
 
 LogicalResult addRuleNode(func::FuncOp rule, std::vector<RuleNode> &ruleNodes) {
     llvm::StringRef ruleName = rule.getName();

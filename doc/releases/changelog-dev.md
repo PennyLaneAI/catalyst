@@ -16,6 +16,19 @@
 
 <h3>New features since last release</h3>
 
+* The new `estimate-transform-sequence` pass estimates the resources of a program after each pass
+  of its transform sequence, without running the passes. It analyzes the program once, projects
+  each `graph-decomposition` onto the resources of the level before it as `resource-estimate`
+  does, and replaces every other pass by the resource effect that it registers in
+  `ResourceEffectRegistry`. A resource effect rewrites the operations by operator
+  specialization, so a decomposition can come after any pass: the specializations that the
+  effects add are decomposed with the rules of the module, the rule library or rules traced on
+  demand, as `graph-decomposition` would. A pass without a resource effect is assumed not to
+  change the resources, with a warning, and its level is marked as an `unknown_pass`; with
+  `allow-unknown-passes=false`, it is an error instead. The `estimate-transform-stage` pipeline
+  runs it in place of `apply-transform-sequence`.
+  [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
+
 * PennyLane2 uses Catalyst and program capture (`capture=True`) by default. Features that were
   previously only available with `capture=True` are now available by default.
   [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
@@ -644,6 +657,16 @@
   classical post-processing.
 
 <h3>Improvements 🛠</h3>
+
+* `resource-estimate` reports each chosen decomposition rule as a function of its own, called where
+  the decomposed gate was, as in the program after `graph-decomposition`. Basis gates get their
+  numbers of wires and params, and operations that are not decomposable ops, such as mid-circuit
+  measurements, are kept.
+  [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
+
+* `resource-analysis` and `estimate-transform-sequence` can also report the operations by operator
+  specialization, under `quantum_operations_detailed`, with the `detailed-operations` option.
+  [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 
 * Device plugins can now ship their own runtime libraries without adding them to Catalyst. A
   device declares them with an optional `get_runtime_artifacts` method, and the compiler links them
@@ -1878,6 +1901,9 @@
   [(#3580)](https://github.com/PennyLaneAI/catalyst/pull/3580)
 
 <h3>Internal changes ⚙️</h3>
+
+* Each pass of a transform sequence has its own timer under `--mlir-timing`.
+  [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 
 * The compiler identifies an operator by a `#quantum.op_specialization` attribute, which holds its
   name, the shapes and types of its parameters, the size of each wire argument, its static data,

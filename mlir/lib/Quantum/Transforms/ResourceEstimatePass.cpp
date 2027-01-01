@@ -35,15 +35,10 @@
 #include "Quantum/IR/QuantumInterfaces.h"
 #include "Quantum/Transforms/Passes.h"
 
-#include "DGBuilder.hpp"
-#include "DGSolver.hpp"
-#include "DGTypes.hpp"
-#include "DGUtils.hpp"
 #include "GraphPrep.hpp"
+#include "ResourceProjection.hpp"
 
 using namespace mlir;
-using namespace DecompGraph::Core;
-using namespace DecompGraph::Solver;
 
 namespace catalyst {
 namespace quantum {
@@ -58,35 +53,19 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
         ModuleOp module = getOperation();
 
         ResourceAnalysis analysis(module, {}, /*collectDetailedOperations=*/true);
-        llvm::StringRef entryFuncName = analysis.getEntryFunc();
-
-        llvm::SmallVector<OpSpecializationAttr> specializations;
-        if (const catalyst::ResourceResult *flat = analysis.getFlattenedResource(entryFuncName)) {
-            specializations.append(flat->observedSpecializations.begin(),
-                                   flat->observedSpecializations.end());
-        }
-
-        OwningOpRef<ModuleOp> ruleLibrary;
-        std::unique_ptr<DecompositionGraph> graph =
-            GraphPrep::prepareGraph(module, specializations,
-                                    {
-                                        .targetGateSetOption = targetGateSetOption,
-                                        .fixedDecompsOption = fixedDecompsOption,
-                                        .excludeDecompsOption = excludeDecompsOption,
-                                        .bytecodeRulesFile = bytecodeRulesFile,
-                                        .libQPDPath = libQPDPath,
-                                        .libpythonPath = libpythonPath,
-                                    },
-                                    ruleLibrary);
-
-        if (!graph) {
+        FailureOr<llvm::StringMap<ResourceResult>> estimates =
+            projectDecomposition(module, analysis.getResults(), analysis.getEntryFunc(),
+                                 {
+                                     .targetGateSetOption = targetGateSetOption,
+                                     .fixedDecompsOption = fixedDecompsOption,
+                                     .excludeDecompsOption = excludeDecompsOption,
+                                     .bytecodeRulesFile = bytecodeRulesFile,
+                                     .libQPDPath = libQPDPath,
+                                     .libpythonPath = libpythonPath,
+                                 },
+                                 module.getLoc(), verboseOption);
+        if (failed(estimates)) {
             return signalPassFailure();
-        }
-
-        DecompositionSolver solver(*graph);
-        GraphResult solution = solver.solve();
-        if (verboseOption) {
-            showSolution(solution);
         }
 
         // Operations outside the decomposition graph are reported under their detailed names,
@@ -99,16 +78,12 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
             }
         });
 
-        const auto &results = analysis.getResults();
-
-        llvm::StringMap<ResourceResult> estimates;
-        for (const auto &funcEntry : results) {
-            estimates[funcEntry.getKey()] =
-                estimateResources(funcEntry.getValue(), solution, detailedNames);
+        for (auto &entry : *estimates) {
+            useDetailedNames(entry.getValue(), detailedNames);
         }
 
         if (outputJson) {
-            std::string jsonStr = buildJsonString(estimates);
+            std::string jsonStr = buildJsonString(*estimates);
             if (outputFname.empty()) {
                 llvm::outs() << jsonStr;
             } else {
@@ -118,45 +93,22 @@ struct ResourceEstimatePass : public impl::ResourceEstimatePassBase<ResourceEsti
     }
 
   private:
-    /// Replace each op in a function's resources `result` with the basis gates of its chosen
-    /// decomposition rule, scaled by the op's count.
-    static ResourceResult
-    estimateResources(const ResourceResult &result, const GraphResult &solution,
-                      const llvm::DenseMap<OpSpecializationAttr, llvm::StringRef> &detailedNames) {
-        ResourceResult estimate;
-        estimate.measurements = result.measurements;
-        estimate.classicalInstructions = result.classicalInstructions;
-        estimate.functionCalls = result.functionCalls;
-        estimate.varFunctionCalls = result.varFunctionCalls;
-        estimate.numAllocQubits = result.numAllocQubits;
-        estimate.numArgQubits = result.numArgQubits;
-        estimate.deviceName = result.deviceName;
-        estimate.isQnode = result.isQnode;
-        estimate.hasBranches = result.hasBranches;
-        estimate.hasDynLoop = result.hasDynLoop;
-        estimate.autoQubitManagement = result.autoQubitManagement;
-
-        for (const auto &[specialization, scale] : result.detailedOperations) {
-            OperatorNode operatorNode;
-            operatorNode.id = specialization.serialize();
-
-            auto graphOp = solution.find(operatorNode);
-            if (graphOp == solution.end()) {
-                // Not a graph operator (e.g. a mid-circuit measurement): count the op itself.
-                llvm::StringRef name = detailedNames.lookup(specialization.getBase());
-                estimate.operations[name.empty() ? operatorNode.id : name.str()][{-1, -1}] += scale;
-                continue;
+    /// Count the operations of `estimate` again, those outside the decomposition graph under their
+    /// detailed names.
+    static void
+    useDetailedNames(ResourceResult &estimate,
+                     const llvm::DenseMap<OpSpecializationAttr, llvm::StringRef> &detailedNames) {
+        estimate.operations.clear();
+        for (const auto &[specialization, count] : estimate.detailedOperations) {
+            auto [name, size] = getOperationKey(specialization);
+            if (!estimate.observedSpecializations.contains(specialization)) {
+                if (llvm::StringRef detailedName = detailedNames.lookup(specialization.getBase());
+                    !detailedName.empty()) {
+                    name = detailedName.str();
+                }
             }
-            for (const auto &[basisOp, count] : graphOp->second.basisCounts) {
-                // Getting wires and params from GOID is unreliable. The JSON is flattened anyways,
-                // so for qp.estimate this will be enough.
-                // Unlike `basisOp.name`, the name in the GOID keeps the number of control qubits,
-                // e.g. `2C(RX)`, as in `ResourceAnalysis`.
-                estimate.operations[GraphPrep::getGraphOpName(basisOp.id)][{-1, -1}] +=
-                    count * scale;
-            }
+            estimate.operations[name][size] += count;
         }
-        return estimate;
     }
 
     /// Serialize the estimates into a JSON string. The JSON borrows keys from `estimates`, so it

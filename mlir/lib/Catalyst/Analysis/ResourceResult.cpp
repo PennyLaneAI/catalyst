@@ -141,6 +141,27 @@ void ResourceResult::multiplyBy(double scalar) {
     }
 }
 
+void ResourceResult::setOperationsFromSpecializations() {
+    operations.clear();
+    for (const auto &[specialization, count] : detailedOperations) {
+        auto [name, size] = getOperationKey(specialization);
+        operations[name][size] += count;
+    }
+}
+
+std::pair<std::string, std::pair<int, int>>
+getOperationKey(quantum::OpSpecializationAttr specialization) {
+    size_t numBaseWires = specialization.getNumBaseWires();
+    int numWires = numBaseWires == quantum::kDynamicNumWires
+                       ? -1
+                       : static_cast<int>(numBaseWires + specialization.getNumCtrls());
+    int numParams = 0;
+    for (const auto &[name, types] : specialization.getDynamicShape()) {
+        numParams += types.size();
+    }
+    return {specialization.getModifiedName(), {numWires, numParams}};
+}
+
 // Emit a count as a JSON number. Counts are tracked as doubles to support probabilistic
 // (fractional) count values. Integral counts are reported as integers; fractional counts are
 // kept as is, since a caller may still multiply them (e.g. a hinted loop body), and rounding

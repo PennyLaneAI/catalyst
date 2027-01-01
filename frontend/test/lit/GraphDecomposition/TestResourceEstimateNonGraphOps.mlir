@@ -19,11 +19,12 @@
 
 // CHECK-LABEL: "circuit"
 // CHECK: "quantum_operations"
-// CHECK:   "-1"
-// CHECK-DAG:   "Hadamard": 1
-// CHECK-DAG:   "MidCircuitMeasure": 2
-// CHECK-DAG:   "PPR-pi/4[X,Z]": 1
-// CHECK-DAG:   "PPR-pi/4[Z,Z]": 1
+// CHECK-NEXT:   "1"
+// CHECK-NEXT:     "Hadamard": 1
+// CHECK-NEXT:     "MidCircuitMeasure": 2
+// CHECK:        "2"
+// CHECK-NEXT:     "PPR-pi/4[X,Z]": 1
+// CHECK-NEXT:     "PPR-pi/4[Z,Z]": 1
 func.func public @circuit() attributes {quantum.node} {
     %q0 = quantum.alloc_qb : !quantum.bit
     %q1 = quantum.alloc_qb : !quantum.bit
