@@ -29,6 +29,13 @@
   runs it in place of `apply-transform-sequence`.
   [(#3518)](https://github.com/PennyLaneAI/catalyst/pull/3518)
 
+* The `to-ppr`, `ppr-to-ppm`, `combine-global-phases` and `gridsynth` passes declare their resource
+  effects, so `estimate-transform-sequence` estimates the resources after them. `to-ppr` turns
+  rotations into arbitrary-angle PPRs, since their angles are not known, `ppr-to-ppm` is supported
+  with `decompose-method=pauli-corrected` and without `avoid-y-measure`, and `gridsynth` gives the
+  expected gates of its decomposition loops.
+  [(#3520)](https://github.com/PennyLaneAI/catalyst/pull/3520)
+
 * PennyLane2 uses Catalyst and program capture (`capture=True`) by default. Features that were
   previously only available with `capture=True` are now available by default.
   [(#3414)](https://github.com/PennyLaneAI/catalyst/pull/3414)
@@ -2279,6 +2286,10 @@
   [(#3604)](https://github.com/PennyLaneAI/catalyst/pull/3604)
 
 <h3>Documentation 📝</h3>
+
+* The new [Resource Effects of Passes](https://docs.pennylane.ai/projects/catalyst/en/stable/dev/resource_effects.html)
+  page explains how a pass declares its resource effect.
+  [(#3520)](https://github.com/PennyLaneAI/catalyst/pull/3520)
 
 * A broken link was removed in the [Compiler
   Core](https://docs.pennylane.ai/projects/catalyst/en/stable/modules/mlir.html) documentation page.

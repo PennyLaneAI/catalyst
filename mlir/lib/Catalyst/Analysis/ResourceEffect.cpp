@@ -15,11 +15,14 @@
 #include "Catalyst/Analysis/ResourceEffect.h"
 
 #include <optional>
+#include <string>
 
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/Support/ManagedStatic.h"
 #include "llvm/Support/WithColor.h"
+#include "mlir/IR/Builders.h"
+#include "mlir/IR/BuiltinTypes.h"
 
 using namespace mlir;
 
@@ -108,6 +111,33 @@ class TransferEffect : public EffectWithVerifier {
 };
 
 } // namespace
+
+OpSpecializationAttr getGateSpecialization(MLIRContext *ctx, llvm::StringRef name, size_t numWires,
+                                           size_t numParams, bool adjoint) {
+    // As `CustomOp::getDynamicShape` and `CustomOp::getWireLens`.
+    quantum::DynamicShape params;
+    for (size_t i = 0; i < numParams; i++) {
+        params.emplace_back(std::to_string(i), llvm::SmallVector<Type>{Float64Type::get(ctx)});
+    }
+    quantum::OpModifiers modifiers;
+    modifiers.adjoint = adjoint;
+    return OpSpecializationAttr::get(ctx, name, params, {{"wires", numWires}}, {}, std::nullopt,
+                                     modifiers);
+}
+
+OpSpecializationAttr getGlobalPhaseSpecialization(MLIRContext *ctx) {
+    // As `GlobalPhaseOp::getDynamicShape`.
+    return OpSpecializationAttr::get(ctx, "GlobalPhase", {{"phi", {Float64Type::get(ctx)}}}, {});
+}
+
+OpSpecializationAttr getPauliSpecialization(MLIRContext *ctx, llvm::StringRef name,
+                                            llvm::StringRef pauliWord) {
+    // As the default `getResourceSpecialization` of the PBC operations.
+    Builder builder(ctx);
+    return OpSpecializationAttr::get(ctx, name, {}, {{"wires", pauliWord.size()}},
+                                     builder.getDictionaryAttr(builder.getNamedAttr(
+                                         "pauli_word", builder.getStringAttr(pauliWord))));
+}
 
 std::unique_ptr<ResourceEffect> makeIdentityEffect() { return std::make_unique<IdentityEffect>(); }
 
